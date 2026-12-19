@@ -1,5 +1,5 @@
 ---
-title: OpenixCLI Config 模块深度解析：Boot 头、MBR 与配置解析
+title: OpenixCLI config 模块：配置解析与数据模型
 tags: [Embedded, Bootloader, Rust, OpenixCLI]
 date: 2026-04-26 00:00:00
 permalink: /posts/openixcli-config-module/
@@ -7,7 +7,7 @@ permalink: /posts/openixcli-config-module/
 
 ## 概述
 
-嵌入式固件刷写涉及多种配置格式的解析：Boot 头（boot0/U-Boot）、分区表（MBR/GPT）、系统配置（sys_config）等。OpenixCLI 的 Config 模块负责解析这些与硬件初始化密切相关的数据结构，为刷写流程提供存储类型、分区信息、DRAM 参数等关键数据。
+固件刷写涉及多种与硬件初始化相关的配置格式，包括 Boot 头（boot0/U-Boot）、分区表（MBR/GPT）与系统配置（sys_config）。Config 模块负责解析这些数据结构，为刷写流程提供存储类型、分区信息与 DRAM 参数。
 
 ### 模块结构
 
@@ -19,8 +19,6 @@ src/config/
 ├── partition.rs    # 分区配置解析（INI 格式）
 └── sys_config.rs   # 系统配置解析（DRAM 参数）
 ```
-
----
 
 ## Boot 头结构解析
 
@@ -70,7 +68,7 @@ pub struct Boot0Header {
 }
 ```
 
-**内存布局（十六进制）：**
+内存布局（十六进制）如下：
 
 ```
 偏移    字段              大小    说明
@@ -207,8 +205,6 @@ pub fn get_sunxi_boot_file_mode_string(mode: u32) -> &'static str {
 }
 ```
 
----
-
 ## MBR 分区表解析
 
 ### MBR 格式常量
@@ -233,7 +229,7 @@ pub const PART_NAME_MAX_LEN: usize = 16;
 pub const EFEX_CRC32_VALID_FLAG: u32 = 0x6a617603;
 ```
 
-**全志 MBR 与标准 MBR 的区别：**
+全志 MBR 与标准 MBR 的区别如下：
 
 | 特性           | 标准 MBR    | 全志 MBR            |
 | -------------- | ----------- | ------------------- |
@@ -282,7 +278,7 @@ pub struct SunxiPartitionRaw {
 }
 ```
 
-**关键方法：**
+关键方法如下：
 
 ```rust
 impl SunxiPartitionRaw {
@@ -443,8 +439,6 @@ pub struct MbrInfo {
     pub partitions: Vec<SunxiPartition>,
 }
 ```
-
----
 
 ## 分区配置解析（INI 格式）
 
@@ -622,8 +616,6 @@ fn parse_partition_line(&self, line: &str, partition: &mut PartitionConfig) {
     verify = 1
 ```
 
----
-
 ## 系统配置解析
 
 ### DramParamInfo 结构
@@ -707,8 +699,6 @@ pub struct SysConfig {
     pub storage_type: u32,
 }
 ```
-
----
 
 ## 调用流程分析
 
@@ -794,9 +784,7 @@ fn print_partitions(partitions: &[PartitionConfig]) {
 }
 ```
 
----
-
-## 代码亮点
+## 实现要点
 
 ### 1. 64 位地址的高低位拼接
 
@@ -874,8 +862,6 @@ partition.size = if value.starts_with("0x") || value.starts_with("0X") {
 };
 ```
 
----
-
 ## 实践示例
 
 ### 解析固件中的 MBR
@@ -918,7 +904,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-**输出示例：**
+输出示例如下：
 
 ```
 MBR 数据大小: 16384 bytes (预期 16384 bytes)
@@ -979,8 +965,6 @@ fn parse_config(config_data: &[u8]) {
     }
 }
 ```
-
----
 
 ## 数据结构关系图
 

@@ -1,5 +1,5 @@
 ---
-title: OpenixCLI Utils 模块深度解析：错误处理与日志系统
+title: OpenixCLI utils 模块：日志与通用工具
 tags: [Embedded, Rust, OpenixCLI]
 date: 2026-04-26 00:00:00
 permalink: /posts/openixcli-utils-module/
@@ -7,7 +7,7 @@ permalink: /posts/openixcli-utils-module/
 
 ## 概述
 
-在嵌入式开发中，一个稳固的固件刷写工具必须具备完善的错误处理和日志系统。OpenixCLI 的 Utils 模块（`src/utils/`）正是为此而生，它提供了统一的错误类型定义和双模式日志架构，支持 CLI 和 TUI 两种交互模式。
+Utils 模块（`src/utils/`）提供统一的错误类型定义与面向 CLI 和 TUI 两种交互模式的双模式日志架构，作为其余模块共用的基础设施。
 
 ### 模块结构
 
@@ -26,8 +26,6 @@ pub use error::{FlashError, FlashResult};
 pub use logger::Logger;
 pub use terminal::TermLogger;
 ```
-
----
 
 ## 架构与依赖
 
@@ -52,8 +50,6 @@ OpenixCLI 支持两种运行模式：
 | ---- | ------------- | ---------------- | -------------- |
 | CLI  | stdout/stderr | indicatif 进度条 | 命令行批量刷写 |
 | TUI  | mpsc channel  | ratatui 界面     | 交互式操作     |
-
----
 
 ## 核心数据结构
 
@@ -147,7 +143,7 @@ pub enum FlashError {
 }
 ```
 
-**关键特性分析：**
+关键特性分析如下：
 
 1. **`#[derive(Debug, Error)]`** - 自动实现 `std::error::Error` trait 和 `Debug` trait
 2. **`#[error("...")]`** - 自定义错误消息格式，支持字段插值
@@ -193,7 +189,7 @@ impl Logger {
 }
 ```
 
-**设计要点：**
+设计要点如下：
 
 - 使用 `Arc` 包装 `ProgressReporter`，支持跨线程共享
 - `Clone` trait 实现，允许多个组件持有同一个 Logger 实例
@@ -245,8 +241,6 @@ impl TermLogger {
 }
 ```
 
----
-
 ## 调用流程分析
 
 ### 全局日志初始化流程
@@ -265,7 +259,7 @@ sequenceDiagram
     log_crate-->>main: Ok()
 ```
 
-**代码实现：**
+代码实现如下：
 
 ```rust
 // 在 main.rs 中初始化
@@ -334,7 +328,7 @@ pub fn set_tui_log_sender(tx: Option<mpsc::UnboundedSender<TuiLogMessage>>) {
 }
 ```
 
-**日志输出流程：**
+日志输出流程如下：
 
 ```rust
 fn log_info(message: &str) {
@@ -363,9 +357,7 @@ fn send_to_tui(level: TuiLogLevel, message: &str) -> bool {
 }
 ```
 
----
-
-## 代码亮点
+## 实现要点
 
 ### 1. thiserror 的错误类型定义
 
@@ -432,7 +424,7 @@ static TUI_LOG_SENDER: Lazy<Mutex<Option<mpsc::UnboundedSender<TuiLogMessage>>>>
     Lazy::new(|| Mutex::new(None));
 ```
 
-**优势：**
+其优点如下：
 
 - 延迟初始化，首次访问时才创建
 - 线程安全，无需手动同步
@@ -479,8 +471,6 @@ impl Log for TermLogger {
     fn flush(&self) {}
 }
 ```
-
----
 
 ## 实践示例
 
@@ -567,8 +557,6 @@ fn flash_device(args: FlashArgs) -> FlashResult<()> {
     Ok(())
 }
 ```
-
----
 
 ## 错误类型分类
 

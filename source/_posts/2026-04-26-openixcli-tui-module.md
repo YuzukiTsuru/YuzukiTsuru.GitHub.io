@@ -1,5 +1,5 @@
 ---
-title: OpenixCLI TUI 模块深度解析：事件驱动终端界面
+title: OpenixCLI tui 模块：终端交互界面的设计与实现
 tags: [Embedded, Rust, OpenixCLI, CLI]
 date: 2026-04-26 00:00:00
 permalink: /posts/openixcli-tui-module/
@@ -7,7 +7,7 @@ permalink: /posts/openixcli-tui-module/
 
 ## 概述
 
-终端用户界面（TUI）为固件刷写工具提供了直观的交互体验。OpenixCLI 使用 `ratatui` 框架构建事件驱动的 TUI 应用，通过 `mpsc` 通道实现异步事件通信，支持设备扫描、固件加载、选项配置和进度追踪的完整流程。
+TUI 模块基于 `ratatui` 框架实现事件驱动的终端界面，通过 `mpsc` 通道进行异步事件通信，覆盖设备扫描、固件加载、选项配置与进度追踪的完整流程。
 
 ### 模块结构
 
@@ -30,8 +30,6 @@ src/tui/
 ```rust
 pub use app::run;  // TUI 入口函数
 ```
-
----
 
 ## 核心数据结构
 
@@ -198,8 +196,6 @@ pub struct App {
 }
 ```
 
----
-
 ## 事件驱动架构
 
 ### 事件循环
@@ -354,8 +350,6 @@ sequenceDiagram
     MainLoop->>App: 更新状态
 ```
 
----
-
 ## Bridge 函数详解
 
 ### scan_devices 设备扫描
@@ -477,8 +471,6 @@ pub async fn run_flash(
 }
 ```
 
----
-
 ## 键盘处理
 
 ### handle_key 实现
@@ -544,8 +536,6 @@ fn handle_key(&mut self, key: KeyEvent) {
 | `Enter`     | 确认选择     |
 | `Ctrl+C`    | 强制退出     |
 
----
-
 ## 进度轮询机制
 
 ### poll_progress 实现
@@ -583,8 +573,6 @@ fn poll_progress(&mut self) {
     }
 }
 ```
-
----
 
 ## UI 渲染
 
@@ -670,9 +658,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
 └──────────────────────────────────────────────────────────────────────────┘
 ```
 
----
-
-## 代码亮点
+## 实现要点
 
 ### 1. spawn_blocking 处理 !Send 类型
 
@@ -729,8 +715,6 @@ let snap = global_progress().snapshot();
 self.progress.overall_percent = snap.precise_progress;
 ```
 
----
-
 ## 实践示例
 
 ### 启动 TUI
@@ -772,8 +756,6 @@ stateDiagram-v2
     Done --> [*]: 按 'q'
     Error --> [*]: 按 'q'
 ```
-
----
 
 ## Widget 组件
 

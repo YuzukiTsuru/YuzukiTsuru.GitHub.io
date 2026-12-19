@@ -1,5 +1,5 @@
 ---
-title: OpenixCLI Commands 模块深度解析：设备扫描与刷写命令
+title: OpenixCLI commands 模块：扫描与刷写命令的执行逻辑
 tags: [Embedded, Firmware, Rust, OpenixCLI]
 date: 2026-04-26 00:00:00
 permalink: /posts/openixcli-commands-module/
@@ -7,7 +7,7 @@ permalink: /posts/openixcli-commands-module/
 
 ## 概述
 
-Commands 模块是 CLI 与核心刷写逻辑之间的桥梁。它实现了 `scan` 和 `flash` 两个主要命令，负责设备检测、固件加载、参数转换等准备工作，然后将任务交给 Flash 模块执行实际的刷写流程。
+Commands 模块位于命令行接口与核心刷写逻辑之间，实现 `scan` 与 `flash` 两个命令，负责设备检测、固件加载与参数转换等准备工作，并将刷写任务交由 Flash 模块执行。
 
 ### 模块结构
 
@@ -24,8 +24,6 @@ src/commands/
 ```rust
 pub use types::{FlashArgs, FlashMode};
 ```
-
----
 
 ## 核心数据结构
 
@@ -95,8 +93,6 @@ impl FromStr for FlashMode {
     }
 }
 ```
-
----
 
 ## Scan 命令实现
 
@@ -206,14 +202,12 @@ pub enum DeviceMode {
 }
 ```
 
-**FEL vs FES 模式：**
+FEL vs FES 模式如下：
 
 | 模式    | 状态                     | 操作                           |
 | ------- | ------------------------ | ------------------------------ |
 | FEL     | 蚕复位后的 USB Boot 模式 | 需要 DRAM 初始化 + U-Boot 下载 |
 | FES/Srv | U-Boot 已运行            | 直接执行分区刷写               |
-
----
 
 ## Flash 命令实现
 
@@ -314,8 +308,6 @@ mode: match args.mode {
 }
 ```
 
----
-
 ## 调用流程分析
 
 ### Flash 命令完整流程
@@ -396,9 +388,7 @@ Some(Commands::Flash {
 }
 ```
 
----
-
-## 代码亮点
+## 实现要点
 
 ### 1. 设备模式检测
 
@@ -460,8 +450,6 @@ let partition_list = partitions
            .map(|p| p.trim().to_string())
            .collect());
 ```
-
----
 
 ## 实践示例
 
@@ -538,8 +526,6 @@ $ openixcli flash firmware.fex \
 [OKAY] All partitions flashed successfully
 ```
 
----
-
 ## 错误处理流程
 
 ### 固件不存在
@@ -572,8 +558,6 @@ if ctx.scan_usb_device_at(dev.bus, dev.port).is_err() {
     continue;    // 继续处理下一个设备
 }
 ```
-
----
 
 ## 数据结构关系图
 

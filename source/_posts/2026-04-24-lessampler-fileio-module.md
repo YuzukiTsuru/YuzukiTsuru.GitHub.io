@@ -1,32 +1,30 @@
 ---
-title: 'lessampler: FileIO 模块 - 音频模型的存储与加载'
+title: lessampler FileIO 模块的二进制持久化与并行建模实现
 tags: [lessampler, UTAU]
-mathjax: true
 date: 2026-04-24 00:00:00
+mathjax: true
 ---
 
-FileIO 模块负责 lessampler 的所有文件读写操作，包括音频模型文件的二进制存储、WAV 文件读写、JSON 导出以及批量模型生成。该模块是数据持久化的核心，确保音频分析结果能够高效存储并在后续合成时快速加载。
+本文阐述歌声合成引擎 lessampler 中 FileIO 模块的持久化存储格式、并发建模调度及标准音频接口封装。由于 WORLD 声码器的离线声学分析耗时显著高于实时重采样合成，系统设计了紧凑的二进制缓存格式 `.lessaudio` 以持久化基频、频谱包络及非周期性矩阵，并结合配置指纹校验与多线程目录扫描实现音源库的高效预建模。此外，模块还封装了基于 `libsndfile` 的 WAV 读写接口及用于分析调试的 JSON 导出工具。
 
-音频模型文件（`.lessaudio`）是 lessampler 的核心数据格式，存储了 WORLD 分析的全部结果。该格式经过优化，使用紧凑的二进制结构，支持版本校验以防止配置不一致导致的合成错误。
+## 1. 模块组成
 
-## 模块结构
+FileIO 目录按文件格式与任务职责划分为五个子组件：
 
 ```
 FileIO/
-├── AudioModelIO.h/cpp    # 音频模型文件读写
+├── AudioModelIO.h/cpp       # 音频模型文件读写
 ├── GenerateAudioModel.h/cpp # 批量模型生成
-├── WavIO.h/cpp           # WAV 文件读写
-├── JSONFileIO.h/cpp      # JSON 导出（调试用）
-└── ZlibStream.h/cpp      # LZ4 压缩（预留）
+├── WavIO.h/cpp              # WAV 文件读写
+├── JSONFileIO.h/cpp         # JSON 导出（调试用）
+└── ZlibStream.h/cpp         # LZ4 压缩（预留）
 ```
 
----
+## 2. 二进制模型持久化：`AudioModelIO`
 
-## AudioModelIO 类详解
+### 2.1 类接口与 `.lessaudio` 文件布局
 
-AudioModelIO 是音频模型文件操作的核心类，负责 `.lessaudio` 文件的读写和版本验证。
-
-### 类定义
+`AudioModelIO` 负责 `.lessaudio` 模型文件的路径映射、二进制编解码及版本一致性校验。其头尾分别采用定长魔数 `"shine\0"`（6 字节）与 `"5402\0"`（5 字节）以检验文件完整性：
 
 ```cpp
 class AudioModelIO {
@@ -65,9 +63,7 @@ private:
 };
 ```
 
-### .lessaudio 文件格式设计
-
-文件结构如下：
+`.lessaudio` 二进制格式的字段排列顺序如下：
 
 ```
 ┌─────────────────────────────┐
@@ -99,7 +95,9 @@ private:
 └─────────────────────────────┘
 ```
 
-### WriteAudioContent() 写入实现
+### 2.2 序列化、反序列化与版本检验
+
+`WriteAudioContent()` 与 `ReadAudioContent()` 均以 `std::ios::binary` 模式操作文件流，消除跨平台换行符转义差异。一维与二维浮点数组均采用“先写长度前缀、再按原始内存字节序列整块读写”的紧凑编码策略：
 
 ```cpp
 std::ofstream AudioModelIO::WriteAudioContent() {
@@ -150,17 +148,7 @@ std::ofstream AudioModelIO::WriteAudioContent() {
 
     return audio_out_model;
 }
-```
 
-**写入要点**：
-
-- 使用二进制模式 (`std::ios::binary`) 避免平台换行符差异
-- 二维数组按行存储，每行先写入长度再写入数据
-- 使用 `reinterpret_cast` 将数值转为字节序列
-
-### ReadAudioContent() 读取实现
-
-```cpp
 void AudioModelIO::ReadAudioContent() {
     std::ifstream audio_in_model(audio_model_file_path, std::ios::in | std::ios::binary);
 
@@ -227,7 +215,7 @@ void AudioModelIO::ReadAudioContent() {
 }
 ```
 
-### CheckAudioModel() 模型检查
+在不加载主体数据矩阵的前提下，`CheckAudioModel()` 与 `CheckAudioModelVersion()` 仅读取文件头部魔数与版本指纹字段即可快速判断模型缓存是否有效：
 
 ```cpp
 bool AudioModelIO::CheckAudioModel(lessConfigure configure) {
@@ -245,11 +233,7 @@ bool AudioModelIO::CheckAudioModel(lessConfigure configure) {
         return true;
     }
 }
-```
 
-### CheckAudioModelVersion() 版本验证
-
-```cpp
 bool AudioModelIO::CheckAudioModelVersion() {
     std::ifstream audio_in_model(audio_model_file_path, std::ios::in | std::ios::binary);
 
@@ -274,13 +258,9 @@ bool AudioModelIO::CheckAudioModelVersion() {
 }
 ```
 
----
+## 3. 多线程批量建模：`GenerateAudioModel`
 
-## GenerateAudioModel 类详解
-
-GenerateAudioModel 负责批量生成音频模型，使用多线程并行处理提高效率。
-
-### 类定义
+针对包含数百个音素采样的完整音源库，`GenerateAudioModel` 基于 C++17 `std::filesystem` 扫描目标目录下的全部 `.wav` 文件，并采用轻量级多线程并行迭代机制加速批量建模。其类定义及单文件处理流程如下：
 
 ```cpp
 class GenerateAudioModel {
@@ -307,11 +287,7 @@ private:
     template<class I, class F>
     void for_each(I begin, I end, F f);
 };
-```
 
-### GetWavFileLists() 文件扫描
-
-```cpp
 void GenerateAudioModel::GetWavFileLists() {
     YALL_INFO_ << "Working on folder: " + target_voice_path.string();
     for (const auto &entry: std::filesystem::directory_iterator(target_voice_path)) {
@@ -320,13 +296,7 @@ void GenerateAudioModel::GetWavFileLists() {
         }
     }
 }
-```
 
-使用 C++17 的 `std::filesystem` 遍历目录，筛选 `.wav` 文件。
-
-### WavFileModel() 单文件处理
-
-```cpp
 void GenerateAudioModel::WavFileModel(const std::filesystem::path &wav_path) {
     // 读取 WAV 文件
     auto x_length = WavIO::GetAudioLength(wav_path.string().c_str());
@@ -350,7 +320,7 @@ void GenerateAudioModel::WavFileModel(const std::filesystem::path &wav_path) {
 }
 ```
 
-### for_each() 并行处理实现
+并发调度模板函数 `for_each()` 默认依据 `std::thread::hardware_concurrency() / 2` 确定工作线程规模以兼顾系统响应性，并令主线程协同参与任务消费，所有工作线程通过 `join()` 同步汇合：
 
 ```cpp
 template<class I, class F>
@@ -408,20 +378,11 @@ void GenerateAudioModel::for_each(I begin, I end, F f) {
 }
 ```
 
-**并行处理要点**：
+## 4. WAV 音频接口与 JSON 调试导出
 
-- 使用 `std::thread::hardware_concurrency()` 获取可用线程数
-- 默认使用一半线程数，避免过度占用 CPU
-- 主线程也参与处理，提高效率
-- 使用 `std::join()` 确保所有线程完成
+### 4.1 `WavIO` 封装
 
----
-
-## WavIO 类详解
-
-WavIO 使用 libsndfile 库处理 WAV 文件读写。
-
-### 类定义
+`WavIO` 基于 `libsndfile` 提供单声道浮点 WAV 的读写功能。由于 lessampler 内部声码器仅处理单声道信号，`WavRead()` 在检测到多声道输入（`channels > 1`）时自动按算术平均将其混缩为单声道；`WriteWav()` 则统一以 16-bit PCM 单声道 WAV（`SF_FORMAT_WAV | SF_FORMAT_PCM_16`）格式落盘：
 
 ```cpp
 class WavIO {
@@ -432,11 +393,7 @@ public:
     static int WavRead(const char *FilePath, double *output);  // 读取 WAV
     static void WriteWav(const std::filesystem::path &path, double *x, long long x_length, int fs);  // 写入 WAV
 };
-```
 
-### WavRead() WAV 读取
-
-```cpp
 extern "C" {
 #include <sndfile.h>
 }
@@ -489,17 +446,7 @@ int WavIO::WavRead(const char *FilePath, double *output) {
     delete[] buf;
     return info.samplerate;  // 返回采样率
 }
-```
 
-**立体声处理**：
-
-- lessampler 只支持单声道
-- 如果输入是立体声，将两声道平均合并为单声道
-- 公式：`mono = (left + right) / 2`
-
-### WriteWav() WAV 写入
-
-```cpp
 void WavIO::WriteWav(const std::filesystem::path &path, double *x, long long x_length, int fs) {
     SNDFILE *sf;
     SF_INFO info;
@@ -521,41 +468,9 @@ void WavIO::WriteWav(const std::filesystem::path &path, double *x, long long x_l
 }
 ```
 
-**输出格式**：
+### 4.2 `JSONFileIO` 调试导出
 
-- WAV 格式（SF_FORMAT_WAV）
-- 16-bit PCM（SF_FORMAT_PCM_16）
-- 单声道
-
----
-
-## JSONFileIO 类详解
-
-JSONFileIO 用于导出 JSON 格式的音频模型，主要用于调试和分析。
-
-### JSON 输出格式
-
-```json
-{
-  "NODE": "LESS_F0_DOUBLE",
-  "F0LEN": 1024,
-  "F0": [440.0, 441.5, 439.8, ...],
-  "FFTSIZE": 1024,
-  "WLEN": 513,
-  "SEQ": [
-    [0.1, 0.2, 0.3, ...],  // 第一帧频谱包络
-    [0.1, 0.2, 0.3, ...],  // 第二帧频谱包络
-    ...
-  ],
-  "AP": [
-    [0.05, 0.06, 0.07, ...],  // 第一帧非周期性
-    [0.05, 0.06, 0.07, ...],  // 第二帧非周期性
-    ...
-  ]
-}
-```
-
-### SaveJsonModel() 实现
+为便于借助外部数值工具观测基频轨迹与二维频谱矩阵，`JSONFileIO` 利用 RapidJSON 将 `lessAudioModel` 序列化为可读文本格式，顶层结构包含 `NODE`、`F0LEN`、`F0`、`FFTSIZE`、`WLEN`、`SEQ`（频谱包络）及 `AP`（非周期性）字段：
 
 ```cpp
 void JSONFileIO::SaveJsonModel() {
@@ -623,9 +538,9 @@ void JSONFileIO::SaveJsonModel() {
 }
 ```
 
----
+## 5. 数据流与存储开销分析
 
-## 数据流图
+建模写入与合成加载两条主路径的数据流如下所示：
 
 ```
 WAV 文件输入
@@ -695,91 +610,43 @@ AudioProcess → Synthesis → AutoAMP
 输出 WAV 文件
 ```
 
----
-
-## 使用示例
-
-### 批量生成音频模型
-
-```cpp
-#include "FileIO/GenerateAudioModel.h"
-#include "ConfigUnit/ConfigUnit.h"
-
-// 加载配置
-ConfigUnit configUnit(exec_path);
-lessConfigure configure = configUnit.GetConfig();
-
-// 批量生成音源库模型
-std::filesystem::path voice_path = "path/to/voicebank";
-GenerateAudioModel generator(voice_path, configure);
-
-// 自动扫描所有 WAV 文件并生成 .lessaudio
-```
-
-### 单文件模型生成
-
-```cpp
-// 单个 WAV 文件生成模型
-GenerateAudioModel generator("input.wav", configure);
-```
-
-### 读取和使用音频模型
-
-```cpp
-#include "FileIO/AudioModelIO.h"
-
-// 创建 IO 对象
-AudioModelIO audioModelIO("input.wav");
-
-// 检查模型是否存在且版本匹配
-if (!audioModelIO.CheckAudioModel(configure)) {
-    // 需要重新生成
-    GenerateAudioModel generator("input.wav", configure);
-}
-
-// 读取模型
-lessAudioModel model = audioModelIO.ReadAudioModel(configure);
-
-// 使用模型进行合成...
-```
-
-### 导出 JSON（调试）
-
-```cpp
-#include "FileIO/JSONFileIO.h"
-
-// 导出 JSON 格式用于分析
-JSONFileIO jsonExporter(model, "model.json");
-```
-
----
-
-## 文件大小估算
-
-对于典型的音频文件：
-
-| 参数     | 值       |
-| -------- | -------- |
-| 采样率   | 44100 Hz |
-| 时长     | 1 秒     |
-| 帧周期   | 5.8 ms   |
-| 帧数     | ~172 帧  |
-| FFT 大小 | 1024     |
-| W 长度   | 513      |
-
-**文件大小估算**：
+以标准单声道音源配置（采样率 $44100\text{ Hz}$、时长 $1\text{ s}$、帧周期 $5.8\text{ ms}$ 对应约 172 帧、$\text{FFT} = 1024$ 对应 $w\_length = 513$）为例，单个未压缩 `.lessaudio` 文件的存储占用估算如下：
 
 $$
 \begin{aligned}
-&\text{Header} + \text{Version} &\approx& 50 \text{ bytes} \\
-&\text{基本信息} &\approx& 5 \times sizeof(int/double) \approx 28 \text{ bytes} \\
-&\text{F0} &=& 172 \times sizeof(double) \approx 1376 \text{ bytes} \\
-&\text{SP} &=& 172 \times 513 \times sizeof(double) \approx 710 \text{ KB} \\
-&\text{AP} &=& 172 \times 513 \times sizeof(double) \approx 710 \text{ KB} \\
-&\text{Ending} &\approx& 5 \text{ bytes} \\
+&\text{Header} + \text{Version} &\approx&\ 50\text{ bytes} \\
+&\text{基础元数据} &\approx&\ 5 \times \text{sizeof(int/double)} \approx 28\text{ bytes} \\
+&\text{F0 序列} &=&\ 172 \times 8 \approx 1376\text{ bytes} \\
+&\text{频谱包络矩阵 (SP)} &=&\ 172 \times 513 \times 8 \approx 710\text{ KB} \\
+&\text{非周期性矩阵 (AP)} &=&\ 172 \times 513 \times 8 \approx 710\text{ KB} \\
+&\text{Ending} &\approx&\ 5\text{ bytes} \\
 \hline
-&\text{总计} &\approx& 1.4 \text{ MB/秒}
+&\text{合计} &\approx&\ 1.4\text{ MB/s}
 \end{aligned}
 $$
 
-对于典型音源库（100 个音素，每音素 0.5 秒），模型文件约 70 MB。
+对于包含 100 个音素、单音素均长 0.5 秒的常规音源库，模型缓存总磁盘占用约为 70 MB，其中 99% 以上空间消耗于双精度二维频谱与非周期性矩阵，这也是目录中预留 `ZlibStream` 压缩扩展接口的工程动因。
+
+模块的典型调用方式如下：
+
+```cpp
+#include "FileIO/GenerateAudioModel.h"
+#include "FileIO/AudioModelIO.h"
+#include "FileIO/JSONFileIO.h"
+#include "ConfigUnit/ConfigUnit.h"
+
+// 加载配置并批量生成音源库模型
+ConfigUnit configUnit(exec_path);
+lessConfigure configure = configUnit.GetConfig();
+GenerateAudioModel batchGenerator(std::filesystem::path("path/to/voicebank"), configure);
+
+// 单文件校验、按需重建与加载
+AudioModelIO audioModelIO("input.wav");
+if (!audioModelIO.CheckAudioModel(configure)) {
+    GenerateAudioModel singleGenerator("input.wav", configure);
+}
+lessAudioModel model = audioModelIO.ReadAudioModel(configure);
+
+// 导出 JSON 供离线调试
+JSONFileIO jsonExporter(model, "model.json");
+```

@@ -1,11 +1,9 @@
 ---
-title: libefex 模块架构深度解析：分层设计与核心数据结构
+title: libefex 分层架构与核心数据结构
 tags: [Embedded, Allwinner, USB, C, libefex]
 date: 2026-04-30 00:00:00
 permalink: /posts/libefex-architecture/
 ---
-
-# libefex 模块架构
 
 ## 层级架构
 
@@ -90,6 +88,7 @@ struct sunxi_efex_ctx_t {
 ```
 
 该结构体是所有 API 操作的核心上下文，保存了：
+
 - USB 设备句柄和上下文
 - 设备端点配置
 - 设备返回的响应信息
@@ -142,7 +141,7 @@ sequenceDiagram
 
     App->>FEL: sunxi_efex_fel_read(addr, buf, len)
     FEL->>FEL: 分块处理 (max 64KB)
-    
+
     loop 每个数据块
         FEL->>USB: sunxi_send_efex_request(EFEX_CMD_FEL_READ)
         USB->>USB: 构建请求包 (AWUC magic)
@@ -154,7 +153,7 @@ sequenceDiagram
         Layer-->>USB: sunxi_usb_bulk_recv(响应)
         USB-->>FEL: 解析响应数据
     end
-    
+
     FEL-->>App: 返回读取的数据
 ```
 
@@ -162,7 +161,7 @@ sequenceDiagram
 
 ### 1. Core Common (`efex-common.c/h`)
 
-**核心职责**: 设备初始化与错误处理
+核心职责：设备初始化与错误处理
 
 源码位置: `includes/efex-common.h:31-96`
 
@@ -170,8 +169,8 @@ sequenceDiagram
 /**
  * @brief Send an EFEX request to the device
  */
-int sunxi_send_efex_request(const struct sunxi_efex_ctx_t *ctx, 
-                            enum sunxi_efex_cmd_t type, 
+int sunxi_send_efex_request(const struct sunxi_efex_ctx_t *ctx,
+                            enum sunxi_efex_cmd_t type,
                             uint32_t addr, uint32_t length);
 
 /**
@@ -246,14 +245,14 @@ enum sunxi_efex_error_t {
 
 ### 2. USB Protocol (`efex-usb.c/h`)
 
-**核心职责**: USB 协议数据包处理
+核心职责：USB 协议数据包处理
 
 源码位置: `includes/efex-usb.h`
 
 ```c
 int sunxi_usb_write(const struct sunxi_efex_ctx_t *ctx,
                     const void *buf, size_t len);
-                    
+
 int sunxi_usb_read(const struct sunxi_efex_ctx_t *ctx,
                    void *buf, size_t len);
 
@@ -266,7 +265,7 @@ int sunxi_usb_fes_xfer(const struct sunxi_efex_ctx_t *ctx,
 
 ### 3. FEL Operations (`efex-fel.c/h`)
 
-**核心职责**: FEL 模式内存操作
+核心职责：FEL 模式内存操作
 
 源码位置: `includes/efex-fel.h`
 
@@ -283,7 +282,7 @@ int sunxi_efex_fel_exec(const struct sunxi_efex_ctx_t *ctx,
 
 ### 4. FES Operations (`efex-fes.c/h`)
 
-**核心职责**: FES 模式闪存操作
+核心职责：FES 模式闪存操作
 
 源码位置: `includes/efex-fes.h`
 
@@ -302,7 +301,7 @@ int sunxi_efex_fes_up(const struct sunxi_efex_ctx_t *ctx,
 
 ### 5. Payloads (`efex-payloads.c/h`)
 
-**核心职责**: 架构特定的机器码 Payload
+核心职责：架构特定的机器码 Payload
 
 源码位置: `includes/efex-payloads.h`
 
@@ -318,7 +317,7 @@ int sunxi_efex_fel_payloads_writel(const struct sunxi_efex_ctx_t *ctx,
 struct payloads_ops *sunxi_efex_fel_get_current_payload(void);
 ```
 
-**支持的架构**:
+支持的架构如下：
 | 架构 | 文件 | 状态 |
 |------|------|------|
 | ARM32 (ARMv7) | `src/arch/arm.c` | 完整实现 |
@@ -327,7 +326,7 @@ struct payloads_ops *sunxi_efex_fel_get_current_payload(void);
 
 ### 6. USB Backend (`src/usb/*.c`)
 
-**核心职责**: 跨平台 USB 驱动抽象
+核心职责：跨平台 USB 驱动抽象
 
 源码位置: `includes/usb_layer.h`
 
@@ -387,4 +386,3 @@ int sunxi_efex_fel_payloads_readl(const struct sunxi_efex_ctx_t *ctx,
 int sunxi_efex_fel_payloads_writel(const struct sunxi_efex_ctx_t *ctx,
                                    uint32_t value, uint32_t addr);
 ```
-

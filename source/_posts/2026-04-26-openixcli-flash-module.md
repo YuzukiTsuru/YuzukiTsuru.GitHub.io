@@ -1,5 +1,5 @@
 ---
-title: OpenixCLI Flash 模块深度解析：FEL/FES 双模式刷写引擎
+title: OpenixCLI flash 模块：刷机流程与协议交互
 tags: [Embedded, Firmware, Rust, OpenixCLI]
 date: 2026-04-26 00:00:00
 permalink: /posts/openixcli-flash-module/
@@ -7,7 +7,7 @@ permalink: /posts/openixcli-flash-module/
 
 ## 概述
 
-Flash 模块是 OpenixCLI 的核心刷写引擎，负责协调 FEL（USB Boot）和 FES（U-Boot）两种模式的固件刷写流程。它处理设备检测、DRAM 初始化、U-Boot 下载、设备重连、分区刷写、Boot 写入等完整流程，是嵌入式固件刷写的典型实现。
+Flash 模块是 OpenixCLI 的刷写引擎，协调 FEL（USB Boot）与 FES（U-Boot）两种模式下的刷写流程，涵盖设备检测、DRAM 初始化、U-Boot 下载、设备重连、分区刷写与 Boot 写入。
 
 ### 模块结构
 
@@ -32,8 +32,6 @@ src/flash/
         ├── raw_download.rs
         └── sparse_parser.rs
 ```
-
----
 
 ## 核心数据结构
 
@@ -138,8 +136,6 @@ pub struct PartitionDownloadInfo {
 }
 ```
 
----
-
 ## FEL vs FES 模式对比
 
 ### 设备模式识别
@@ -163,8 +159,6 @@ let has_fel = mode == libefex::DeviceMode::Fel;
 | 分区刷写    | 需要     | 需要                     |
 | Boot 写入   | 需要     | 需要                     |
 | 设备重启    | 需要     | 需要                     |
-
----
 
 ## Flasher::execute 主流程
 
@@ -270,8 +264,6 @@ flowchart TD
     F6 --> G[设置设备模式]
     G --> H[结束]
 ```
-
----
 
 ## FEL Handler 详解
 
@@ -480,8 +472,6 @@ async fn reconnect_device(&self) -> FlashResult<libefex::Context> {
 }
 ```
 
----
-
 ## FES Handler 详解
 
 ### FesHandler 结构
@@ -624,8 +614,6 @@ fn prepare_partition_download_list(
 }
 ```
 
----
-
 ## 分区刷写流程
 
 ### Raw vs Sparse 格式检测
@@ -767,8 +755,6 @@ async fn download_sparse(
 }
 ```
 
----
-
 ## Boot 写入流程
 
 ```rust
@@ -809,8 +795,6 @@ impl<'a> BootDownload<'a> {
 }
 ```
 
----
-
 ## 设备模式设置
 
 ```rust
@@ -829,9 +813,7 @@ async fn set_device_mode(&self, ctx: &libefex::Context) -> FlashResult<()> {
 }
 ```
 
----
-
-## 代码亮点
+## 实现要点
 
 ### 1. 异步重连机制
 
@@ -885,8 +867,6 @@ match chunk_header.chunk_type {
     CHUNK_TYPE_CRC32 => { /* 验证 */ },
 }
 ```
-
----
 
 ## 完整刷写流程图
 

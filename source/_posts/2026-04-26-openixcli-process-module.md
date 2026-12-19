@@ -1,5 +1,5 @@
 ---
-title: OpenixCLI Process 模块深度解析：进度追踪与阶段管理
+title: OpenixCLI process 模块：进程控制与状态管理
 tags: [Embedded, Rust, OpenixCLI]
 date: 2026-04-26 00:00:00
 permalink: /posts/openixcli-process-module/
@@ -7,7 +7,7 @@ permalink: /posts/openixcli-process-module/
 
 ## 概述
 
-固件刷写是一个多阶段的复杂过程，涉及设备检测、DRAM 初始化、U-Boot 下载、分区刷写等步骤。OpenixCLI 的 Process 模块提供全局进度追踪系统，使用原子操作实现线程安全的状态管理，同时支持 CLI 进度条和 TUI 实时轮询两种模式。
+固件刷写由设备检测、DRAM 初始化、U-Boot 下载与分区刷写等多个阶段构成。Process 模块提供全局进度追踪机制，以原子操作实现线程安全的状态管理，并同时支持 CLI 进度条与 TUI 轮询两种展示方式。
 
 ### 模块结构
 
@@ -26,8 +26,6 @@ pub use global_progress::{multi_progress, StageType};
 pub use reporter::ProgressReporter;
 pub use stages::FlashStages;
 ```
-
----
 
 ## 架构与依赖
 
@@ -48,8 +46,6 @@ Process Module
 ├── std::sync::Mutex - 复合类型互斥保护
 └── std::time::Instant - 速度计算时间戳
 ```
-
----
 
 ## 核心数据结构
 
@@ -212,8 +208,6 @@ pub struct ProgressSnapshot {
 }
 ```
 
----
-
 ## 全局状态管理
 
 ### 全局实例
@@ -258,8 +252,6 @@ pub fn is_tui_mode() -> bool {
 }
 ```
 
----
-
 ## FlashStages 阶段序列
 
 ### FEL 模式阶段序列
@@ -302,8 +294,6 @@ pub fn for_fes_mode() -> Self {
     instance
 }
 ```
-
----
 
 ## 阶段进度计算
 
@@ -386,8 +376,6 @@ pub fn set_partition_stage_weight(&self, total_bytes: u64) {
 - stage_weight: 当前阶段权重
 ```
 
----
-
 ## 速度计算机制
 
 ```rust
@@ -460,8 +448,6 @@ pub fn update_progress_message(&self) {
 }
 ```
 
----
-
 ## TUI 模式快照机制
 
 ```rust
@@ -484,7 +470,7 @@ pub fn snapshot(&self) -> ProgressSnapshot {
 }
 ```
 
-**TUI 中的使用方式：**
+TUI 中的使用方式如下：
 
 ```rust
 // TUI 每帧轮询进度
@@ -496,8 +482,6 @@ app.current_partition = snapshot.current_partition;
 app.speed = format_speed(snapshot.speed);
 app.stages = snapshot.stages;
 ```
-
----
 
 ## ProgressReporter 封装
 
@@ -555,8 +539,6 @@ impl ProgressReporter {
     }
 }
 ```
-
----
 
 ## 调用流程分析
 
@@ -653,9 +635,7 @@ impl Flasher {
 ⠋ [00:00:05] [██████████░░░░░░░░░░░░░░░░░░░░░░] 42% [rootfs] 2.5 MB/s 45.2/128.0 MB
 ```
 
----
-
-## 代码亮点
+## 实现要点
 
 ### 1. AtomicU64 线程安全计数
 
@@ -669,7 +649,7 @@ self.total_weight.store(100, Ordering::SeqCst);
 let weight = self.completed_weight.fetch_add(weight, Ordering::SeqCst);
 ```
 
-**原子操作类型：**
+原子操作类型如下：
 
 | 类型        | 作用                   |
 | ----------- | ---------------------- |
@@ -730,8 +710,6 @@ pb.set_style(
 pb.enable_steady_tick(Duration::from_millis(100));  // 自动刷新
 ```
 
----
-
 ## 阶段进度时线图
 
 ```mermaid
@@ -754,8 +732,6 @@ gantt
     Writing Boot   :crit, 95, 98
     Setting Mode   :crit, 98, 100
 ```
-
----
 
 ## 实践示例
 
@@ -840,8 +816,6 @@ println!("当前分区: {}", snapshot.current_partition);
 println!("传输速度: {:.2} MB/s", snapshot.speed / (1024.0 * 1024.0));
 println!("已完成阶段: {}", snapshot.stages.iter().filter(|s| s.completed).count());
 ```
-
----
 
 ## 数据结构关系图
 

@@ -1,21 +1,15 @@
 ---
-title: 'lessampler: AudioModel 模块 - WORLD 声码器的 C++ 封装'
+title: lessampler AudioModel 模块设计与 WORLD 声码器 C++ 封装
 tags: [lessampler, UTAU]
-mathjax: true
 date: 2026-04-20 00:00:00
+mathjax: true
 ---
 
-AudioModel 模块是 lessampler 的核心音频处理模块，负责对原始音频进行分析和合成。该模块封装了著名的 WORLD 声码器库，提供了高质量的歌声分析和重建能力。
+本文分析歌声合成引擎 lessampler 中 AudioModel 模块的架构设计与实现细节。作为系统的核心音频分析与重建层，AudioModel 对 WORLD 声码器库进行了面向 C++ 的封装与内存安全抽象。WORLD 声码器将语音信号解耦为基频轮廓（$F_0$）、频谱包络（Spectral Envelope，表征共振峰与音色特性）及非周期性参数（Aperiodicity，表征清浊音与噪声成分比例）三类独立声学参数，从而使后续模块得以在不破坏原始音色的前提下独立执行音高变换与时间拉伸。
 
-WORLD 是由日本名古屋工业大学开发的声码器，能够将语音信号分解为三个基本成分：
+## 1. 模块目录结构
 
-- **F0（基频）**：音高轮廓曲线
-- **频谱包络**：音色特征，包含共振峰信息
-- **非周期性**：噪声成分，描述声音的清浊音特性
-
-这种分解方式使得我们可以独立修改音高、音色和噪声特性，这是歌声合成器的基础能力。
-
-## 模块结构
+AudioModel 模块按分析、数据结构、门面调度与合成四部分分层组织，其目录结构如下：
 
 ```
 AudioModel/
@@ -28,13 +22,13 @@ AudioModel/
     └── Synthesis.h/cpp    # WORLD 合成封装
 ```
 
----
+## 2. 核心数据结构设计
 
-## 数据结构详解
+模块内部维护了两套声学参数数据结构，分别对应 WORLD 底层 C 接口的原始指针表示与上层 C++ 逻辑所需的 RAII 安全容器表示。
 
-### WorldPara 结构体
+### 2.1 `WorldPara` 原始分析结构
 
-`WorldPara.h` 定义了 WORLD 分析的原始输出结构，使用 C 风格指针：
+`WorldPara.h` 定义了直接对接 WORLD 分析算法的 C 风格数据结构，以裸指针承载一维与二维动态数组：
 
 ```cpp
 typedef struct WorldPara_ {
@@ -46,23 +40,23 @@ typedef struct WorldPara_ {
     int f0_length = 0;           // 帧数
 
     double **spectrogram = nullptr;     // 频谱包络（二维数组）
-    double **aperiodicity = nullptr;     // periodicity（二维数组）
+    double **aperiodicity = nullptr;    // 非周期性（二维数组）
     int fft_size = 0;                   // FFT 大小
 } WorldPara;
 ```
 
-**关键字段解析**：
+各核心声学参数字段的物理含义及维度约束如表所示。
 
-| 字段           | 含义       | 用途                                               |
-| -------------- | ---------- | -------------------------------------------------- |
-| `frame_period` | 分析帧间隔 | 决定时间分辨率，默认 5ms                           |
-| `f0`           | 基频数组   | 存储每帧的基频值（Hz），0 表示静音                 |
-| `spectrogram`  | 频谱包络   | 每帧的频谱幅度，维度为 `[f0_length][fft_size/2+1]` |
-| `aperiodicity` | 非周期性   | 每帧的噪声比例，值范围 0~1                         |
+| 字段           | 含义         | 说明与维度约束                                       |
+| -------------- | ------------ | ---------------------------------------------------- |
+| `frame_period` | 分析帧间隔   | 决定时间轴分辨率，默认 5 ms                          |
+| `f0`           | 基频数组     | 存储每帧基频值（Hz），0 表示静音或无声段             |
+| `spectrogram`  | 频谱包络     | 每帧频谱幅度矩阵，维度为 `[f0_length][fft_size/2+1]` |
+| `aperiodicity` | 非周期性矩阵 | 每帧噪声能量比例，取值范围 $[0, 1]$                  |
 
-### lessAudioModel 结构体
+### 2.2 `lessAudioModel` 容器化模型
 
-`lessAudioModel.h` 提供了 STL 容器安全版本，便于 C++ 代码使用：
+为避免裸指针在跨模块传递过程中引发生命周期管理与内存泄漏风险，`lessAudioModel.h` 将上述数组统一封装为 `std::vector` 容器，借助 RAII 机制自动管理内存并支持标准库算法互操作：
 
 ```cpp
 typedef struct lessAudioModel_ {
@@ -79,19 +73,9 @@ typedef struct lessAudioModel_ {
 } lessAudioModel;
 ```
 
-**设计考虑**：
+## 3. `WorldModule` 声学分析封装
 
-- 使用 `std::vector` 替代原始指针，避免手动内存管理
-- 自动支持 RAII（资源获取即初始化）
-- 与 STL 算法无缝集成
-
----
-
-## WorldModule 类详解
-
-WorldModule 是音频分析的核心类，将原始 PCM 数据转换为 WORLD 参数。
-
-### 构造函数流程
+`WorldModule` 类承担从原始 PCM 波形提取三类声学参数的完整流程。其构造函数依次设置采样率与帧周期，依据配置选择基频估计算法（DIO 或 Harvest），随后执行 CheapTrick 频谱包络估计与 D4C 非周期性估计：
 
 ```cpp
 WorldModule::WorldModule(double *x, int x_length, int fs, lessConfigure config) {
@@ -114,9 +98,9 @@ WorldModule::WorldModule(double *x, int x_length, int fs, lessConfigure config) 
 }
 ```
 
-### F0EstimationDio() 函数
+### 3.1 基频估计：DIO 与 Harvest
 
-DIO 算法是 WORLD 提供的快速 F0 估计方法：
+`F0EstimationDio()` 封装了 WORLD 的时域快速基频估计算法 DIO。该算法通过降采样因子 `speed` 权衡计算开销与精度，并在初估计完成后调用 `StoneMask` 后处理过程对基频轨迹进行精细修正：
 
 ```cpp
 void WorldModule::F0EstimationDio() {
@@ -158,15 +142,7 @@ void WorldModule::F0EstimationDio() {
 }
 ```
 
-**DIO 算法原理**：
-
-- 使用基于时域的方法估计 F0
-- 通过降采样提高计算效率
-- `StoneMask` 是一个后处理步骤，进一步修正 F0 值
-
-### F0EstimationHarvest() 函数
-
-Harvest 是更精确但更慢的 F0 估计算法：
+针对对基频估计精度要求更高的离线分析场景，`F0EstimationHarvest()` 封装了 Harvest 算法，其接口实现如下：
 
 ```cpp
 void WorldModule::F0EstimationHarvest() {
@@ -186,17 +162,17 @@ void WorldModule::F0EstimationHarvest() {
 }
 ```
 
-**Harvest 与 DIO 的对比**：
+两种基频估计算法的性能特征对比如表所示。
 
-| 特性     | DIO      | Harvest        |
-| -------- | -------- | -------------- |
-| 计算速度 | 快       | 慢             |
-| 精度     | 中等     | 高             |
-| 适用场景 | 实时处理 | 高质量离线分析 |
+| 特性     | DIO（含 StoneMask） | Harvest            |
+| -------- | ------------------- | ------------------ |
+| 计算速度 | 较快                | 较慢               |
+| 估计精度 | 中等                | 较高               |
+| 适用场景 | 实时或低延迟处理    | 高质量离线歌声分析 |
 
-### SpectralEnvelopeEstimation() 函数
+### 3.2 频谱包络估计：CheapTrick
 
-频谱包络估计使用 CheapTrick 算法：
+频谱包络提取由 `SpectralEnvelopeEstimation()` 调用 CheapTrick 算法实现。FFT 点数支持通过配置显式指定，或由 `GetFFTSizeForCheapTrick()` 根据采样率与基频下限自动推导；FFT 尺寸决定了每帧的频率采样点数（$\text{fft\_size} / 2 + 1$），其与最低可分析基频满足 $f_{0,\min} = 3.0 \cdot f_s / \text{fft\_size}$ 的约束关系：
 
 ```cpp
 void WorldModule::SpectralEnvelopeEstimation() {
@@ -229,15 +205,9 @@ void WorldModule::SpectralEnvelopeEstimation() {
 }
 ```
 
-**CheapTrick 算法要点**：
+### 3.3 非周期性估计：D4C
 
-- FFT 大小决定了频谱分辨率：`fft_size/2 + 1` 个频率点
-- F0 下限决定最低可分析的基频
-- 公式：最低 F0 = `3.0 * fs / fft_size`
-
-### AperiodicityEstimation() 函数
-
-非周期性估计使用 D4C 算法：
+`AperiodicityEstimation()` 通过 D4C 算法计算各频带的非周期性分布。参数值趋近于 0 表征强周期性谐波成分，趋近于 1 表征纯非周期性噪声成分，配置项 `ap_threshold`（默认 0.10）用于控制清浊音及静音段的判定灵敏度：
 
 ```cpp
 void WorldModule::AperiodicityEstimation() {
@@ -260,21 +230,9 @@ void WorldModule::AperiodicityEstimation() {
 }
 ```
 
-**非周期性参数含义**：
+## 4. `Synthesis` 波形重建实现
 
-- 值为 0：完全周期性（纯清音）
-- 值为 1：完全非周期性（纯浊音/噪声）
-- 阈值用于判断帧是否为静音或浊音段
-
----
-
-## Synthesis 类详解
-
-Synthesis 类负责从 WORLD 参数重建音频波形。
-
-### SynthesisWav() 函数
-
-使用 WORLD 的实时合成 API：
+`Synthesis` 类负责依据变换后的 `lessAudioModel` 参数重建时域音频波形。`SynthesisWav()` 采用了 WORLD 提供的流式实时合成接口：首先以 64 采样点为块大小初始化 `WorldSynthesizer` 状态，并将容器化模型数据复制到 C 接口所需的连续数组；随后在主循环中通过 `AddParameters()` 逐帧注入基频、频谱与非周期性参数，反复调用 `Synthesis2()` 拉取合成样本块并拼接至输出缓冲区，同时借助 `IsLocked()` 监测合成器内部缓冲区锁定状态以防止死循环：
 
 ```cpp
 void Synthesis::SynthesisWav() const {
@@ -327,18 +285,9 @@ void Synthesis::SynthesisWav() const {
 }
 ```
 
-**实时合成流程**：
+## 5. `AudioModel` 门面协调与数据转换
 
-1. 初始化合成器状态
-2. 逐帧添加参数（F0、频谱、非周期性）
-3. 触发合成，获取 64 采样块
-4. 拼接输出缓冲区
-
----
-
-## AudioModel 门面类
-
-AudioModel 类协调 WorldModule 和数据转换：
+`AudioModel` 类作为外部调用入口，封装了 `WorldModule` 实例化及底层参数向容器结构的转换过程：
 
 ```cpp
 AudioModel::AudioModel(double *x, int x_length, int fs,
@@ -357,7 +306,7 @@ AudioModel::AudioModel(double *x, int x_length, int fs,
 }
 ```
 
-### InitAudioModel() 数据转换
+`InitAudioModel()` 将 `WorldPara` 中的一维 `f0`、`time_axis` 以及二维 `spectrogram`、`aperiodicity` 逐帧拷贝至 `_lessAudioModel` 的对应 `std::vector` 中，并计算频域采样长度 `w_length = fft_size / 2 + 1`：
 
 ```cpp
 void AudioModel::InitAudioModel() {
@@ -397,33 +346,22 @@ void AudioModel::InitAudioModel() {
 }
 ```
 
----
+## 6. 分析配置参数与模块交互流程
 
-## 配置参数对分析的影响
-
-`lessConfigure` 类定义了分析参数：
+`lessConfigure` 定义的各项分析配置及其默认值汇总如下表。在具体应用中，追求离线分析精度时通常选取 `HARVEST` 模式并设置 `frame_period = 5 ms`；对处理时延敏感时可选用 `DIO` 模式并提高降采样因子 `f0_speed`；针对低音人声需下调 `f0_floor` 至 20–30 Hz，而保留更多高频细节则可通过增大 `fft_size` 实现。
 
 | 参数                       | 默认值  | 作用                   |
 | -------------------------- | ------- | ---------------------- |
 | `f0_mode`                  | HARVEST | F0 估计算法选择        |
-| `audio_model_frame_period` | ~5.8ms  | 帧周期，决定时间分辨率 |
+| `audio_model_frame_period` | ~5.8 ms | 帧周期，决定时间分辨率 |
 | `f0_speed`                 | 1       | DIO 降采样比例         |
-| `f0_dio_floor`             | 40Hz    | DIO F0 下限            |
-| `f0_harvest_floor`         | 40Hz    | Harvest F0 下限        |
-| `f0_cheap_trick_floor`     | 71Hz    | CheapTrick F0 下限     |
+| `f0_dio_floor`             | 40 Hz   | DIO F0 下限            |
+| `f0_harvest_floor`         | 40 Hz   | Harvest F0 下限        |
+| `f0_cheap_trick_floor`     | 71 Hz   | CheapTrick F0 下限     |
 | `ap_threshold`             | 0.10    | D4C 清浊音阈值         |
 | `fft_size`                 | 1024    | FFT 大小（自定义模式） |
 
-**参数调优建议**：
-
-- 高质量分析：使用 HARVEST，frame_period=5ms
-- 快速处理：使用 DIO，speed=2 或更高
-- 低音分析：降低 f0_floor 到 20-30Hz
-- 高频细节：增大 fft_size
-
----
-
-## 模块交互流程图
+AudioModel 与上下游模块之间的数据流向如下所示：
 
 ```
 原始音频 PCM (x, x_length, fs)
@@ -463,9 +401,7 @@ AudioProcess  FileIO (存储)
 输出音频 PCM
 ```
 
----
-
-## 使用示例
+典型调用路径如下代码所示，演示了配置加载、音频读取、声学模型构建及波形重建的完整过程：
 
 ```cpp
 #include "AudioModel/AudioModel.h"

@@ -1,11 +1,9 @@
 ---
-title: libefex USB 协议层详解：数据包结构与通信流程
+title: libefex USB 协议
 tags: [Embedded, Allwinner, USB, C, libefex]
 date: 2026-04-30 00:00:00
 permalink: /posts/libefex-usb-protocol/
 ---
-
-# libefex USB 协议层
 
 ## USB 数据包结构
 
@@ -147,14 +145,14 @@ enum sunxi_efex_cmd_t {
 };
 ```
 
-| 命令 | 值 | 模式 | 说明 |
-|------|-----|------|------|
-| `EFEX_CMD_FEL_WRITE` | 0x0101 | FEL | 写入内存 |
-| `EFEX_CMD_FEL_EXEC` | 0x0102 | FEL | 执行代码 |
-| `EFEX_CMD_FEL_READ` | 0x0103 | FEL | 读取内存 |
-| `EFEX_CMD_FES_DOWN` | 0x0206 | FES | 下载数据 |
-| `EFEX_CMD_FES_UP` | 0x0207 | FES | 上传数据 |
-| `EFEX_CMD_FES_QUERY_STORAGE` | 0x0209 | FES | 查询存储 |
+| 命令                         | 值     | 模式 | 说明     |
+| ---------------------------- | ------ | ---- | -------- |
+| `EFEX_CMD_FEL_WRITE`         | 0x0101 | FEL  | 写入内存 |
+| `EFEX_CMD_FEL_EXEC`          | 0x0102 | FEL  | 执行代码 |
+| `EFEX_CMD_FEL_READ`          | 0x0103 | FEL  | 读取内存 |
+| `EFEX_CMD_FES_DOWN`          | 0x0206 | FES  | 下载数据 |
+| `EFEX_CMD_FES_UP`            | 0x0207 | FES  | 上传数据 |
+| `EFEX_CMD_FES_QUERY_STORAGE` | 0x0209 | FES  | 查询存储 |
 
 ## USB 请求/响应流程
 
@@ -172,13 +170,13 @@ sequenceDiagram
 
     Note over Host,Device: 2. 发送请求
     USB->>Device: Bulk OUT Transfer (请求包)
-    
+
     Note over Host,Device: 3. 发送数据 (如果有)
     USB->>Device: Bulk OUT Transfer (数据)
 
     Note over Host,Device: 4. 接收响应
     Device-->>USB: Bulk IN Transfer (响应包)
-    
+
     Note over Host,Device: 5. 接收返回数据 (如果有)
     Device-->>USB: Bulk IN Transfer (数据)
 
@@ -193,7 +191,7 @@ sequenceDiagram
 源码位置: `src/efex-usb.c:55-75`
 
 ```c
-int sunxi_usb_write(const struct sunxi_efex_ctx_t *ctx, 
+int sunxi_usb_write(const struct sunxi_efex_ctx_t *ctx,
                     const void *buf, const size_t len) {
     if (!ctx || !buf) {
         return EFEX_ERR_NULL_PTR;
@@ -216,7 +214,7 @@ int sunxi_usb_write(const struct sunxi_efex_ctx_t *ctx,
     if (ret != 0) {
         return EFEX_ERR_PROTOCOL;
     }
-    
+
     return EFEX_ERR_SUCCESS;
 }
 ```
@@ -226,7 +224,7 @@ int sunxi_usb_write(const struct sunxi_efex_ctx_t *ctx,
 源码位置: `src/efex-usb.c:77-97`
 
 ```c
-int sunxi_usb_read(const struct sunxi_efex_ctx_t *ctx, 
+int sunxi_usb_read(const struct sunxi_efex_ctx_t *ctx,
                    const void *data, const size_t len) {
     if (!ctx || !data) {
         return EFEX_ERR_NULL_PTR;
@@ -249,7 +247,7 @@ int sunxi_usb_read(const struct sunxi_efex_ctx_t *ctx,
     if (ret != 0) {
         return EFEX_ERR_PROTOCOL;
     }
-    
+
     return EFEX_ERR_SUCCESS;
 }
 ```
@@ -278,12 +276,12 @@ int sunxi_send_usb_request(const struct sunxi_efex_ctx_t *ctx,
 
     // 发送请求包
     const int ret = sunxi_usb_bulk_send(ctx->hdl, ctx->epout,
-                                        (const char *) &req, 
+                                        (const char *) &req,
                                         sizeof(struct sunxi_usb_request_t));
     if (ret != 0) {
         return EFEX_ERR_USB_TRANSFER;
     }
-    
+
     return EFEX_ERR_SUCCESS;
 }
 ```
@@ -412,4 +410,3 @@ graph TB
     I1 --> L1 --> L2
     I1 --> W1 --> W2
 ```
-

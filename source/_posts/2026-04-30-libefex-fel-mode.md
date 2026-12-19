@@ -1,11 +1,9 @@
 ---
-title: libefex FEL 模式操作详解：内存读写与代码执行
+title: libefex FEL 模式：内存读写与代码执行
 tags: [Embedded, Allwinner, Firmware, C, libefex]
 date: 2026-04-30 00:00:00
 permalink: /posts/libefex-fel-mode/
 ---
-
-# libefex FEL 模式操作
 
 ## FEL 模式简介
 
@@ -20,7 +18,7 @@ FEL (Firmware Extraction Level) 是全志芯片 BootROM 中内置的低级子程
 源码位置: `src/efex-fel.c:12-32`
 
 ```c
-int sunxi_efex_fel_exec(const struct sunxi_efex_ctx_t *ctx, 
+int sunxi_efex_fel_exec(const struct sunxi_efex_ctx_t *ctx,
                         const uint32_t addr) {
     if (!ctx) {
         return EFEX_ERR_NULL_PTR;
@@ -54,29 +52,29 @@ int sunxi_efex_fel_exec(const struct sunxi_efex_ctx_t *ctx,
 ```mermaid
 flowchart TD
     A[sunxi_efex_fel_exec] --> B{ctx 有效?}
-    
+
     B -->|否| C[返回 NULL_PTR]
-    
+
     B -->|是| D{mode == FEL?}
-    
+
     D -->|否| E[返回 INVALID_DEVICE_MODE]
-    
+
     D -->|是| F[发送 FEL_EXEC 命令]
-    
+
     F --> G[sunxi_send_efex_request<br/>cmd=0x0102 addr=目标地址]
-    
+
     G --> H{请求成功?}
-    
+
     H -->|否| I[返回 USB_TRANSFER 错误]
-    
+
     H -->|是| J[读取执行状态]
-    
+
     J --> K[sunxi_read_efex_status]
-    
+
     K --> L{状态正常?}
-    
+
     L -->|否| M[返回错误状态]
-    
+
     L -->|是| N[返回 SUCCESS]
 ```
 
@@ -88,12 +86,12 @@ flowchart TD
 
 ```c
 static inline int sunxi_efex_fel_read_data(
-        const struct sunxi_efex_ctx_t *ctx, 
-        const uint32_t addr, 
-        const char *buf, 
+        const struct sunxi_efex_ctx_t *ctx,
+        const uint32_t addr,
+        const char *buf,
         const ssize_t size) {
     int ret = 0;
-    
+
     // 1. 发送读取请求
     ret = sunxi_send_efex_request(ctx, EFEX_CMD_FEL_READ, addr, size);
     if (ret != EFEX_ERR_SUCCESS) {
@@ -111,7 +109,7 @@ static inline int sunxi_efex_fel_read_data(
     if (ret < 0) {
         return ret;
     }
-    
+
     return EFEX_ERR_SUCCESS;
 }
 ```
@@ -126,18 +124,18 @@ sequenceDiagram
 
     API->>USB: sunxi_send_efex_request(FEL_READ, addr, size)
     USB->>Device: 发送读取命令包
-    
+
     Device-->>USB: 准备数据
     USB->>API: sunxi_usb_read(buf, size)
     USB->>Device: 批量 IN 传输
     Device-->>USB: 返回数据
     USB-->>API: 数据写入 buf
-    
+
     API->>USB: sunxi_read_efex_status
     USB->>Device: 读取状态
     Device-->>USB: 状态响应
     USB-->>API: 返回状态值
-    
+
     API-->>API: 检查状态并返回结果
 ```
 
@@ -146,7 +144,7 @@ sequenceDiagram
 源码位置: `src/efex-fel.c:74-100`
 
 ```c
-int sunxi_efex_fel_read(const struct sunxi_efex_ctx_t *ctx, 
+int sunxi_efex_fel_read(const struct sunxi_efex_ctx_t *ctx,
                         uint32_t addr, char *buf, ssize_t len) {
     if (!ctx || !buf) {
         return EFEX_ERR_NULL_PTR;
@@ -162,12 +160,12 @@ int sunxi_efex_fel_read(const struct sunxi_efex_ctx_t *ctx,
     }
 
     int ret = EFEX_ERR_SUCCESS;
-    
+
     // 分块读取循环
     while (len > 0) {
         // 计算本次传输大小 (最大 64KB)
-        const uint32_t n = len > EFEX_CODE_MAX_SIZE 
-                          ? EFEX_CODE_MAX_SIZE 
+        const uint32_t n = len > EFEX_CODE_MAX_SIZE
+                          ? EFEX_CODE_MAX_SIZE
                           : (uint32_t) len;
 
         // 执行单次读取
@@ -180,7 +178,7 @@ int sunxi_efex_fel_read(const struct sunxi_efex_ctx_t *ctx,
         buf += n;
         len -= n;
     }
-    
+
     return ret;
 }
 ```
@@ -193,12 +191,12 @@ int sunxi_efex_fel_read(const struct sunxi_efex_ctx_t *ctx,
 
 ```c
 static inline int sunxi_efex_fel_write_data(
-        const struct sunxi_efex_ctx_t *ctx, 
-        const uint32_t addr, 
-        const char *buf, 
+        const struct sunxi_efex_ctx_t *ctx,
+        const uint32_t addr,
+        const char *buf,
         const ssize_t size) {
     int ret = 0;
-    
+
     // 1. 发送写入请求
     ret = sunxi_send_efex_request(ctx, EFEX_CMD_FEL_WRITE, addr, size);
     if (ret != EFEX_ERR_SUCCESS) {
@@ -216,7 +214,7 @@ static inline int sunxi_efex_fel_write_data(
     if (ret < 0) {
         return ret;
     }
-    
+
     return EFEX_ERR_SUCCESS;
 }
 ```
@@ -226,7 +224,7 @@ static inline int sunxi_efex_fel_write_data(
 源码位置: `src/efex-fel.c:102-128`
 
 ```c
-int sunxi_efex_fel_write(const struct sunxi_efex_ctx_t *ctx, 
+int sunxi_efex_fel_write(const struct sunxi_efex_ctx_t *ctx,
                          uint32_t addr, const char *buf, ssize_t len) {
     if (!ctx || !buf) {
         return EFEX_ERR_NULL_PTR;
@@ -242,12 +240,12 @@ int sunxi_efex_fel_write(const struct sunxi_efex_ctx_t *ctx,
     }
 
     int ret = EFEX_ERR_SUCCESS;
-    
+
     // 分块写入循环
     while (len > 0) {
         // 计算本次传输大小 (最大 64KB)
-        const uint32_t n = len > EFEX_CODE_MAX_SIZE 
-                          ? EFEX_CODE_MAX_SIZE 
+        const uint32_t n = len > EFEX_CODE_MAX_SIZE
+                          ? EFEX_CODE_MAX_SIZE
                           : (uint32_t) len;
 
         // 执行单次写入
@@ -260,7 +258,7 @@ int sunxi_efex_fel_write(const struct sunxi_efex_ctx_t *ctx,
         buf += n;
         len -= n;
     }
-    
+
     return ret;
 }
 ```
@@ -270,33 +268,33 @@ int sunxi_efex_fel_write(const struct sunxi_efex_ctx_t *ctx,
 ```mermaid
 flowchart TD
     A[sunxi_efex_fel_write] --> B{参数检查}
-    
+
     B -->|ctx/buf 为空| C[返回 NULL_PTR]
     B -->|len <= 0| D[返回 INVALID_PARAM]
     B -->|mode != FEL| E[返回 INVALID_DEVICE_MODE]
-    
+
     B -->|检查通过| F[进入分块循环]
-    
+
     F --> G{len > 0?}
-    
+
     G -->|否| H[返回 SUCCESS]
-    
+
     G -->|是| I[计算本次大小 n<br/>min len, 64KB]
-    
+
     I --> J[sunxi_efex_fel_write_data]
-    
+
     J --> K[发送 FEL_WRITE 命令<br/>addr + size]
-    
+
     K --> L[发送数据块到设备]
-    
+
     L --> M[读取状态确认]
-    
+
     M --> N{状态正常?}
-    
+
     N -->|否| O[返回错误]
-    
+
     N -->|是| P[更新指针<br/>addr += n<br/>buf += n<br/>len -= n]
-    
+
     P --> G
 ```
 
@@ -306,15 +304,15 @@ flowchart TD
 
 ```c
 // 带进度回调的读取
-int sunxi_efex_fel_read_cb(const struct sunxi_efex_ctx_t *ctx, 
+int sunxi_efex_fel_read_cb(const struct sunxi_efex_ctx_t *ctx,
                            uint32_t addr, const char *buf, ssize_t len,
                            void (*callback)(ssize_t done)) {
     // ... 初始化检查 ...
 
     int ret = EFEX_ERR_SUCCESS;
     while (len > 0) {
-        const uint32_t n = len > EFEX_CODE_MAX_SIZE 
-                          ? EFEX_CODE_MAX_SIZE 
+        const uint32_t n = len > EFEX_CODE_MAX_SIZE
+                          ? EFEX_CODE_MAX_SIZE
                           : (uint32_t) len;
 
         ret = sunxi_efex_fel_read_data(ctx, addr, buf, n);
@@ -333,15 +331,15 @@ int sunxi_efex_fel_read_cb(const struct sunxi_efex_ctx_t *ctx,
 }
 
 // 带进度回调的写入
-int sunxi_efex_fel_write_cb(const struct sunxi_efex_ctx_t *ctx, 
+int sunxi_efex_fel_write_cb(const struct sunxi_efex_ctx_t *ctx,
                             uint32_t addr, const char *buf, ssize_t len,
                             void (*callback)(ssize_t done)) {
     // ... 初始化检查 ...
 
     int ret = EFEX_ERR_SUCCESS;
     while (len > 0) {
-        const uint32_t n = len > EFEX_CODE_MAX_SIZE 
-                          ? EFEX_CODE_MAX_SIZE 
+        const uint32_t n = len > EFEX_CODE_MAX_SIZE
+                          ? EFEX_CODE_MAX_SIZE
                           : (uint32_t) len;
 
         ret = sunxi_efex_fel_write_data(ctx, addr, buf, n);
@@ -372,19 +370,19 @@ flowchart TD
     F --> G{len > 0?}
     G -->|否| H[返回成功]
     G -->|是| I[计算本次大小 n<br/>min（len, 64KB）]
-    
+
     I --> J[发送 FEL_READ 命令]
-    
+
     J --> K[接收数据块]
-    
+
     K --> L[读取状态]
-    
+
     L --> M{状态正常?}
-    
+
     M -->|否| N[返回错误]
-    
+
     M -->|是| O[更新 addr += n<br/>buf += n<br/>len -= n]
-    
+
     O --> G
 ```
 
@@ -397,15 +395,15 @@ sequenceDiagram
     participant CPU as 设备 CPU
 
     Note over Host,CPU: readl 操作示例
-    
+
     Host->>Memory: sunxi_efex_fel_write(addr, payload_code)
     Host->>Memory: sunxi_efex_fel_write(addr+offset, target_addr)
-    
+
     Host->>CPU: sunxi_efex_fel_exec(addr)
     CPU->>Memory: Payload 执行: 从 target_addr 读取值
     Memory->>CPU: 返回读取的值
     CPU->>Memory: Payload 将值写入 result_addr
-    
+
     Host->>Memory: sunxi_efex_fel_read(result_addr, &value)
     Memory-->>Host: 返回寄存器值
 ```
@@ -415,8 +413,8 @@ sequenceDiagram
 源码位置: `src/efex-common.c:13-32`
 
 ```c
-int sunxi_send_efex_request(const struct sunxi_efex_ctx_t *ctx, 
-                            const enum sunxi_efex_cmd_t type, 
+int sunxi_send_efex_request(const struct sunxi_efex_ctx_t *ctx,
+                            const enum sunxi_efex_cmd_t type,
                             const uint32_t addr,
                             const uint32_t length) {
     if (!ctx) {
@@ -432,7 +430,7 @@ int sunxi_send_efex_request(const struct sunxi_efex_ctx_t *ctx,
     };
 
     // 发送请求
-    const int ret = sunxi_usb_write(ctx, &req, 
+    const int ret = sunxi_usb_write(ctx, &req,
                                     sizeof(struct sunxi_efex_request_t));
     if (ret != 0) {
         return EFEX_ERR_USB_TRANSFER;
@@ -458,7 +456,7 @@ int sunxi_read_efex_status(const struct sunxi_efex_ctx_t *ctx) {
     if (ret != 0) {
         return EFEX_ERR_USB_TRANSFER;
     }
-    
+
     return resp.status;
 }
 ```
@@ -472,49 +470,49 @@ int sunxi_read_efex_status(const struct sunxi_efex_ctx_t *ctx) {
 
 int main() {
     struct sunxi_efex_ctx_t ctx = {0};
-    
+
     // 1. 扫描并连接设备
     int ret = sunxi_scan_usb_device(&ctx);
     if (ret != EFEX_ERR_SUCCESS) {
         printf("Device not found: %s\n", sunxi_efex_strerror(ret));
         return -1;
     }
-    
+
     // 2. 初始化 USB
     ret = sunxi_usb_init(&ctx);
     if (ret != EFEX_ERR_SUCCESS) {
         printf("USB init failed: %s\n", sunxi_efex_strerror(ret));
         return -1;
     }
-    
+
     // 3. 初始化 EFEX 协议
     ret = sunxi_efex_init(&ctx);
     if (ret != EFEX_ERR_SUCCESS) {
         printf("EFEX init failed: %s\n", sunxi_efex_strerror(ret));
         return -1;
     }
-    
+
     // 4. 检查设备模式
     printf("Device mode: %s\n", sunxi_efex_get_device_mode_str(&ctx));
     printf("Chip ID: 0x%08x\n", ctx.resp.id);
-    
+
     // 5. 读取内存 (示例: 读取 SRAM)
     char buf[1024];
     ret = sunxi_efex_fel_read(&ctx, 0x40000000, buf, sizeof(buf));
     if (ret == EFEX_ERR_SUCCESS) {
         printf("Read 1024 bytes from 0x40000000\n");
     }
-    
+
     // 6. 写入内存
     char data[] = {0x01, 0x02, 0x03, 0x04};
     ret = sunxi_efex_fel_write(&ctx, 0x40010000, data, sizeof(data));
-    
+
     // 7. 执行代码
     ret = sunxi_efex_fel_exec(&ctx, 0x40010000);
-    
+
     // 8. 清理
     sunxi_usb_exit(&ctx);
-    
+
     return 0;
 }
 ```
@@ -528,11 +526,10 @@ void progress_callback(ssize_t done) {
 
 int write_with_progress(struct sunxi_efex_ctx_t *ctx) {
     char large_data[1024 * 1024];  // 1MB 数据
-    
+
     int ret = sunxi_efex_fel_write_cb(&ctx, 0x40000000, large_data,
                                        sizeof(large_data), progress_callback);
-    
+
     return ret;
 }
 ```
-
