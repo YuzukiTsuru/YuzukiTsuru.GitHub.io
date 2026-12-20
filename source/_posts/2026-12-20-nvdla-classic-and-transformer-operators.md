@@ -352,7 +352,214 @@ int nvdla_submit_ffn_block(struct nvdla_ctx *ctx, const struct nvdla_ffn_desc *d
 }
 ```
 
-## 5. 算子实现中的工程权衡与性能约束
+## 5. 软件可编程边界与硬件原语演进
+
+从上述算子映射过程可以明确一条架构边界：NVDLA 不具备通用指令集（ISA）、标量/向量寄存器堆及任意控制流跳转能力，无法像 GPU（如 CUDA）那样通过编写通用内核代码让硬件原生执行任意新算子。流片定型之后，硬件层面仅提供有限数量的固定功能原语，软件能够"实现"哪些算子完全取决于目标算子的数学语义能否归约到这些预留原语上，具体可分为三类边界：
+
+1. **软件可等价组合类（无需改动硬件）**：只要目标算子能够拆解为点积、256 项分段线性查表、逐元素加/减/乘及窗口池化的组合，即可由驱动与编译器在纯软件层面完成映射。例如将线性投影与动态矩阵乘映射为 $1 \times 1$ 卷积、通过重填 `SDP LUT` 表项支持任意单变量光滑激活函数（SiLU、GELU、Sigmoid、Tanh、Mish），以及组合 `1×1 Conv + LUT + EW` 实现 SwiGLU 与残差融合。其本质是硬件预留了可配置的基础算术原语，软件负责等价变换与参数编排。
+2. **硬件能力盲区类（必须回退 CPU 或协处理器）**：凡是涉及跨像素/跨通道全局统计归约（如 `Softmax` 的行级最大值与指数求和、`LayerNorm` / `RMSNorm` 的均值与方差统计）或不规则动态索引访存（如 `NMS`、`TopK`、`Gather/Scatter`、动态 `K/V` 的 `Feature Cube → Weight Cube` 转置重排）的算子，由于 NVDLA 缺乏全局归约电路与散聚访存（Gather/Scatter）DMA，软件无法仅靠配置寄存器在 NVDLA 内部闭环完成，必须回退至 CPU 或外部协处理器执行。
+3. **现代 NPU 的硬件预留演进**：针对纯固定功能管线在 Transformer 与新兴算子面前频繁回退 CPU 的架构局限，新一代 NPU 通常在芯片设计阶段采用两类扩展方案。其一是在数据通路中增设专用硬化辅助模块（如硬件转置 DMA 或专用 `Softmax`/`LayerNorm` 引擎）；其二是采用 **Cube（矩阵乘阵列）+ 可编程 Vector（通用 SIMD 向量核）** 的双引擎异构架构——由类似 `CMAC` 的大矩阵阵列承担主体密集乘加，同时在片上集成具备通用指令集的向量处理单元，使新出现的归一化、位置编码（如 RoPE）或自定义激活算子均可通过编写微码在片上完成，避免回退主 CPU 与反复刷新 D-Cache。
+
+### 5.1 硬件扩展架构：硬化归约旁路与 Cube + Vector 双引擎
+
+若要在 NVDLA 架构基础上通过 RTL 修改消除 Transformer 归约算子的 CPU 回退，工程上对应两种微架构改造路径（如下图所示）：
+
+- **路径 A（局部硬化扩展）**：在 `SDP` 内部增加一路流式归约旁路（`Reduction Unit`）与小容量行缓存（`Row SRAM`，仅需缓存单行序列长度 $S$ 或隐藏维度 $D$ 的数据）。第一遍扫描（Pass 1）统计行最大值 $z_{\max}$、指数和 $\sum \exp$ 或平方和 $\sum x_i^2$；第二遍扫描（Pass 2）从片上 `Row SRAM` 读回原值并利用 `SDP` 既有的 `LUT` 与乘法器完成归一化输出，无需经过片外 DRAM。
+- **路径 B（Cube + Vector 紧耦合双引擎）**：保持 `CMAC + CACC` 作为高密度矩阵引擎（Cube），在片上共享 SRAM（Shared Buffer）另一侧挂载具备通用 SIMD 指令集的可编程向量核（VPU）。Cube 产出的中间激活直接驻留于片上共享 SRAM，VPU 就地执行 `Softmax`、`RMSNorm`、`RoPE` 或动态 `K/V` 转置重排后，再交还 Cube 执行下一层矩阵乘，彻底消除 CPU 同步与 D-Cache 一致性开销。
+
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 920 292" width="920" height="292" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <defs>
+    <marker id="arr-op5" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--endspace-text-secondary, #4b5563)"/>
+    </marker>
+    <marker id="arr-op5-g" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#10b981"/>
+    </marker>
+    <marker id="arr-op5-p" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#8b5cf6"/>
+    </marker>
+  </defs>
+  <rect x="14" y="14" width="436" height="264" rx="8" fill="rgba(16,185,129,0.04)" stroke="#10b981" stroke-width="1.3"/>
+  <text x="232" y="36" text-anchor="middle" font-size="12" font-weight="600" fill="#10b981">路径 A：NVDLA SDP 增设硬化归约旁路（最小面积改动）</text>
+  <rect x="28" y="54" width="92" height="50" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="74" y="76" text-anchor="middle" font-size="11" font-weight="600" fill="#3b82f6">CACC / RDMA</text>
+  <text x="74" y="92" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">流式输入 x_i</text>
+  <rect x="150" y="54" width="136" height="50" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.2"/>
+  <text x="218" y="75" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">原 SDP 流水线</text>
+  <text x="218" y="91" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">BS → BN → LUT → CVT</text>
+  <rect x="316" y="54" width="118" height="50" rx="5" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
+  <text x="375" y="76" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">SDP Output</text>
+  <text x="375" y="92" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">写回 int8 结果</text>
+  <rect x="150" y="138" width="136" height="60" rx="6" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="1.4"/>
+  <text x="218" y="160" text-anchor="middle" font-size="10.5" font-weight="600" fill="#10b981">新增: Reduction Unit</text>
+  <text x="218" y="176" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-primary, #1f2937)">MAX / SUM / SUM_SQ</text>
+  <text x="218" y="190" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Pass 1 实时归约统计</text>
+  <rect x="316" y="138" width="118" height="60" rx="6" fill="rgba(245,158,11,0.10)" stroke="#d97706" stroke-width="1.3"/>
+  <text x="375" y="160" text-anchor="middle" font-size="10.5" font-weight="600" fill="#d97706">新增: Row SRAM</text>
+  <text x="375" y="176" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-primary, #1f2937)">单行缓存 (4~16 KB)</text>
+  <text x="375" y="190" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">供 Pass 2 原地重读</text>
+  <rect x="28" y="218" width="406" height="44" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1"/>
+  <text x="231" y="237" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">优点：面积开销极小，直接闭环 Softmax / RMSNorm</text>
+  <text x="231" y="253" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">局限：仍属固定模式，难以覆盖未来任意新算子（如自定义稀疏索引）</text>
+  <line x1="120" y1="79" x2="148" y2="79" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-op5)"/>
+  <line x1="286" y1="79" x2="314" y2="79" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-op5)"/>
+  <path d="M 134 79 L 134 168 L 148 168" fill="none" stroke="#10b981" stroke-width="1.4" marker-end="url(#arr-op5-g)"/>
+  <line x1="286" y1="168" x2="314" y2="168" stroke="#10b981" stroke-width="1.4" marker-end="url(#arr-op5-g)"/>
+  <path d="M 375 138 L 375 120 L 218 120 L 218 106" fill="none" stroke="#d97706" stroke-width="1.3" stroke-dasharray="4 2" marker-end="url(#arr-op5)"/>
+  <rect x="468" y="14" width="438" height="264" rx="8" fill="rgba(139,92,246,0.04)" stroke="#8b5cf6" stroke-width="1.3"/>
+  <text x="687" y="36" text-anchor="middle" font-size="12" font-weight="600" fill="#8b5cf6">路径 B：Cube (CMAC) + 可编程 Vector (VPU) 双引擎架构</text>
+  <rect x="486" y="54" width="150" height="84" rx="6" fill="rgba(59,130,246,0.10)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="561" y="78" text-anchor="middle" font-size="11.5" font-weight="600" fill="#3b82f6">Cube Engine</text>
+  <text x="561" y="96" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">CMAC + CACC 阵列</text>
+  <text x="561" y="114" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">专攻 Conv / GEMM / QKᵀ</text>
+  <text x="561" y="129" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">90%+ 密集乘加算力</text>
+  <rect x="738" y="54" width="150" height="84" rx="6" fill="rgba(139,92,246,0.12)" stroke="#8b5cf6" stroke-width="1.3"/>
+  <text x="813" y="78" text-anchor="middle" font-size="11.5" font-weight="600" fill="#8b5cf6">Vector Engine (VPU)</text>
+  <text x="813" y="96" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">通用 SIMD 指令核</text>
+  <text x="813" y="114" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">软件微码实现任意新算子</text>
+  <text x="813" y="129" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Softmax / Norm / RoPE / Repack</text>
+  <rect x="526" y="156" width="322" height="46" rx="6" fill="rgba(245,158,11,0.12)" stroke="#d97706" stroke-width="1.4"/>
+  <text x="687" y="177" text-anchor="middle" font-size="11" font-weight="600" fill="#d97706">片上共享缓冲区 (Shared On-Chip SRAM / Unified Buffer)</text>
+  <text x="687" y="193" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Cube 与 VPU 通过乒乓 Bank 直接交接激活张量，零 DRAM 往返</text>
+  <rect x="486" y="218" width="402" height="44" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1"/>
+  <text x="687" y="237" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">优点：算法演进无需重新流片，兼顾高算力密度与软件灵活性</text>
+  <text x="687" y="253" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">代价：需设计 VPU 指令集、编译器后端与双核片上同步信号量</text>
+  <line x1="561" y1="138" x2="561" y2="154" stroke="#3b82f6" stroke-width="1.4" marker-end="url(#arr-op5)"/>
+  <line x1="600" y1="156" x2="600" y2="140" stroke="#3b82f6" stroke-width="1.4" marker-end="url(#arr-op5)"/>
+  <line x1="774" y1="138" x2="774" y2="154" stroke="#8b5cf6" stroke-width="1.4" marker-end="url(#arr-op5-p)"/>
+  <line x1="813" y1="156" x2="813" y2="140" stroke="#8b5cf6" stroke-width="1.4" marker-end="url(#arr-op5-p)"/>
+</svg>
+</div>
+
+### 5.2 面向 SDP 的流式归约硬件扩展实现（Verilog RTL）
+
+以路径 A 为例，在原有 NVDLA `SDP` 内部增加一个支持单周期流式归约的模块 `sdp_reduce_unit`，即可硬件加速 `Softmax`（求最大值与指数和）以及 `RMSNorm`（求平方和）。以下可综合 Verilog 代码展示了该模块的核心状态更新逻辑（支持每拍输入 1 个 `int16` 元素的单路流式归约，工程中可按原子宽度并行展开为归约树）：
+
+```verilog
+`timescale 1ns / 1ps
+
+module sdp_reduce_unit #(
+    parameter DATA_W = 16,
+    parameter ACC_W  = 40
+) (
+    input  wire                         clk,
+    input  wire                         rst_n,
+
+    // 控制配置：2'b00=MAX (Softmax Pass1), 2'b01=SUM (Softmax Pass2),
+    //          2'b10=SUM_SQ (RMSNorm Pass1)
+    input  wire [1:0]                   cfg_mode,
+    input  wire                         in_pvld,
+    input  wire                         in_first,   // 当前行首元素，重置累加器
+    input  wire                         in_last,    // 当前行末元素，触发统计结果输出
+    input  wire signed [DATA_W-1:0]     in_data,
+
+    output reg                          out_pvld,
+    output reg  signed [ACC_W-1:0]      out_stat    // 输出 max / sum / sum_sq
+);
+
+    localparam [1:0] MODE_MAX    = 2'b00;
+    localparam [1:0] MODE_SUM    = 2'b01;
+    localparam [1:0] MODE_SUM_SQ = 2'b10;
+
+    // Stage 1：根据模式预处理当前输入（求平方或符号扩展）
+    reg                         st1_pvld;
+    reg                         st1_first;
+    reg                         st1_last;
+    reg [1:0]                   st1_mode;
+    reg signed [2*DATA_W-1:0]   st1_val;
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            st1_pvld  <= 1'b0;
+            st1_first <= 1'b0;
+            st1_last  <= 1'b0;
+            st1_mode  <= 2'b00;
+            st1_val   <= {(2*DATA_W){1'b0}};
+        end else begin
+            st1_pvld  <= in_pvld;
+            st1_first <= in_first;
+            st1_last  <= in_last;
+            st1_mode  <= cfg_mode;
+            if (in_pvld) begin
+                if (cfg_mode == MODE_SUM_SQ)
+                    st1_val <= in_data * in_data;
+                else
+                    st1_val <= {{DATA_W{in_data[DATA_W-1]}}, in_data};
+            end
+        end
+    end
+
+    // Stage 2：跨周期行级归约累加器
+    reg  signed [ACC_W-1:0] acc_reg;
+    wire signed [ACC_W-1:0] st1_ext = {{(ACC_W-2*DATA_W){st1_val[2*DATA_W-1]}}, st1_val};
+    reg  signed [ACC_W-1:0] next_acc;
+
+    always @(*) begin
+        if (st1_first) begin
+            next_acc = st1_ext;
+        end else begin
+            case (st1_mode)
+                MODE_MAX:    next_acc = (st1_ext > acc_reg) ? st1_ext : acc_reg;
+                MODE_SUM,
+                MODE_SUM_SQ: next_acc = acc_reg + st1_ext;
+                default:     next_acc = acc_reg;
+            endcase
+        end
+    end
+
+    always @(posedge clk or negedge rst_n) begin
+        if (!rst_n) begin
+            acc_reg  <= {ACC_W{1'b0}};
+            out_pvld <= 1'b0;
+            out_stat <= {ACC_W{1'b0}};
+        end else begin
+            out_pvld <= st1_pvld & st1_last;
+            if (st1_pvld) begin
+                acc_reg <= next_acc;
+                if (st1_last)
+                    out_stat <= next_acc;
+            end
+        end
+    end
+
+endmodule
+```
+
+在完整 `SDP` 集成时，仅需将 `out_stat`（例如 `RMSNorm` 产出的 $\sum x_i^2$）送入现有 `SDP LUT` 查表求取倒数平方根 $1/\sqrt{\text{mean} + \epsilon}$，随后启动 Pass 2 从 `Row SRAM` 读出该行数据并与该标量因子相乘，即可在硬件内部闭环完成整个归一化算子。
+
+### 5.3 Cube + Vector 双引擎下的片上微码实现示例
+
+相比路径 A 需要为特定归约模式增设固定状态机，在路径 B（Cube + 可编程 Vector 核）架构下，硬件只需预留通用 SIMD 向量指令（向量加载、乘加、水平归约 `vredsum`、倒数平方根 `vrsqrt` 与缩放存储）。此时实现 `RMSNorm` 无需修改任何 RTL，只需编写如下向量微码并在片上共享 SRAM（`ub_x` / `ub_y`）中原地执行：
+
+```c
+/* 运行于片上 Vector Engine (VPU)，假设向量宽度 VL = 16 个 fp16/int16 元素 */
+void vpu_rmsnorm_row(const int16_t *ub_x, const int16_t *ub_gamma,
+                     int16_t *ub_y, uint32_t d_model, float inv_d, float eps)
+{
+    vfloat32_t v_sq_acc = vdup_f32(0.0f);
+
+    /* Pass 1: 片上 SRAM 向量化求平方和，零 DRAM 访存 */
+    for (uint32_t i = 0; i < d_model; i += 16) {
+        vfloat32_t vx = vcvt_s16_f32(vload_ub_s16(ub_x + i));
+        v_sq_acc = vfma_f32(v_sq_acc, vx, vx);      /* v_sq_acc += vx * vx */
+    }
+    float mean_sq = vredsum_f32(v_sq_acc) * inv_d;  /* 硬件水平规约求和 */
+    vfloat32_t v_inv_rms = vdup_f32(vrsqrt_f32(mean_sq + eps));
+
+    /* Pass 2: 乘以 inv_rms 与仿射参数 gamma，写回共享 SRAM 供下一层 Cube 直接读取 */
+    for (uint32_t i = 0; i < d_model; i += 16) {
+        vfloat32_t vx = vcvt_s16_f32(vload_ub_s16(ub_x + i));
+        vfloat32_t vg = vcvt_s16_f32(vload_ub_s16(ub_gamma + i));
+        vfloat32_t vy = vmul_f32(vmul_f32(vx, v_inv_rms), vg);
+        vstore_ub_s16(ub_y + i, vcvt_f32_s16_sat(vy));
+    }
+}
+```
+
+当未来出现旋转位置编码（RoPE）、新型稀疏注意力或动态门控算子时，基于路径 B 的 NPU 仅需更新编译器生成的 VPU 微码即可完成片上支持，这正是现代 AI 加速器普遍从纯固定功能管线演进为"固定矩阵核 + 可编程向量核"的根本原因。
+
+## 6. 算子实现中的工程权衡与性能约束
 
 在实际芯片上部署上述 CNN 与 Transformer 算子时，有三项硬件约束直接决定端到端性能与精度：
 
