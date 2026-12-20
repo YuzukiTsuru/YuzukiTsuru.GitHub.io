@@ -172,7 +172,7 @@ void WorldModule::F0EstimationHarvest() {
 
 ### 3.2 频谱包络估计：CheapTrick
 
-频谱包络提取由 `SpectralEnvelopeEstimation()` 调用 CheapTrick 算法实现。FFT 点数支持通过配置显式指定，或由 `GetFFTSizeForCheapTrick()` 根据采样率与基频下限自动推导；FFT 尺寸决定了每帧的频率采样点数（$\text{fft\_size} / 2 + 1$），其与最低可分析基频满足 $f_{0,\min} = 3.0 \cdot f_s / \text{fft\_size}$ 的约束关系：
+频谱包络提取由 `SpectralEnvelopeEstimation()` 调用 CheapTrick 算法实现。FFT 点数支持通过配置显式指定，或由 `GetFFTSizeForCheapTrick()` 根据采样率与基频下限自动推导；FFT 尺寸决定了每帧的频率采样点数（$\text{fft_size} / 2 + 1$），其与最低可分析基频满足 $f_{0,\min} = 3.0 \cdot f_s / \text{fft_size}$ 的约束关系：
 
 ```cpp
 void WorldModule::SpectralEnvelopeEstimation() {

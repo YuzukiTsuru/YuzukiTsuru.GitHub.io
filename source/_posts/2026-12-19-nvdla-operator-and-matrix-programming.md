@@ -81,11 +81,11 @@ NVDLA 的乘加阵列（`CMAC`）在单周期内沿通道维度并行执行固�
 
 ### 2.1 特征图布局（Feature Cube）
 
-特征张量按每 $G = 16$ 个通道划分为 $\lceil C / 16 \rceil$ 个通道组（Surface），形成 `[ceil(C/16)][H][W][16]` 的四维内存排布。每个通道组内部按行主序遍历空间像素 $(y, x)$，同一像素对应的 16 个 `int8` 通道字节连续存储。由此定义行跨度 $\text{line\_stride} = W \times 16$ 与面跨度 $\text{surface\_stride} = H \times W \times 16$，张量总占用字节数为 $\lceil C / 16 \rceil \times H \times W \times 16$。
+特征张量按每 $G = 16$ 个通道划分为 $\lceil C / 16 \rceil$ 个通道组（Surface），形成 `[ceil(C/16)][H][W][16]` 的四维内存排布。每个通道组内部按行主序遍历空间像素 $(y, x)$，同一像素对应的 16 个 `int8` 通道字节连续存储。由此定义行跨度 $\text{line_stride} = W \times 16$ 与面跨度 $\text{surface_stride} = H \times W \times 16$，张量总占用字节数为 $\lceil C / 16 \rceil \times H \times W \times 16$。
 
 任意逻辑坐标 $(x, y, c)$ 在内存中的字节偏移由下式唯一确定：
 
-$$\text{offset}(x, y, c) = \left\lfloor \frac{c}{16} \right\rfloor \cdot \text{surface\_stride} + (y \cdot W + x) \cdot 16 + (c \bmod 16)$$
+$$\text{offset}(x, y, c) = \left\lfloor \frac{c}{16} \right\rfloor \cdot \text{surface_stride} + (y \cdot W + x) \cdot 16 + (c \bmod 16)$$
 
 对应的元素寻址辅助函数实现如下：
 
@@ -296,13 +296,13 @@ flowchart TB
 4. 配置 `CDMA` 的特征图与权重物理基址、行/面跨度、打包模式（`DAIN_MAP`）、与 `CSC` 严格一致的 `ENTRY_PER_SLICE` 与 `BANK` 分配值，以及四向零填充寄存器（`bottom << 24 | top << 16 | right << 8 | left`）；
 5. 配置 `SDP` 为直连模式（`SDP_RDMA_D_FEATURE_MODE_CFG = 1`、`SDP_D_FEATURE_MODE_CFG = 1`），并按需启用内部四级子流水线：
    - **BS（Bias & Scale）**：启用 `BRDMA` 读取 32 位参数对，完成逐通道偏置叠加与定点缩放：
-     $$y_{\text{bs}} = \text{round\_shift}\Big((\text{acc} + \text{bias}[k]) \cdot \text{mul}[k],\ \text{bias\_rshift}\Big)$$
+     $$y_{\text{bs}} = \text{round_shift}\Big((\text{acc} + \text{bias}[k]) \cdot \text{mul}[k],\ \text{bias_rshift}\Big)$$
    - **BN（Normalization / ReLU）**：无需外部访存即可将 BN 级配置为 $\max(x, 0)$（单位乘子设为 1），零额外开销地融合 ReLU 激活；
    - **LUT（Lookup Table）**：在触发算子前向 `SDP_LUT_TABLE_DATA` 写入 256 项 `int16` 查表系数，可在片上直接完成 SiLU、Swish 等非线性激活：
-     $$y_{\text{lut}} = \text{round\_shift}\Big(x \cdot \text{LUT}\big[\text{clip}(x + 127,\ 0,\ 255)\big],\ \text{lut\_shift}\Big)$$
+     $$y_{\text{lut}} = \text{round_shift}\Big(x \cdot \text{LUT}\big[\text{clip}(x + 127,\ 0,\ 255)\big],\ \text{lut_shift}\Big)$$
      在门控模式下，索引由 $\text{idx} = ((x \cdot m) \gg s) + 128$ 生成，查得 Q15 定点 Sigmoid 门控值并与输入相乘；
    - **EW（Element-Wise）**：启用 `ERDMA` 读取同形状的 `int8` 残差张量 `ew_src`，在片上实现残差连接与再缩放：
-     $$y_{\text{ew}} = \text{round\_shift}\Big((y_{\text{bs}} + \text{ew\_scale} \cdot \text{ew\_src}) \cdot \text{ew\_mul},\ \text{ew\_truncate}\Big)$$
+     $$y_{\text{ew}} = \text{round_shift}\Big((y_{\text{bs}} + \text{ew_scale} \cdot \text{ew_src}) \cdot \text{ew_mul},\ \text{ew_truncate}\Big)$$
    - **Output Converter**：执行 `((x - offset) * scale) >> truncate` 并饱和截断至 `[-128, 127]` 写回内存；
 6. 所有参数配置完毕后，依次写入 `CDMA`、`CMAC`、`CSC`、`CACC`、（可选）`SDP_RDMA` 及 `SDP` 的 `*_D_OP_ENABLE = 1` 启动运算。
 
@@ -310,15 +310,15 @@ flowchart TB
 
 单次卷积能否在硬件上直接完成，取决于片上共享缓存 `CBUF` 的容量约束。设 `CBUF` 包含 $32$ 个 Bank，每个 Bank 容量为 $8\text{ KiB}$，由 $256$ 个 32 字节条目（Entry）组成。由于单个 32 字节 Entry 可容纳两个 16 通道原子像素，对于输入尺寸为 $(H, W, C_{\text{in}})$、通道组数为 $G = \lceil C_{\text{in}} / 16 \rceil$ 的特征图，偶数通道组按像素成对合并，若 $G$ 为奇数则末组相邻两像素共享一个 Entry，故单行输入占用的 Entry 数为：
 
-$$\text{line\_entries} = \left\lfloor \frac{G}{2} \right\rfloor \cdot W + (G \bmod 2) \cdot \left\lceil \frac{W}{2} \right\rceil$$
+$$\text{line_entries} = \left\lfloor \frac{G}{2} \right\rfloor \cdot W + (G \bmod 2) \cdot \left\lceil \frac{W}{2} \right\rceil$$
 
 由此可得输入特征与权重各自占用的 Bank 数量：
 
-$$\text{data\_banks} = \left\lceil \frac{\text{line\_entries} \cdot H}{256} \right\rceil, \qquad \text{weight\_banks} = \left\lceil \frac{\text{weight\_bytes}}{8192} \right\rceil$$
+$$\text{data_banks} = \left\lceil \frac{\text{line_entries} \cdot H}{256} \right\rceil, \qquad \text{weight_banks} = \left\lceil \frac{\text{weight_bytes}}{8192} \right\rceil$$
 
 单次卷积合法执行的充要条件为：
 
-$$1 \le \text{data\_banks} \le 31 \quad \text{且} \quad \text{data\_banks} + \text{weight\_banks} \le 32$$
+$$1 \le \text{data_banks} \le 31 \quad \text{且} \quad \text{data_banks} + \text{weight_banks} \le 32$$
 
 当高分辨率特征图或大通道卷积超出上述容量上限时，驱动程序需实施沿输出通道维度与输出行维度的二维分块（2D Tiling）。基于第 2 节定义的原子内存布局，该分块过程可完全避免临时缓冲区的内存拷贝，其调度流程如下图所示。
 
@@ -334,7 +334,7 @@ flowchart TD
 
 具体而言，外层循环将输出通道数 `k_piece` 逐次折半并向上按 16 对齐，直至单片权重占用的 Bank 数不超过总容量的一半（即 $\le 16$），以保证数据缓存空间充足；由于权重、Bias 与输出特征均以 16 输出通道为基本分组单位，通道切片仅涉及基地址线性偏移。内层循环从当前输出行 `row` 出发，贪心求解满足 CBUF 约束的最大连续输出行数 `rows`，并据此反算所需的输入有效行区间：
 
-$$\text{top\_edge} = \text{row} \cdot s_y - p_t, \qquad \text{bottom\_edge} = (\text{row} + \text{rows} - 1) \cdot s_y + k_h - 1 - p_t$$
+$$\text{top_edge} = \text{row} \cdot s_y - p_t, \qquad \text{bottom_edge} = (\text{row} + \text{rows} - 1) \cdot s_y + k_h - 1 - p_t$$
 
 将上述边界截断至 $[0, H - 1]$ 后即可确定当前条带（Stripe）的输入子高度以及独立的 `pad_top`、`pad_bottom`（中间条带上下填充自动归零，首尾条带继承全局边缘填充）。在配置条带 DMA 参数时，将 `CDMA_D_SURF_STRIDE` 与 `SDP_D_DST_SURFACE_STRIDE` 保持为原始完整张量的面跨度，仅对基地址做行偏移，硬件即可自动跨通道组连续读取对应的局部行片段。最终，全部子任务的寄存器流被依次编码至同一个命令列表统一提交执行。
 
@@ -404,7 +404,7 @@ $$Y[h, w, n] = \sum_{k=0}^{K-1} X[h, w, k] \cdot W[n, k] + b[n]$$
 
 在将一维行数 $M$ 映射为二维空间尺寸 $(H, W)$ 时，直接令 `H = 1, W = M` 的朴素做法存在三项严重缺陷：首先，NVDLA 宽度寄存器受限于位宽上限（通常为 13 位，最大 8192），大批量矩阵将直接越界；其次，第 3.1 节所述的行条带切分机制沿 $H$ 维逐行切割特征图，若 $H = 1$，当单行占用的 CBUF Entry 数超过可用 Data Bank 时，驱动程序将无法进行任何行级切分而返回 `-ENOTSUP`；最后，由单行 Entry 计算公式
 
-$$\text{line\_entries} = \left\lfloor \frac{G}{2} \right\rfloor \cdot W + (G \bmod 2) \cdot \left\lceil \frac{W}{2} \right\rceil$$
+$$\text{line_entries} = \left\lfloor \frac{G}{2} \right\rfloor \cdot W + (G \bmod 2) \cdot \left\lceil \frac{W}{2} \right\rceil$$
 
 可知，当通道组数 $G = \lceil K / 16 \rceil$ 与宽度 $W$ 同为奇数时，每行末尾均会产生 16 字节的半 Entry 碎片浪费。
 

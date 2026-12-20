@@ -43,7 +43,7 @@ static TUI_MODE: AtomicBool = AtomicBool::new(false);
 
 由于分区刷写阶段（`FesPartitions`）占据绝大部分实际传输时间，`define_stages()` 为前期控制阶段分配了固定比例权重（`Init` 0–3%、`FelDram` 3–5%、`FelUboot` 5–8%、`FelReconnect` 8–10%、`FesQuery` 10–12%、`FesErase` 12–14%、`FesMbr` 14–20%），将剩余 80% 权重留给分区刷写阶段。进入 `FesPartitions` 时，调用 `set_partition_stage_weight(total_bytes)` 注入全部待写分区总字节数 `sub_total`，全局百分比按下式实时计算：
 
-$$\text{总进度} = \text{completed\_weight} + \frac{\text{stage\_progress}}{\text{sub\_total}} \times \text{stage\_weight}$$
+$$\text{总进度} = \text{completed_weight} + \frac{\text{stage_progress}}{\text{sub_total}} \times \text{stage_weight}$$
 
 各阶段在整体进度轴上的权重分布如下图所示。
 
