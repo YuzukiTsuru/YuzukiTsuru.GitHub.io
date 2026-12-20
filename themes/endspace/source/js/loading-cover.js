@@ -9,6 +9,26 @@
   var cover = doc.getElementById('loading-cover');
   if (!cover) return;
 
+  function hideImmediately() {
+    cover.classList.add('hidden');
+    doc.body.style.overflow = '';
+  }
+
+  try {
+    if (sessionStorage.getItem('aic-loaded') === '1') {
+      hideImmediately();
+      return;
+    }
+  } catch (_e) {}
+
+  window.addEventListener('pageshow', function (e) {
+    if (e.persisted) hideImmediately();
+  });
+
+  if (doc.readyState === 'complete') {
+    window.__aicLoaded = true;
+  }
+
   doc.body.style.overflow = 'hidden';
 
   var fillEl = cover.querySelector('.progress-fill');
@@ -125,7 +145,7 @@
 
   var maxWait = setTimeout(function () {
     target = 100;
-  }, 5000);
+  }, 2500);
 
   window.addEventListener('load', function () {
     window.__aicLoaded = true;

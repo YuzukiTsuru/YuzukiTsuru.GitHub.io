@@ -31,3 +31,11 @@
 
   <div class="sweep-overlay"></div>
 </div>
+<script>
+  try {
+    if (sessionStorage.getItem('aic-loaded') === '1') {
+      var lc = document.getElementById('loading-cover');
+      if (lc) lc.classList.add('hidden');
+    }
+  } catch (_e) {}
+</script>
