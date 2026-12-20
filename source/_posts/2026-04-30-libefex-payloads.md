@@ -1,42 +1,42 @@
 ---
-title: libefex Payload 机制：ARM 与 RISC-V 机器码注入实现
+title: 'libefex Payload Mechanism: ARM and RISC-V Machine Code Injection'
 tags: [Embedded, RISC-V, Arm, Firmware, C, libefex]
 date: 2026-04-30 00:00:00
 permalink: /posts/libefex-payloads/
 ---
 
-本文分析 libefex 在 FEL 模式下基于机器码注入（Payload）的远程寄存器访问机制。由于 BootROM 内置的 FEL 协议仅暴露基础的内存读写与跳转执行原语，无法直接对映射外设寄存器执行精确的 32 位原子访存与缓存维护，libefex 通过向目标 SRAM 写入特定处理器架构的精简机器码并触发执行，在主机侧抽象出统一的 `readl`/`writel` 寄存器访问接口。
+This article analyzes the remote register access mechanism in `libefex` based on machine code injection (Payloads) under FEL mode. Because the BootROM-resident FEL protocol exposes only basic memory read/write and jump-to-execution primitives—making it unable to directly perform exact 32-bit atomic accesses and cache maintenance on memory-mapped peripheral registers—`libefex` writes compact, architecture-specific machine code into target SRAM and triggers its execution, abstracting a unified `readl`/`writel` register access interface on the host side.
 
-## 1. 总体机制与架构调度
+## 1. Overall Mechanism and Architecture Dispatch
 
-Payload 机制的运行流程可归纳为四个阶段：依据目标芯片架构选取对应的机器码操作集；将指令序列与输入参数（目标寄存器地址及待写入值）写入设备响应指定的 `data_start_address` 起始区域；调用 `sunxi_efex_fel_exec` 触发目标处理器执行；若为读操作，则从紧随参数区之后的结果槽位读回 32 位返回值。整体控制流程如下图所示。
+The Payload execution workflow can be summarized into four stages: selecting the corresponding machine-code operation set according to the target SoC architecture; writing the instruction sequence and input parameters (target register address and value to write) to the region starting at `data_start_address` reported in the device response; calling `sunxi_efex_fel_exec` to trigger execution on the target processor; and, for read operations, reading back the 32-bit return value from the result slot immediately following the parameter region. The overall control flow is shown below.
 
 ```mermaid
 flowchart TD
-    A[需要硬件操作] --> B[选择 CPU 架构]
+    A[Hardware operation required] --> B[Select CPU architecture]
 
-    B --> C{架构类型?}
+    B --> C{Architecture type?}
 
     C -->|ARM32| D[ARM Payload]
     C -->|RISC-V| E[RISC-V Payload]
-    C -->|AARCH64| F[暂不支持]
+    C -->|AARCH64| F[Not yet supported]
 
-    D --> G[写入机器码到内存]
+    D --> G[Write machine code to memory]
     E --> G
 
-    G --> H[写入参数地址/值]
+    G --> H[Write parameter address/value]
 
-    H --> I[执行 Payload]
+    H --> I[Execute Payload]
 
-    I --> J[读取执行结果]
+    I --> J[Read execution result]
 ```
 
-调度器接口定义于 `includes/efex-payloads.h`，通过函数指针表 `payloads_ops` 隔离不同指令集架构的实现差异，其核心实现位于 `src/efex-payloads.c`：
+The dispatcher interface is declared in `includes/efex-payloads.h`, isolating implementation differences across instruction set architectures through the function pointer table `payloads_ops`, with the core implementation located in `src/efex-payloads.c`:
 
 ```c
 struct payloads_ops {
-    const char *name;                          // 架构名称
-    enum sunxi_efex_fel_payloads_arch arch;    // 架构类型
+    const char *name;                          // Architecture name
+    enum sunxi_efex_fel_payloads_arch arch;    // Architecture type
     int (*readl)(const struct sunxi_efex_ctx_t *ctx,
                  uint32_t addr, uint32_t *val);
     int (*writel)(const struct sunxi_efex_ctx_t *ctx,
@@ -99,17 +99,17 @@ int sunxi_efex_fel_payloads_writel(const struct sunxi_efex_ctx_t *ctx,
 }
 ```
 
-各目标处理器架构的支持状态如下表所示。
+The support status across target processor architectures is summarized below.
 
-| 架构    | 实现文件             | 支持状态 | 典型适用芯片           |
-| ------- | -------------------- | -------- | ---------------------- |
-| ARM32   | `src/arch/arm.c`     | 完整实现 | A10/A13/A20/A23/A33 等 |
-| RISC-V  | `src/arch/riscv.c`   | 完整实现 | D1/D1s 等              |
-| AARCH64 | `src/arch/aarch64.c` | 待实现   | A64/A80/H3/H5 等       |
+| Architecture | Implementation File  | Support Status    | Typical Target SoCs      |
+| ------------ | -------------------- | ----------------- | ------------------------ |
+| ARM32        | `src/arch/arm.c`     | Fully implemented | A10/A13/A20/A23/A33 etc. |
+| RISC-V       | `src/arch/riscv.c`   | Fully implemented | D1/D1s etc.              |
+| AARCH64      | `src/arch/aarch64.c` | To be implemented | A64/A80/H3/H5 etc.       |
 
-## 2. ARM32（ARMv7）Payload 实现
+## 2. ARM32 (ARMv7) Payload Implementation
 
-ARM32 后端（`src/arch/arm.c:15-139`）在执行访存前先通过 CP15 协处理器指令序列完成 TLB、指令缓存、分支预测器与数据缓存的无效化及同步屏障，以防止刚写入 SRAM 的机器码或后续外设寄存器读写受旧缓存行干扰；随后利用 PC 相对寻址加载紧随指令流末尾的参数地址，完成 `ldr`/`str` 操作后由 `bx lr` 返回 BootROM。注意指令数组未声明为 `static`，以避免部分 Windows 驱动环境下的符号访问异常。
+Before performing memory accesses, the ARM32 backend (`src/arch/arm.c:15-139`) executes a CP15 coprocessor instruction sequence to invalidate the TLB, instruction cache, and branch predictor, along with synchronization barriers, preventing stale cache lines from interfering with newly written SRAM machine code or subsequent peripheral register accesses. It then uses PC-relative addressing to load the parameter address placed at the end of the instruction stream, performs the `ldr`/`str` operation, and returns to the BootROM via `bx lr`. Note that the instruction array is not declared `static` to avoid symbol access anomalies in certain Windows driver environments.
 
 ```c
 static int payloads_readl(const struct sunxi_efex_ctx_t *ctx,
@@ -191,46 +191,46 @@ struct payloads_ops arm_ops = {
 };
 ```
 
-ARM32 `readl` 操作的主机与目标处理器交互时序如下图所示。
+The interaction sequence between the host and target processor for an ARM32 `readl` operation is shown below.
 
 ```mermaid
 sequenceDiagram
     participant API as payloads_readl
     participant FEL as FEL API
-    participant Memory as 设备内存
+    participant Memory as Device Memory
     participant CPU as ARM CPU
 
-    API->>FEL: sunxi_efex_fel_write (48B 机器码)
-    FEL->>Memory: 写入 Payload 代码区
-    API->>FEL: sunxi_efex_fel_write (4B 目标地址)
-    FEL->>Memory: 写入参数区
+    API->>FEL: sunxi_efex_fel_write (48B machine code)
+    FEL->>Memory: Write Payload code region
+    API->>FEL: sunxi_efex_fel_write (4B target address)
+    FEL->>Memory: Write parameter region
     API->>FEL: sunxi_efex_fel_exec
-    FEL->>CPU: 跳转至 data_start_address
-    CPU->>CPU: CP15 缓存/TLB 无效化与同步
-    CPU->>Memory: ldr r2, [r0] 读取目标寄存器
-    CPU->>Memory: str r2, [r1] 回写结果区
-    CPU->>CPU: bx lr 返回 BootROM
-    API->>FEL: sunxi_efex_fel_read (4B 结果)
-    Memory-->>API: 返回 tmp_val 并转换字节序
+    FEL->>CPU: Jump to data_start_address
+    CPU->>CPU: CP15 cache/TLB invalidation and sync
+    CPU->>Memory: ldr r2, [r0] read target register
+    CPU->>Memory: str r2, [r1] write back to result slot
+    CPU->>CPU: bx lr return to BootROM
+    API->>FEL: sunxi_efex_fel_read (4B result)
+    Memory-->>API: Return tmp_val and convert endianness
 ```
 
-ARM32 关键指令编码与语义汇总于下表。
+Key ARM32 instruction encodings and semantics are summarized in the following table.
 
-| 指令                            | 机器码                      | 作用                         |
-| ------------------------------- | --------------------------- | ---------------------------- |
-| `mov r0, #0`                    | `0xe3a00000`                | 清零 `r0` 寄存器             |
-| `mcr p15, 0, r0, c8, c7, {0}`   | `0xee080f17`                | 统一 TLB 无效化              |
-| `mcr p15, 0, r0, c7, c5, {0}`   | `0xee071f15`                | 指令缓存无效化               |
-| `mcr p15, 0, r0, c7, c5, {6}`   | `0xee071f55`                | 分支预测器无效化             |
-| `mcr p15, 0, r0, c7, c10, {4}`  | `0xee071f9a`                | 数据同步屏障（DSB）          |
-| `mcr p15, 0, r0, c7, c5, {4}`   | `0xee071f15`                | 指令同步屏障（ISB）          |
-| `ldr r0, [pc, #offset]`         | `0xe59f0xxx`                | 相对 PC 加载参数地址         |
-| `ldr r2, [r0]` / `str r2, [r1]` | `0xe5902000` / `0xe5812000` | 读取目标寄存器并写入结果槽位 |
-| `bx lr`                         | `0xe12fff1e`                | 返回调用方                   |
+| Instruction                     | Machine Code                | Purpose                                    |
+| ------------------------------- | --------------------------- | ------------------------------------------ |
+| `mov r0, #0`                    | `0xe3a00000`                | Clear `r0` register                        |
+| `mcr p15, 0, r0, c8, c7, {0}`   | `0xee080f17`                | Invalidate unified TLB                     |
+| `mcr p15, 0, r0, c7, c5, {0}`   | `0xee071f15`                | Invalidate instruction cache               |
+| `mcr p15, 0, r0, c7, c5, {6}`   | `0xee071f55`                | Invalidate branch predictor                |
+| `mcr p15, 0, r0, c7, c10, {4}`  | `0xee071f9a`                | Data Synchronization Barrier (DSB)         |
+| `mcr p15, 0, r0, c7, c5, {4}`   | `0xee071f15`                | Instruction Synchronization Barrier (ISB)  |
+| `ldr r0, [pc, #offset]`         | `0xe59f0xxx`                | Load parameter address PC-relatively       |
+| `ldr r2, [r0]` / `str r2, [r1]` | `0xe5902000` / `0xe5812000` | Read target register and store result slot |
+| `bx lr`                         | `0xe12fff1e`                | Return to caller                           |
 
-## 3. RISC-V Payload 实现
+## 3. RISC-V Payload Implementation
 
-RISC-V 后端（`src/arch/riscv.c:15-140`）采用相同的 SRAM 注入与参数布局模式。指令流开头通过 `csrs mxstatus, t1` 置位玄铁扩展状态位并执行 `fence.i` 保证指令缓存一致性，随后利用 `auipc` 与 `addi` 构造位置无关的参数与结果区地址，经 `lw`/`sw` 完成 32 位寄存器访存后由 `ret` 返回：
+The RISC-V backend (`src/arch/riscv.c:15-140`) follows the same SRAM injection and parameter layout pattern. At the start of the instruction stream, it sets the T-Head extended status bit via `csrs mxstatus, t1` and executes `fence.i` to ensure instruction cache coherency, then constructs position-independent parameter and result addresses using `auipc` and `addi`, performs 32-bit register access via `lw`/`sw`, and returns with `ret`:
 
 ```c
 static int payloads_readl(const struct sunxi_efex_ctx_t *ctx,
@@ -311,28 +311,28 @@ struct payloads_ops riscv_ops = {
 };
 ```
 
-RISC-V 指令序列中关键指令的功能对照如下表所示。
+Key instructions in the RISC-V sequence and their roles are summarized below.
 
-| 指令                | 机器码                      | 作用                           |
-| ------------------- | --------------------------- | ------------------------------ |
-| `lui t1, 0x400`     | `0x40000337`                | 构造高位掩码                   |
-| `csrs mxstatus, t1` | `0xfc003110`                | 置位扩展状态寄存器             |
-| `fence.i`           | `0x0000100f`                | 刷新指令缓存以同步新写入代码   |
-| `auipc` / `addi`    | `0x00001297` / `0x02028293` | 计算 PC 相对参数区与结果区偏移 |
-| `lw` / `sw`         | `0x0002a283` / `0x00531023` | 读取或写入 32 位外设寄存器     |
-| `ret`               | `0x00008067`                | 返回 BootROM                   |
+| Instruction         | Machine Code                | Purpose                                          |
+| ------------------- | --------------------------- | ------------------------------------------------ |
+| `lui t1, 0x400`     | `0x40000337`                | Construct upper bitmask                          |
+| `csrs mxstatus, t1` | `0xfc003110`                | Set extended status register bits                |
+| `fence.i`           | `0x0000100f`                | Flush instruction cache to synchronize new code  |
+| `auipc` / `addi`    | `0x00001297` / `0x02028293` | Compute PC-relative parameter and result offsets |
+| `lw` / `sw`         | `0x0002a283` / `0x00531023` | Read from or write to 32-bit peripheral register |
+| `ret`               | `0x00008067`                | Return to BootROM                                |
 
-## 4. SRAM 内存布局与调用示例
+## 4. SRAM Memory Layout and Usage Example
 
-无论目标架构为 ARM32 还是 RISC-V，Payload 在 `data_start_address` 处均采用统一的连续三段布局：代码区（约 44–48 字节）、参数区（4–8 字节）与结果区（4 字节）。
+For both ARM32 and RISC-V targets, the Payload uses a uniform contiguous three-part layout at `data_start_address`: the code region (approximately 44–48 bytes), the parameter region (4–8 bytes), and the result region (4 bytes).
 
-| 区域           | 相对偏移                             | 大小       | 用途                        |
-| -------------- | ------------------------------------ | ---------- | --------------------------- |
-| Payload 代码区 | `data_start_address`                 | 44–48 字节 | 存放位置无关机器码          |
-| 参数区         | `+ sizeof(payload)`                  | 4–8 字节   | 存放小端序目标地址与待写值  |
-| 结果区         | `+ sizeof(payload) + sizeof(params)` | 4 字节     | 存放 `readl` 读回的寄存器值 |
+| Region       | Relative Offset                      | Size    | Purpose                                         |
+| ------------ | ------------------------------------ | ------- | ----------------------------------------------- |
+| Payload Code | `data_start_address`                 | 44–48 B | Position-independent machine code               |
+| Parameters   | `+ sizeof(payload)`                  | 4–8 B   | Little-endian target address and value to write |
+| Result       | `+ sizeof(payload) + sizeof(params)` | 4 B     | Register value read back by `readl`             |
 
-典型调用流程如下：在完成 EFEX 握手后，依据芯片 ID 判定目标架构并初始化 Payload 调度器，随后即可直接读写 CCU、GPIO 等外设寄存器：
+A typical invocation sequence proceeds as follows: after completing the EFEX handshake, the host determines the target architecture from the chip ID, initializes the Payload dispatcher, and then directly reads or writes peripheral registers such as CCU and GPIO:
 
 ```c
 #include <libefex.h>

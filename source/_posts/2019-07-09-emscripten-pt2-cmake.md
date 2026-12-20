@@ -1,16 +1,16 @@
 ---
-title: Emscripten（2）使用CMAKE构建Emscripten
+title: Emscripten (2) Building with CMake
 tags: [C++, CMake, Toolchain]
 date: 2019-07-09 00:00:00
 ---
 
-CMake是一个跨平台的安装（编译）工具，可以用简单的语句来描述所有平台的安装(编译过程)。他能够输出各种各样的makefile或者project文件，能测试编译器所支持的C++特性,类似UNIX下的automake。只是 CMake 的组态档取名为 CMakeLists.txt。Cmake 并不直接建构出最终的软件，而是产生标准的建构档（如 Unix 的 Makefile 或 Windows Visual C++ 的 projects/workspaces），然后再依一般的建构方式使用。这使得熟悉某个集成开发环境（IDE）的开发者可以用标准的方式建构他的软件，这种可以使用各平台的原生建构系统的能力是 CMake 和 SCons 等其他类似系统的区别之处。
+CMake is a cross-platform build configuration tool that uses simple statements to describe the build and installation process across platforms. It can generate various Makefiles or project files and test C++ features supported by the compiler, similar to automake on UNIX, except CMake's configuration file is named `CMakeLists.txt`. CMake does not build the final software directly; instead, it generates standard build files (such as Unix Makefiles or Windows Visual C++ projects/workspaces), which are then used with standard build tools. This allows developers familiar with a particular IDE to build their software using standard workflows, and this ability to leverage each platform's native build system distinguishes CMake from similar tools such as SCons.
 
-<h3>下载安装CMAKE</h3>
+<h3>Downloading and Installing CMake</h3>
 
-自行百度（（（
+Search online and install CMake for your platform.
 
-安装完成后输入<code>cmake</code>
+After installation completes, run <code>cmake</code>:
 
 ```bash
 C:\Users\gloom&gt;cmake
@@ -27,13 +27,13 @@ re-generate its build system.
 Run 'cmake --help' for more information.
 ```
 
-输出这些即为正确
+Output like the above confirms the installation is working.
 
-<h3>使用Python3脚本进行构建</h3>
+<h3>Building with a Python 3 Script</h3>
 
-写一个普通的CMakeLists.txt，这里不多说了。
+Write a standard `CMakeLists.txt` (details omitted here).
 
-下载下面的脚本，并按要求修改
+Download the script below and modify it as needed:
 
 ```python
 # Work With Python3
@@ -77,9 +77,9 @@ if __name__ == "__main__":
     check_call([
         "cmake",
         os.path.expandvars(
-            "-DCMAKE_TOOLCHAIN_FILE=到Emscripten.cmake的路径，例如[D:\\Emscripten\\emscripten\\1.35.0\\cmake\\Modules\\Platform\\Emscripten.cmake]"),
-        "-DCMAKE_BUILD_TYPE=编译方式：Debug或者Release",
-        "-DCMAKE_MAKE_PROGRAM=编译的方法，例如mingw32-make",
+            "-DCMAKE_TOOLCHAIN_FILE=<path-to-Emscripten.cmake, e.g., D:\\Emscripten\\emscripten\\1.35.0\\cmake\\Modules\\Platform\\Emscripten.cmake>"),
+        "-DCMAKE_BUILD_TYPE=<Debug or Release>",
+        "-DCMAKE_MAKE_PROGRAM=<make program, e.g., mingw32-make>",
         "-G",
         "Unix Makefiles",
         ".."
@@ -88,7 +88,7 @@ if __name__ == "__main__":
     check_call(["make"])
 ```
 
-运行即可完成编译，输出内容如下
+Run the script to complete the build. The output will look like this:
 
 ```
 -- Configuring done
@@ -99,10 +99,10 @@ Scanning dependencies of target Test
 [100%] Built target Test
 ```
 
-到build文件夹下，运行
+Navigate to the `build` directory and run:
 
 ```
 node Test.js
 ```
 
-输出<code>Hello World</code>就完成了
+Once it outputs <code>Hello World</code>, you are done.

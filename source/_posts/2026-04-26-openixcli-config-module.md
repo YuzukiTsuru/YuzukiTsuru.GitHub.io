@@ -1,15 +1,15 @@
 ---
-title: OpenixCLI config 模块：Boot 头、全志 MBR 与系统配置解析
+title: 'OpenixCLI config Module: Boot Headers, Allwinner MBR, and System Configuration Parsing'
 tags: [Embedded, Bootloader, Rust, OpenixCLI]
 date: 2026-04-26 00:00:00
 permalink: /posts/openixcli-config-module/
 ---
 
-本文分析 OpenixCLI 中 `config` 模块的数据结构定义与二进制/文本解析实现。在嵌入式固件刷写流程中，主机工具需准确解析全志平台特有的四类底层配置：第一阶段引导头（Boot0）、第二阶段引导头（U-Boot）、16 KB 扩展主引导记录（Sunxi MBR）、INI 格式的分区描述文件（`sys_partition`）以及系统存储与 DRAM 初始化参数。
+This article analyzes the data structure definitions and binary/text parsing implementations in the OpenixCLI `config` module. During embedded firmware flashing, the host utility must accurately parse four Allwinner-specific low-level configurations: the first-stage bootloader header (Boot0), the second-stage bootloader header (U-Boot), the 16 KB extended master boot record (Sunxi MBR), the INI-formatted partition descriptor (`sys_partition`), and the system storage and DRAM initialization parameters.
 
-## 1. 模块组成与类关系
+## 1. Module Composition and Class Relationships
 
-`src/config/` 目录按格式类型划分为 `boot_header.rs`、`mbr_parser.rs`、`partition.rs` 与 `sys_config.rs` 四个子模块。主要结构体之间的组合关系如下图所示。
+The `src/config/` directory is organized by format into four submodules: `boot_header.rs`, `mbr_parser.rs`, `partition.rs`, and `sys_config.rs`. The composition relationships among the primary structs are shown below.
 
 ```mermaid
 classDiagram
@@ -81,9 +81,9 @@ classDiagram
     OpenixPartition --> PartitionConfig
 ```
 
-## 2. Boot0 与 U-Boot 引导头解析
+## 2. Boot0 and U-Boot Header Parsing
 
-引导头结构体均使用 `#[repr(C, packed)]` 严格对齐二进制固件偏移。Boot0 为第一阶段引导程序，以魔数 `"eGON.BT0"` 标识，携带跳转指令、校验和、镜像长度、加载运行地址及平台字符串；U-Boot 头以 `"uboot"` 标识，由基础头 `UBootBaseHeader` 与包含 32 项 DRAM 参数、UART/TWI GPIO 配置、工作模式及存储类型的数据头 `UBootDataHeader` 组成：
+All bootloader header structs use `#[repr(C, packed)]` to align strictly with binary firmware offsets. Boot0 serves as the first-stage bootloader, identified by the magic string `"eGON.BT0"`, and carries the jump instruction, checksum, image length, load/run address, and platform string. The U-Boot header is identified by `"uboot"` and consists of `UBootBaseHeader` paired with `UBootDataHeader`, which holds 32 DRAM parameters, UART/TWI GPIO configurations, the operating mode, and the storage type:
 
 ```rust
 pub const BOOT0_MAGIC: &str = "eGON.BT0";
@@ -146,21 +146,21 @@ pub struct UBootDataHeader {
 }
 ```
 
-在 FEL 模式下加载 U-Boot 进入烧录状态前，刷写引擎需调用 `UBootHeader::set_work_mode(uboot_data, WORK_MODE_USB_PRODUCT)` 动态覆写数据头中的 `work_mode` 字段（`0x10`），使 U-Boot 启动后进入 USB 烧录（FES）模式而非正常引导系统。此外，模块还定义了 Boot 文件模式常量（`NORMAL=0`、`TOC=1`、`PKG=4` 等）及对应的描述映射函数 `get_sunxi_boot_file_mode_string`。
+Before loading U-Boot in FEL mode to enter the flashing state, the flashing engine invokes `UBootHeader::set_work_mode(uboot_data, WORK_MODE_USB_PRODUCT)` to dynamically overwrite the `work_mode` field (`0x10`) in the data header, instructing U-Boot to enter USB flashing (FES) mode rather than booting the OS normally. The module also defines boot file mode constants (`NORMAL=0`, `TOC=1`, `PKG=4`, etc.) along with the descriptive mapping helper `get_sunxi_boot_file_mode_string`.
 
-## 3. 全志 16 KB 扩展 MBR 解析
+## 3. Allwinner 16 KB Extended MBR Parsing
 
-全志平台使用的分区表结构与传统 512 字节 PC MBR 存在显著差异，二者的关键规格对比如表所示。
+The partition table format used on Allwinner platforms differs substantially from a standard 512-byte PC MBR. Key specification differences are summarized below.
 
-| 特性       | 标准 PC MBR     | 全志扩展 MBR                           |
-| ---------- | --------------- | -------------------------------------- |
-| 结构总大小 | 512 bytes       | 16 KB（`16384` bytes）                 |
-| 最大分区数 | 4 个主分区      | 120 个分区（`MBR_MAX_PART_CNT`）       |
-| 魔数标识   | 末尾 `0x55AA`   | 头部 `"softw411"`，版本 `0x00000200`   |
-| 分区命名   | 不支持          | 16 字节名称与类别名                    |
-| 寻址能力   | 32 位 LBA / CHS | 64 位高低双字拼接（`addrhi`/`addrlo`） |
+| Feature               | Standard PC MBR      | Allwinner Extended MBR                          |
+| --------------------- | -------------------- | ----------------------------------------------- |
+| Total Structure Size  | 512 bytes            | 16 KB (`16384` bytes)                           |
+| Maximum Partitions    | 4 primary partitions | 120 partitions (`MBR_MAX_PART_CNT`)             |
+| Magic Identifier      | Trailing `0x55AA`    | Header `"softw411"`, version `0x00000200`       |
+| Partition Naming      | Not supported        | 16-byte name and class name                     |
+| Addressing Capability | 32-bit LBA / CHS     | 64-bit split high/low words (`addrhi`/`addrlo`) |
 
-原始结构 `SunxiMbrRaw`（头部 36 字节紧接 120 个 128 字节的 `SunxiPartitionRaw` 条目）经 `SunxiMbr::parse()` 校验魔数并提取前 `part_count` 个有效分区，转换为高层抽象 `SunxiMbr` 与 `MbrInfo`：
+The raw structure `SunxiMbrRaw` (a 36-byte header followed immediately by 120 `SunxiPartitionRaw` entries of 128 bytes each) is validated for its magic signature by `SunxiMbr::parse()`, which extracts the first `part_count` valid partitions and converts them into the high-level abstractions `SunxiMbr` and `MbrInfo`:
 
 ```rust
 pub const MBR_MAGIC: &str = "softw411";
@@ -219,9 +219,9 @@ pub struct SunxiMbrRaw {
 }
 ```
 
-## 4. INI 分区配置解析（`OpenixPartition`）
+## 4. INI Partition Configuration Parsing (`OpenixPartition`)
 
-固件包内的 `sys_partition` 文本以类 INI 语法描述各分区的名称、容量、对应下载文件名及校验/只读属性。`OpenixPartition` 采用基于区段状态标志（`in_partition_section`）的行扫描状态机：识别 `[partition_start]` 与 `[partition]` 节头，忽略空行与 `;`/`//` 注释，并对 `size`、`user_type` 字段兼容十六进制（`0x` 前缀）与十进制解析：
+The `sys_partition` text inside the firmware package uses an INI-like syntax to describe each partition's name, capacity, download filename, and verification/read-only flags. `OpenixPartition` implements a line-scanning state machine driven by a section state flag (`in_partition_section`): it recognizes `[partition_start]` and `[partition]` section headers, skips blank lines and `;`/`//` comments, and supports both hexadecimal (`0x`-prefixed) and decimal values for `size` and `user_type`:
 
 ```rust
 #[derive(Debug, Clone, Default)]
@@ -283,9 +283,9 @@ impl OpenixPartition {
 }
 ```
 
-## 5. DRAM 与系统配置解析
+## 5. DRAM and System Configuration Parsing
 
-`sys_config.rs` 定义了用于向 FEL 阶段 DRAM 初始化程序传参的 `DramParamInfo` 结构（含初始化标志、更新标志与 32 项 `dram_para`，通过 `serialize()` 按原始内存字节序列导出），以及提取目标存储介质类型的 `SysConfigParser`：
+`sys_config.rs` defines `DramParamInfo` for passing parameters to the FEL-stage DRAM initialization routine (containing initialization flags, update flags, and 32 `dram_para` entries exported as a raw memory byte sequence via `serialize()`), as well as `SysConfigParser` for extracting the target storage medium type:
 
 ```rust
 #[repr(C, packed)]
@@ -325,4 +325,4 @@ impl SysConfigParser {
 }
 ```
 
-通过上述四个子模块的协同，OpenixCLI 能够在不依赖外部脚本工具的前提下，直接从固件镜像中提取完整的硬件初始化参数与分区布局信息。
+Through the coordination of these four submodules, OpenixCLI extracts complete hardware initialization parameters and partition layout information directly from firmware images without relying on external scripting tools.

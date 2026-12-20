@@ -58,7 +58,7 @@
 <link rel="stylesheet" href="<%- url_for('/css/endspace.css') %>" />
 
 <!-- Search index location -->
-<meta name="aic-search-path" content="<%- url_for('/search.xml') %>" />
+<meta name="aic-search-path" content="<%- url_for(page.lang === 'zh-CN' ? '/zh/search.xml' : '/search.xml') %>" />
 
 <% if (page.mathjax) { %>
 <script>

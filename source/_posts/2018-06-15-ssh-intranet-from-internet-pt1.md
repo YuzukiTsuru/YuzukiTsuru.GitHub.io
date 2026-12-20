@@ -1,29 +1,29 @@
 ---
-title: 在外网访问内网的服务器并SSH（一）
+title: Accessing an Intranet Server via SSH from the Internet (Part 1)
 tags: [DevOps]
 date: 2018-06-15 00:00:00
 ---
 
-光纤的普及现在是越来越多的家庭都用上了光纤，但是很多地方因为ip资源不够，升级后虽然是路由器拨号，可以端口映射，但是你会发现你的外网ddns是无法访问的，最简单的是查看路由器的ip可能是100开头的这个就是内网ip，还有一个简单的方法就是设置好ddns后，ping你ddns的域名，看看地址是否和路由器拨号的ip地址一致，如果不一致那么也是内网。
+With the widespread adoption of fiber broadband, more and more households now have fiber connections. However, due to IP address shortages in many regions, even though your router dials PPPoE and supports port forwarding, your external DDNS address may still be unreachable. The easiest way to check is to inspect your router's WAN IP: if it starts with `100`, it is a carrier-grade NAT (intranet) IP. Another simple check is to set up DDNS and ping your DDNS domain name—if the resolved IP differs from the IP assigned to your router's PPPoE interface, you are also behind an intranet.
 
-内网状态下你无法在户外访问家里的服务器。
+Behind an intranet, you cannot directly access your home server from outside.
 
-## 方法
+## Solution
 
-首先你要有台拥有公网ip的服务器
+First, you need a server with a public IP address.
 
-> Q:没有怎么办？<br>
-> A:买一台VPS,使用网络服务公司的服务（例如Oray，Nat123）
+> Q: What if I don't have one?<br>
+> A: Rent a VPS, or use a commercial tunneling service (such as Oray or Nat123).
 
-一般服务器有2种操作系统，Linux，Windows
+Servers typically run one of two operating systems: Linux or Windows.
 
-### Linux方法：
+### Linux Method:
 
-有一个公网IP的服务器(VPS),根据服务器环境，和主机环境下载相应的frp服务器端。我这里服务器服务器环境是linux 64位,所以到官网[https://github.com/fatedier/frp/releases](https://github.com/fatedier/frp/releases)下载相应版本.
+With a server (VPS) that has a public IP, download the corresponding `frp` server binary based on your server's OS and architecture. Since my server runs 64-bit Linux, I download the matching release from the official repository: [https://github.com/fatedier/frp/releases](https://github.com/fatedier/frp/releases).
 
 ![https://github.com/740291272/Image-blog/blob/master/2018515/4B600B60-D615-4C60-94B6-9BA392076134.png?raw=true](https://github.com/740291272/Image-blog/blob/master/2018515/4B600B60-D615-4C60-94B6-9BA392076134.png?raw=true)
 
-用编辑器打开frps.ini`sudo nano frps.ini`输入以下内容
+Open `frps.ini` in an editor (`sudo nano frps.ini`) and enter the following configuration:
 
 ```
 [common]
@@ -32,15 +32,15 @@ bind_port = 4433
 token = 12345678
 ```
 
-其中，作为服务器，ip必须是0.0.0.0，端口可以自己选择，如果端口无法使用就换一个或者修改服务器防火墙（安全组）
+For the server, `bind_addr` must be `0.0.0.0`. You can choose `bind_port` freely; if the port does not work, try another one or update your server's firewall (security group) rules.
 
-### Windows方法：
+### Windows Method:
 
-有一个公网IP的服务器(VPS),根据服务器环境，和主机环境下载相应的frp服务器端。我这里服务器服务器环境是Windows 64位,所以到官网[https://github.com/fatedier/frp/releases](https://github.com/fatedier/frp/releases)下载相应版本.
+With a server (VPS) that has a public IP, download the corresponding `frp` server binary based on your server's OS and architecture. Since my server runs 64-bit Windows, I download the matching release from the official repository: [https://github.com/fatedier/frp/releases](https://github.com/fatedier/frp/releases).
 
 ![x](https://github.com/740291272/Image-blog/blob/master/2018515/E3D901E8-283A-43B4-84B7-DA075B3313A4.png?raw=true)
 
-然后新建一个bat，写入
+Next, create a `.bat` file with the following contents:
 
 ```bat
 @ECHO OFF
@@ -48,7 +48,7 @@ frps.exe -c frps.ini
 pause
 ```
 
-编辑一下frps.ini
+Edit `frps.ini` as follows:
 
 ```
 [common]
@@ -57,4 +57,4 @@ bind_port = 4433
 token = 12345678
 ```
 
-其中，作为服务器，ip必须是0.0.0.0，端口可以自己选择，如果端口无法使用就换一个或者修改服务器防火墙（安全组）
+For the server, `bind_addr` must be `0.0.0.0`. You can choose `bind_port` freely; if the port does not work, try another one or update your server's firewall (security group) rules.

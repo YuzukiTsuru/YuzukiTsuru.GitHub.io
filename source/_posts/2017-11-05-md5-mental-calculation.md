@@ -1,38 +1,38 @@
 ---
-title: MD5口算算法
+title: MD5 Mental Calculation Algorithm
 tags: [Algorithm]
 date: 2017-11-05 00:00:00
 ---
 
-MD5口算算法
+MD5 Mental Calculation Algorithm
 
-对MD5算法简要的叙述可以为：MD5以512位分组来处理输入的信息，且每一分组又被划分为16个32位子分组，经过了一系列的处理后，算法的输出由四个32位分组组成，将这四个32位分组级联后将生成一个128位散列值。
+Briefly stated, the MD5 algorithm processes input data in 512-bit blocks, where each block is further divided into sixteen 32-bit sub-blocks. After a series of processing steps, the output of the algorithm consists of four 32-bit words, which are concatenated to produce a 128-bit hash value.
 
-在MD5算法中，首先需要对信息进行填充，使其字节长度对512求余的结果等于448。因此，信息的字节长度（Bits Length）将被扩展至`N*512+448，即N*64+56个字节（Bytes）`，N为一个正整数。填充的方法如下，在信息的后面填充一个1和无数个0，直到满足上面的条件时才停止用0对信息的填充。然后，在在这个结果后面附加一个以64位二进制表示的填充前信息长度。经过这两步的处理，现在的信息字节长度`=N*512+448+64=(N+1)*512`，即长度恰好是512的整数倍。这样做的原因是为满足后面处理中对信息长度的要求。
+In the MD5 algorithm, the message must first be padded so that its length in bits modulo 512 equals 448. Thus, the length of the message (Bits Length) is extended to `N*512+448, i.e., N*64+56 bytes (Bytes)`, where `N` is a positive integer. Padding is performed by appending a single `1` bit followed by as many `0` bits as needed until the condition above is satisfied. Next, a 64-bit binary representation of the original message length before padding is appended to the result. After these two steps, the total bit length of the message becomes `=N*512+448+64=(N+1)*512`, which is an exact multiple of 512. This satisfies the length requirement for the subsequent processing stages.
 
-MD5中有四个32位被称作链接变量（Chaining Variable）的整数参数，他们分别为：`A=0x01234567，B=0x89abcdef，C=0xfedcba98，D=0x76543210。 `
-当设置好这四个链接变量后，就开始进入算法的四轮循环运算。循环的次数是信息中512位信息分组的数目。
+MD5 uses four 32-bit integer parameters known as chaining variables, initialized as: `A=0x01234567, B=0x89abcdef, C=0xfedcba98, D=0x76543210.`
+Once these four chaining variables are set, the algorithm enters its four-round loop. The number of iterations of the main loop equals the number of 512-bit blocks in the message.
 
-将上面四个链接变量复制到另外四个变量中：A到a，B到b，C到c，D到d。
-主循环有四轮（MD4只有三轮），每轮循环都很相似。第一轮进行16次操作。每次操作对a、b、c和d中的其中三个作一次非线性函数运算，然后将所得结果加上第四个变量，文本的一个子分组和一个常数。再将所得结果向右环移一个不定的数，并加上a、b、c或d中之一。最后用该结果取代a、b、c或d中之一。
+Copy the four chaining variables above into four working variables: `A` to `a`, `B` to `b`, `C` to `c`, and `D` to `d`.
+The main loop consists of four rounds (MD4 has only three rounds), and each round is very similar. Each round performs 16 operations. Each operation applies a nonlinear function to three of `a`, `b`, `c`, and `d`, then adds the fourth variable, a sub-block of the message, and a constant. The resulting value is circularly shifted by a variable number of bits and added to one of `a`, `b`, `c`, or `d`. Finally, this result replaces one of `a`, `b`, `c`, or `d`.
 
-以一下是每次操作中用到的四个非线性函数（每轮一个）。 <br>
+Below are the four nonlinear functions used in each operation (one per round): <br>
 F(X,Y,Z) =(X&Y)|((~X)&Z) <br>
 G(X,Y,Z) =(X&Z)|(Y&(~Z)) <br>
 H(X,Y,Z) =X^Y^Z <br>
 I(X,Y,Z)=Y^(X|(~Z)) <br>
-（&是与，|是或，~是非，^是异或） <br>
-这四个函数的说明：如果X、Y和Z的对应位是独立和均匀的，那么结果的每一位也应是独立和均匀的。<br>
-F是一个逐位运算的函数。即，如果X，那么Y，否则Z。函数H是逐位奇偶操作符。 <br>
-假设Mj表示消息的第j个子分组（从0到15），<< <br>
-FF(a, b, c, d, Mj, s, ti)表示 a = b + ((a + (F(b, c, d) + Mj + ti) << s<br>
-GG(a, b, c, d, Mj, s, ti)表示 a = b + ((a + (G(b, c, d) + Mj + ti) << s<br>
-HH(a, b, c, d, Mj, s, ti)表示 a = b + ((a + (H(b, c, d) + Mj + ti) << s<br>
-II(a, b, c, d, Mj, s, ti)表示 a = b + ((a + (I(b, c, d) + Mj + ti) << s<br>
-这四轮（64步）是：<br>
+(`&` is bitwise AND, `|` is bitwise OR, `~` is bitwise NOT, `^` is bitwise XOR) <br>
+Notes on these four functions: if the corresponding bits of `X`, `Y`, and `Z` are independent and uniformly distributed, each bit of the result is also independent and uniformly distributed.<br>
+`F` acts as a bitwise conditional function: if `X`, then `Y`, else `Z`. Function `H` is a bitwise parity operator. <br>
+Let `Mj` denote the `j`-th sub-block of the message (from 0 to 15), and `<<` denote circular shift: <br>
+`FF(a, b, c, d, Mj, s, ti)` denotes `a = b + ((a + (F(b, c, d) + Mj + ti) << s`<br>
+`GG(a, b, c, d, Mj, s, ti)` denotes `a = b + ((a + (G(b, c, d) + Mj + ti) << s`<br>
+`HH(a, b, c, d, Mj, s, ti)` denotes `a = b + ((a + (H(b, c, d) + Mj + ti) << s`<br>
+`II(a, b, c, d, Mj, s, ti)` denotes `a = b + ((a + (I(b, c, d) + Mj + ti) << s`<br>
+The four rounds (64 steps) are:<br>
 
 ```bash
-第一轮
+Round 1
  FF(a, b, c, d, M0, 7, 0xd76aa478)
  FF(d, a, b, c, M1, 12, 0xe8c7b756)
  FF(c, d, a, b, M2, 17, 0x242070db)
@@ -49,7 +49,7 @@ II(a, b, c, d, Mj, s, ti)表示 a = b + ((a + (I(b, c, d) + Mj + ti) << s<br>
  FF(d, a, b, c, M13, 12, 0xfd987193)
  FF(c, d, a, b, M14, 17, 0xa679438e)
  FF(b, c, d, a, M15, 22, 0x49b40821)
- 第二轮
+ Round 2
  GG(a, b, c, d, M1, 5, 0xf61e2562)
  GG(d, a, b, c, M6, 9, 0xc040b340)
  GG(c, d, a, b, M11, 14, 0x265e5a51)
@@ -66,7 +66,7 @@ II(a, b, c, d, Mj, s, ti)表示 a = b + ((a + (I(b, c, d) + Mj + ti) << s<br>
  GG(d, a, b, c, M2, 9, 0xfcefa3f8)
  GG(c, d, a, b, M7, 14, 0x676f02d9)
  GG(b, c, d, a, M12, 20, 0x8d2a4c8a)
- 第三轮
+ Round 3
  HH(a, b, c, d, M5, 4, 0xfffa3942)
  HH(d, a, b, c, M8, 11, 0x8771f681)
  HH(c, d, a, b, M11, 16, 0x6d9d6122)
@@ -83,7 +83,7 @@ II(a, b, c, d, Mj, s, ti)表示 a = b + ((a + (I(b, c, d) + Mj + ti) << s<br>
  HH(d, a, b, c, M12, 11, 0xe6db99e5)
  HH(c, d, a, b, M15, 16, 0x1fa27cf8)
  HH(b, c, d, a, M2, 23, 0xc4ac5665)
- 第四轮
+ Round 4
  II(a, b, c, d, M0, 6, 0xf4292244)
  II(d, a, b, c, M7, 10, 0x432aff97)
  II(c, d, a, b, M14, 15, 0xab9423a7)
@@ -102,6 +102,6 @@ II(a, b, c, d, Mj, s, ti)表示 a = b + ((a + (I(b, c, d) + Mj + ti) << s<br>
  II(b, c, d, a, M9, 21, 0xeb86d391)
 ```
 
-常数ti可以如下选择：<br>
-在第i步中，ti是4294967296\*abs(sin(i))的整数部分，i的单位是弧度。(4294967296等于2的32次方)<br>
-所有这些完成之后，将A、B、C、D分别加上a、b、c、d。然后用下一分组数据继续运行算法，最后的输出是A、B、C和D的级联。<br>
+The constants `ti` can be chosen as follows:<br>
+In step `i`, `ti` is the integer part of `4294967296 * abs(sin(i))`, where `i` is in radians. (`4294967296` equals 2<sup>32</sup>.)<br>
+After all of this completes, add `a`, `b`, `c`, and `d` to `A`, `B`, `C`, and `D` respectively. Then continue running the algorithm with the next data block; the final output is the concatenation of `A`, `B`, `C`, and `D`.<br>

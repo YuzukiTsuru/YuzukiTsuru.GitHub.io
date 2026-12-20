@@ -1,27 +1,27 @@
 ---
-title: '折腾一下树莓派CM4'
+title: 'Tinkering with the Raspberry Pi CM4'
 tags: [Linux, Embedded, SoC]
 date: 2021-09-27 00:00:00
 ---
 
-### 文档系列
+### Documentation Series
 
 https://www.raspberrypi.org/documentation/computers/compute-module.html
 
-### Windows 下 eMMC 刷写驱动
+### Windows eMMC Flashing Driver
 
 https://www.raspberrypi.org/documentation/computers/compute-module.html#windows-installer
 
-### USB无法使用，关闭低功率模式
+### USB Not Working: Disabling Low-Power Mode
 
-> 镜像默认开启低功耗模式，需要手动关闭。
+> The image enables low-power mode by default, which needs to be disabled manually.
 
-config.txt加入
+Add the following to `config.txt`:
 
 ```ini
 dtoverlay=dwc2,dr_mode=host
 ```
 
-### Config.txt 文档
+### Config.txt Documentation
 
 https://www.raspberrypi.org/documentation/computers/config_txt.html

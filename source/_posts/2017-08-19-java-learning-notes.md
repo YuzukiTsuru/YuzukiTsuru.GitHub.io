@@ -1,163 +1,164 @@
 ---
-title: Java学习笔记
+title: Java Learning Notes
 tags: [Programming]
 date: 2017-08-19 00:00:00
 ---
 
-> Java传教：java大法好！！！
+> Java evangelism: Java is awesome.
 
-# 计算机软件基本概念
+# Basic Concepts of Computer Software
 
-## 软件的概念
+## The Concept of Software
 
-大家都知道，计算机分为硬件和软件，其实看得见摸得着的算硬件，比如硬盘、主板什么的，摸不着的就算软件了。<br>
-按照专业点的说法，软件就是一组指令序列，那么如何理解他呢？举个基本的例子，比如大家到学校报名，学校会给你一个单子，一般上面会写，首先到哪里缴费、然后领证件，体检什么的，反正至少也有那么10多条，如果把每条操作都看成指令的话，这个就是软件的本质。<br>
-或者按照冯·诺伊曼的计算机体系，计算机就是接受输入，进行处理，反馈结果，其实软件也是这样，提供界面接受用户的输入，根据逻辑进行处理，把结果反馈给用户，无论是普通的软件还是游戏都是这样。
+As everyone knows, a computer is divided into hardware and software. Anything you can see and touch counts as hardware, such as hard drives and motherboards, while what you cannot touch counts as software.<br>
+In more technical terms, software is a sequence of instructions. How should we understand this? Take a simple example: when you enroll at a school, the school gives you a checklist that usually specifies where to pay fees first, then where to pick up your ID, take a physical exam, and so on—at least a dozen steps. If you view each action as an instruction, that is the essence of software.<br>
+Or, following the von Neumann computer architecture, a computer accepts input, processes it, and returns output. Software works the same way: it provides an interface to accept user input, processes it according to logic, and feeds the results back to the user. This applies to both ordinary applications and games.
 
-## 计算机为什么是二进制的？
+## Why Are Computers Binary?
 
-众所周知，现在的计算机都是以二进制存储和运算数据的，那么为什么是二进制而不是常见的十进制呢？<br>
-原因很简单，因为现在的计算机是电子计算机，内部只有两个状态，所以就依据这两个状态创建了一种新的进制形式——二进制。这样极大的简化了电子计算机的结构，可以用电流的有无、光线的有无以及磁性的有无等状态来实现数学上的二进制。数学上用0和1来分别代表这两个状态罢了。<br>
-当然，随着科学的发展，以后计算机不再是电子计算机了，那么二进制也可能就消失了。
+As is well known, modern computers store and process data in binary. Why binary instead of the more familiar decimal system?<br>
+The reason is simple: modern computers are electronic computers with only two internal states, so a new numeral system—binary—was adopted based on these two states. This greatly simplifies the structure of electronic computers, allowing mathematical binary to be implemented using states such as the presence or absence of electric current, light, or magnetism. Mathematically, 0 and 1 are simply used to represent these two states.<br>
+Of course, as science advances, if future computers are no longer electronic computers, binary may eventually disappear as well.
 
-## 计算机存储单位
+## Computer Storage Units
 
-既然计算机是电子计算机了，那么存储的最小单位就是一个二进制位，英语是bit，简写成b。一位只有2个值，0或者1。<br>
-由于位的单位太小，所以就设计了另外一个概念——字节，英语是byte，简写成B。规定1个字节是8位，即1B=8b。比如大家接触的8位机、16位机等等，就是指CPU一次处理的最小的数据单位。<br>
-再大点的单位就依次是KB、MB、GB和TB了，他们之间的进制都是2的10次方，也就是1024，也就是1KB=1024B，1MB=1024KB。<br>
-这里简单的说一个实际问题，大家买硬盘的时候，比如160GB，这里厂商使用的进制是1000，而不是1024，所以160个GB格式化以后就大概只有：
+Since computers are electronic, the smallest unit of storage is one binary digit, called a bit in English and abbreviated as `b`. A single bit has only 2 values: 0 or 1.<br>
+Because a bit is too small as a unit, another concept was designed—the byte, abbreviated as `B`. By definition, 1 byte is 8 bits, i.e., 1B = 8b. When people refer to 8-bit machines or 16-bit machines, they are referring to the smallest unit of data a CPU processes at one time.<br>
+Larger units follow in sequence as KB, MB, GB, and TB, each scaling by 2<sup>10</sup>, or 1024—meaning 1KB = 1024B, 1MB = 1024KB, and so on.<br>
+Here is a quick practical note: when you buy a hard drive, say 160GB, manufacturers use a base of 1000 rather than 1024. So after formatting, a 160GB drive only has about:
 (160 X 1000 X1000 X1000) / 1024/1024/1024 = 149GB
 
-> 文章来源:http://blog.csdn.net/Mailbomb/archive/2008/04/07/2257453.aspx
+> Source: http://blog.csdn.net/Mailbomb/archive/2008/04/07/2257453.aspx
 
-# 进制的概念
+# The Concept of Number Bases
 
-因为不可能为每个数值都创造一个符号，所以需要用基本数字组合出复合的数值，这样就有了进制的概念。<br>
-其实所有进制都是人为的创造，都是用来计数方便的。现在最常用的进制是十进制，当然其它的进制也在使用中。例如“半斤八两”这个成语，就反映了古代一斤等于十六两的概念，也就是十六进制计数方式。<br>
-计算机编程中常用的进制有二进制、八进制、十进制和十六进制，十进制还是最主要的表达形式。在编程中，大家书写的数值默认为十进制。<br>
-对于进制，有两个最基本的概念：基数和运算规则。<br>
+Because it is impossible to invent a unique symbol for every single numeric value, composite numbers must be formed by combining basic digits—this gives rise to the concept of number bases (radices).<br>
+In fact, all number bases are human inventions created to make counting convenient. Today, the most commonly used base is decimal, though other bases are also in use. For example, the Chinese idiom "half a catty, eight taels" (meaning two things are equivalent) reflects the ancient convention where one catty equaled sixteen taels, which is a base-16 (hexadecimal) counting system.<br>
+Common bases in computer programming include binary, octal, decimal, and hexadecimal, with decimal remaining the primary representation. In programming, numeric literals written directly are decimal by default.<br>
+For any number base, there are two fundamental concepts: the radix (base digits) and the arithmetic rules.<br>
 
-## 基数
+## Base Digits (Radix)
 
-基数指一种进制中组成的基本数字，也就是不能再拆分的数字。例如十进制是0-9，二进制是0和1，八进制是0-7，十六进制是0-9，A-F(大小写均可)。或者可以简单的这样记忆，假设是n进制的话，基数就是[0,n-1]的数字，基数的个数和进制值相同，十进制有十个基数，依次类推。
+The base digits are the fundamental digits that make up a number system—digits that cannot be broken down further. For example, decimal uses 0–9, binary uses 0 and 1, octal uses 0–7, and hexadecimal uses 0–9 and A–F (case-insensitive). An easy way to remember this is that for base `n`, the digits are `[0, n-1]`, and the number of digits equals the base value (decimal has ten digits, and so forth).
 
-## 运算规则
+## Arithmetic Rules
 
-运算规则就是进位或借位规则，这个类似于一般计算机书籍中位权的概念，例如对于十进制来说，该规则是“满十进一，借一当十”，也就是低位的数字满十了向高位进一，从高位借到的一，相当于低位上的十。其它的进制也是这样，对于二进制来说，就是“满二进一，借一当二”，八进制和十六进制也是这样。<br>
-在数学上表示一个数字是几进制，通常使用如下格式：[数值]进制数，例如[10]2 表示二进制数值10。
+Arithmetic rules are the rules for carrying and borrowing, which correspond to the concept of positional weight in computer science textbooks. For decimal, the rule is "carry 1 when reaching 10, borrow 1 as 10"—meaning when a lower position reaches 10, it carries 1 to the higher position, and 1 borrowed from a higher position equals 10 in the lower position. Other bases work the same way: for binary, it is "carry 1 when reaching 2, borrow 1 as 2," and the same applies to octal and hexadecimal.<br>
+In mathematics, to indicate the base of a number, the following notation is often used: `[value]base`, for example `[10]2` represents the binary value `10`.
 
-## 二进制
+## Binary
 
-二进制是计算机内部数据表示的形式，所以学习计算机编程必须熟悉二进制。熟悉二进制有以下几个用途：
+Binary is the internal representation of data inside a computer, so anyone learning computer programming must be familiar with it. Knowing binary serves several purposes:
 
-### 更容易理解计算机的数据存储方式
+### Easier Understanding of Computer Data Storage
 
-计算机内部的很多转换，例如数据类型之间的强转，都可以用二进制解释最终的结果的值。
+Many internal conversions in a computer, such as explicit type casting between data types, can be explained through binary to understand the final resulting value.
 
-### 二进制的运算速度高
+### High Arithmetic Speed in Binary
 
-二进制的运算速度比十进制高的多。例如求2的n次方，通过移位实现的效率比数学方法高效。
+Binary arithmetic is much faster than decimal arithmetic. For example, computing 2<sup>n</sup> via bit shifting is far more efficient than standard mathematical multiplication.
 
-### 使用二进制数值进行数据存储
+### Using Binary Values for Data Storage
 
-以二进制的形式存储数值，一个是比较节约资源，可以使用二进制的位来存储信息，例如常见的硬件控制信息，都是二进制的形式进行提供的。
-如前所述，二进制包含0和1两个基数，运算规则是“满二进一，借一当二”，下面简单的介绍一下二进制的计数方式。<br>
-例如十进制的0-9用二进制进行表达，则依次是：<br>
-0，1，10，11，100，101，110，111，1000，1001<br>
-说明：数值之间使用逗号进行间隔。<br>
+Storing values in binary saves resources by using individual bits to store flags and information; for example, common hardware control signals are provided in binary form.
+As mentioned earlier, binary contains two digits, 0 and 1, and follows the rule "carry 1 when reaching 2, borrow 1 as 2." Below is a brief overview of counting in binary.<br>
+For instance, decimal 0–9 expressed in binary are:<br>
+0, 1, 10, 11, 100, 101, 110, 111, 1000, 1001<br>
+Note: Values are separated by commas.<br>
 
-# 计算机内部的数据表达
+# Data Representation Inside a Computer
 
-计算机内部数据表达的总原则就是：把一切内容数值化、数字化。这个也是编程时处理数据的基本方式，对于编程理解的越深入，则将越认同该原则。
-其实计算机也只能这样，因为计算机内部只能存储0和1两个数字，所以必须把指令、数据、图片、文本等各种各样的内容数字化成0和1进行存储、传输和显示。
+The overarching principle of internal data representation in a computer is: digitize and numericalize everything. This is also the fundamental approach to handling data in programming—the deeper your understanding of programming, the more you will appreciate this principle.
+In fact, computers have no other choice: because they can only store two digits, 0 and 1, all kinds of content—instructions, data, images, text, and more—must be digitized into 0s and 1s for storage, transmission, and display.
 
-# 整数的表达
+# Integer Representation
 
-整数有正负之分，但是计算机内部只能存储0和1，则计算机内部将符号数字化，用二进制码的最高位代表符号位，规定该位为0代表正，1代表负。这就是符号数字化的规定。<br>
-前面介绍过整数在计算机内部都是以二进制的形式保存的。但是为了计算方便，以及简化CPU的结构，所以在存储和运算时都采用补码的形式。
-前面介绍的那些直接计算出来的二进制形式，都称作整数的原码。规定正数的原码、反码和补码都是自身。<br>
-而对于负数，仔细研究一下其组成格式。以8位机为例，也就是一个数字占计算机中的8位，也就是一个字节，用最高位存储符号位，其它的位存储数值。例如-8的原码是10001000，最高位的1代表负数，后续的7位代表数值。<br>
-负数的反码是指符号位不变，其他的位取反，也就是0变1，1变0，则-8的反码是11110111。<br>
-负数的补码是指在反码的数值位上加1，运算后得到的结果，只计算数值位，不改变符号位。则-8的补码是11111000，该次运算中，低位向高位进行了进位。<br>
-规律：补码的补码等于负数的原码。<br>
-也就是对负数的补码再求补，则得到的负数的原码。<br>
-熟悉整数的表达，对于后续理解数据的区间以及进行强制转换以后得到的数值很有帮助，也是进行位运算的基础。<br>
-备注：小数，编程语言中称浮点数，的存储形式和整数不同。<br>
+Integers can be positive or negative, yet a computer can only store 0 and 1. Therefore, the computer digitizes the sign by using the most significant bit of a binary code as the sign bit, defining 0 as positive and 1 as negative. This is the convention for digitizing signs.<br>
+As mentioned earlier, integers are stored inside a computer in binary form. However, to simplify arithmetic and reduce CPU hardware complexity, two's complement representation is used for both storage and computation.
+The directly converted binary forms introduced earlier are called the sign-magnitude (original) representation of an integer. For positive integers, the sign-magnitude, one's complement, and two's complement representations are all identical to the number itself.<br>
+For negative integers, let us examine their structure closely. Take an 8-bit machine as an example, where a number occupies 8 bits (1 byte): the highest bit stores the sign, and the remaining bits store the magnitude. For example, the sign-magnitude representation of -8 is `10001000`, where the leading `1` indicates negative and the remaining 7 bits represent the magnitude.<br>
+The one's complement of a negative number keeps the sign bit unchanged and inverts all other bits (0 becomes 1, 1 becomes 0), so the one's complement of -8 is `11110111`.<br>
+The two's complement of a negative number adds 1 to the magnitude bits of the one's complement, operating only on the magnitude bits without altering the sign bit. Thus, the two's complement of -8 is `11111000`, with a carry propagating from the lower bits to the higher bits.<br>
+Rule: The two's complement of a two's complement equals the original sign-magnitude representation of the negative number.<br>
+That is, taking the two's complement of a negative number's two's complement recovers its sign-magnitude form.<br>
+Understanding integer representation is very helpful for grasping data ranges and the values produced after type casting, and it is also the foundation for bitwise operations.<br>
+Note: Fractional numbers, called floating-point numbers in programming languages, are stored differently from integers.<br>
 
-# 字符的表达
+# Character Representation
 
-字符指计算机内部单个的符号，如标点符号、英文字母和汉字等等。因为这些字符种类各异，计算机无法直接表达，那么就采用了计算机编程中也常用的方式，对每个字符进行编号，例如规定a字符编号为97，b字符编号为98等等。<br>
-由于需要编号的字符很多，就专门规定了一系列字符和编号的对应规则，那么这些对应表就被称作字符集，常见的字符集有ASCII、GB2312、BIG5等。<br>
-在计算机内部存储、运算和传输时，都只需要使用该编号即可。<br>
-字符集比较完美的解决了字符的存储和传输的问题。<br>
-所以字符在程序内部可以参与运算，其实参与运算的就是这个字符的编号，字符集规律是很多字符变换逻辑实现的基础。<br>
+A character refers to a single symbol inside a computer, such as punctuation marks, English letters, or Chinese characters. Because there are many different kinds of characters that a computer cannot represent directly, programming uses a standard approach: assigning a numeric code to each character—for instance, defining `a` as 97, `b` as 98, and so on.<br>
+Because there are many characters requiring codes, standardized mapping tables between characters and numbers were defined. These mapping tables are called character sets, with common examples including ASCII, GB2312, and BIG5.<br>
+Inside the computer, storage, arithmetic, and transmission only need to use these numeric codes.<br>
+Character sets provide an effective solution for storing and transmitting characters.<br>
+Consequently, characters can participate in arithmetic operations inside a program—what actually participates in the calculation is the character's numeric code. The patterns in character sets form the basis for many character transformation algorithms.<br>
 
-# java简介
+# Introduction to Java
 
-Java语言现在是编程领域主流的开发语言之一，在这里就简单的介绍一下和Java语言相关的一些知识。
+Java is currently one of the mainstream development languages in the programming world. Here is a brief introduction to some background knowledge related to Java.
 
-## Java语言历史
+## History of the Java Language
 
-1991年，美国的SUN(太阳微系统)公司为了在消费类电子设备(现在称作智能家电)方面进行前沿研究，建立了以James Gosling领导的Green小组进行软件方面的研究，该小组一开始选择当时已经很成熟的C++语言进行设计和开发，但是却发现执行C++程序需要很多的设备内存，这样将增加硬件的成本，不利于市场竞争，所以该小组在C++语言的基础上，创建了一种新的语言，由于该小组的领导很喜欢自己办公室窗外的一棵橡树，所以把该语言的名字叫做Oak，中文意思是橡树，这就是Java语言的前身。<br>
-但是这个科研小组的成果最终没有转变成SUN公司的产品，也没有为SUN公司带来什么收益，像很多企业的科研项目一样，Oak面临夭折的危险。<br>
-但是天无绝人之路，当上帝关上门的时候，同时会为你打开一扇窗户，由于Oak专门为内存有限的消费类电子设备进行设计，使其执行环境以及程序体积都很小，所以在1994年Internet的大潮中，找到了自己的位置。为了证明Java语言的强大的开发能力，Sun公司还专门使用Java语言开发了一个专门的浏览器软件——HotJava。<br>
-随着互联网的发展，以及Oak语言和浏览器的融合，产生了一种称作Applet技术，当然，现在该技术已经被Flash击败，Applet是一种将小程序嵌入到网页中进行执行的技术，是互联网从静态网页过渡成动态网页，也使SUN公司的该研发小组获得了新生。<br>
-1995年3月，SUN公司正式向外界发布Java语言，Java语言正式诞生。
-Java语言大事记：<br>
-　1995年3月，SUN公司发布Java，Java语言诞生<br>
-　1996年1月，JDK1.0发布<br>
-　1997年2月，JDK1.1发布<br>
-　1998年12月，JDK1.2发布，这是Java语言的里程碑，Java也被首次划分为J2SEJ2EEJ2ME三个开发技术。不久SUN公司将Java改称Java 2，Java语言也开始被国内开发者学习和使用。<br>
-　2000年5月，JDK1.3发布<br>
-　2002年2月，JDK1.4发布<br>
-　2004年10月，JDK1.5发布，同时SUN公司将JDK1.5改名为J2SE5.0<br>
-　2006年6月，JDK1.6发布，也称Java SE6.0，同时Java的各版本去掉2的称号，J2EE改称Java EE，J2SE改称Java SE，J2ME改称Java ME。
+In 1991, Sun Microsystems in the United States established the Green Team led by James Gosling to conduct cutting-edge software research for consumer electronics (now known as smart appliances). Initially, the team chose the already mature C++ language for design and development, but discovered that running C++ programs required substantial device memory, which would increase hardware costs and hurt market competitiveness. Therefore, building upon C++, the team created a new language. Because the team leader was fond of an oak tree outside his office window, he named the language Oak—the predecessor of Java.<br>
+However, the research team's work did not turn into a Sun product or generate revenue for the company. Like many corporate research projects, Oak faced the risk of being canceled.<br>
+Yet when one door closes, another opens: because Oak was specifically designed for memory-constrained consumer electronics, both its runtime environment and program footprint were very small. Consequently, during the rise of the Internet in 1994, it found its true calling. To demonstrate Java's powerful development capabilities, Sun even built a dedicated web browser written in Java—HotJava.<br>
+With the growth of the Internet and the integration of Oak with web browsers, a technology called Applet emerged (though it has since been eclipsed by Flash). Applets allowed small programs to be embedded and executed within web pages, helping transition the Internet from static pages to dynamic ones and giving Sun's research team a new lease on life.<br>
+In March 1995, Sun officially released the Java language to the public, marking the official birth of Java.
+Java milestones:<br>
+March 1995: Sun released Java; the Java language was born.<br>
+January 1996: JDK 1.0 was released.<br>
+February 1997: JDK 1.1 was released.<br>
+December 1998: JDK 1.2 was released, a milestone for Java, when Java was first divided into three platforms: J2SE, J2EE, and J2ME. Soon after, Sun renamed Java to Java 2, and domestic developers began learning and adopting it.<br>
+May 2000: JDK 1.3 was released.<br>
+February 2002: JDK 1.4 was released.<br>
+October 2004: JDK 1.5 was released, and Sun renamed it J2SE 5.0.<br>
+June 2006: JDK 1.6 was released, also known as Java SE 6.0. At the same time, the "2" was dropped from each edition: J2EE became Java EE, J2SE became Java SE, and J2ME became Java ME.
 
-## Java程序开发过程
+## Java Program Development Process
 
-众所周知，程序分解释程序和编译程序，解释程序就是运行环境一句一句的读取源代码，然后执行，类似于新闻发布会中的翻译，演讲者讲一句，就翻译一句，另外一种是编译程序，就是将源代码一次翻译成计算机操作系统可以直接执行的机器指令的文件，例如Windows中的exe文件，以后只需要执行编译以后生成的文件即可。<br>
-而Java语言是一种特殊的语言，它采用的形式为先编译，再解释的执行方式。也就是先把Java语言的源代码编译成中间代码class文件，然后在运行时根据class文件的内容解释执行。所以严格意义上说，Java语言是一种半编译半解释的语言。<br>
-则一般Java程序的开发步骤如下：<br>
-1、编写源代码<br>
-2、编译源代码，如果有语法错误，则返回步骤1。<br>
-3、执行编译以后的class文件，如果有逻辑错误(功能错误)，则返回步骤1<br>
-4、生成部署文件<br>
+As is well known, programming languages are divided into interpreted and compiled languages. An interpreted language means the runtime environment reads and executes source code line by line, much like an interpreter at a press conference translating each sentence as the speaker says it. A compiled language, on the other hand, translates source code all at once into a file of machine instructions that the operating system can execute directly, such as an `.exe` file on Windows, after which only the compiled file needs to be run.<br>
+Java is a special language that uses a "compile first, then interpret" execution model. That is, Java source code is first compiled into intermediate bytecode `.class` files, and then interpreted and executed at runtime based on the contents of those `.class` files. Strictly speaking, Java is a hybrid compiled-and-interpreted language.<br>
+The general steps for developing a Java program are as follows:<br>
 
-# 建立开发环境
+1. Write the source code.<br>
+2. Compile the source code; if there are syntax errors, return to step 1.<br>
+3. Run the compiled `.class` file; if there are logic (functional) errors, return to step 1.<br>
+4. Package the deployment files.<br>
 
-> “工欲善其事，必先利其器”。<br>
-> 进行程序开发，首先要安装开发相关的软件，并且熟悉这些工具软件的基本使用。本章介绍一下两类开发工具的使用：<br>
+# Setting Up the Development Environment
 
-## 基础开发工具
+> "A craftsman must sharpen his tools to do good work."<br>
+> To develop programs, you must first install the relevant development software and become familiar with its basic usage. This chapter introduces two categories of development tools:<br>
 
-基础开发工具是进行程序设计的基础，包含开发中需要的一些基本功能，例如编译、运行等，是其它开发工具的基础。<br>
-Java语言的基本开发工具是SUN公司免费提供的JDK。<br>
-实际开发中，为了方便和程序开发的效率，一般不直接使用基础开发工具，所以对于很多基础开发工具，只需要掌握其基本的使用即可。
+## Basic Development Tools
 
-## 集成开发环境(IDE)
+Basic development tools form the foundation of programming, providing essential capabilities such as compiling and running programs, and serve as the basis for other tools.<br>
+The basic development tool for Java is the JDK, provided free of charge by Sun.<br>
+In real-world development, for convenience and productivity, developers rarely use basic development tools directly on their own, so you only need to master their basic usage.
 
-集成开发环境是指将程序设计需要的很多功能，例如代码编辑、代码调试、程序部署等等一系列功能都整合到一个程序内部，方便程序开发，并提高实际的开发效率，简化了程序设计中的很多操作。<br>
-Java语言的集成开发环境很多，常见的有IntelliJ IDEA、IntelliJ IDEA、IntelliJ IDEA等等。<br>
-由于实际开发中，基本都是使用集成开发环境进行开发，所以在学习中必须熟练掌握该类工具的使用。<br>
-一般集成开发环境的使用都很类似，在学习时只要熟练掌握了其中一个的使用，其它的工具学习起来也很简单。<br>
+## Integrated Development Environments (IDEs)
 
-## JDK开发环境
+An Integrated Development Environment (IDE) combines a wide range of programming features—such as code editing, debugging, and deployment—into a single application to facilitate development, boost productivity, and simplify many programming workflows.<br>
+There are many IDEs for Java, with common ones including IntelliJ IDEA, IntelliJ IDEA, IntelliJ IDEA, and so on.<br>
+Because IDEs are used almost exclusively in practical development, it is essential to become proficient with them during your studies.<br>
+Most IDEs work similarly, so once you master one, learning others is straightforward.<br>
 
-JDK(Java Developer’s Kit)，Java开发者工具包，也称J2SDK(Java 2 Software Development Kit)，是SUN公司提供的基础Java语言开发工具，该工具软件包含Java语言的编译工具、运行工具以及执行程序的环境(即JRE)。<br>
-JDK现在是一个开源、免费的工具。<br>
-JDK是其它Java开发工具的基础，也就是说，在安装其它开发工具以前，必须首先安装JDK。<br>
-对于初学者来说，使用该开发工具进行学习，可以在学习的初期把精力放在Java语言语法的学习上，体会更多底层的知识，对于以后的程序开发很有帮助。<br>
-但是JDK未提供Java源代码的编写环境，这个是SUN提供的很多基础开发工具的通病，所以实际的代码编写还需要在其它的文本编辑器中进行。其实大部分程序设计语言的源代码都是一个文本文件，只是存储成了不同的后缀名罢了。<br>
-常见的适合Java的文本编辑器有很多，例如JCreator、Editplus、UltraEdit等。<br>
+## The JDK Development Environment
 
-### JDK的获得
+JDK (Java Developer's Kit), also known as J2SDK (Java 2 Software Development Kit), is the foundational Java development kit provided by Sun. It includes the Java compiler, runtime tools, and the execution environment (JRE).<br>
+The JDK is now an open-source, free tool.<br>
+The JDK is the foundation for all other Java development tools—meaning you must install the JDK before installing any other Java IDE or tool.<br>
+For beginners, learning with the JDK lets you focus on Java syntax early on and gain a deeper understanding of underlying mechanics, which is very beneficial for future development.<br>
+However, the JDK does not include a source code editor—a common trait of many basic tools provided by Sun—so actual code must be written in a separate text editor. In fact, source code in most programming languages is simply plain text saved with a specific file extension.<br>
+Many text editors work well for Java, such as JCreator, EditPlus, and UltraEdit.<br>
 
-如果需要获得最新版本的JDK，可以到官方网站上进行下载.
+### Obtaining the JDK
 
-# 第一个FuckWorld程序
+If you need the latest version of the JDK, you can download it from the official website.
 
-一般初学一门语言的人都是千篇一律的helloworld，所以我写个不同的东西<br>
-下面是一个Java语言的FuckWorld程序:
+# The First FuckWorld Program
+
+Most beginners learning a new language start with the same standard HelloWorld, so I am writing something different.<br>
+Below is a Java `FuckWorld` program:
 
 ```java
 public class FuckWorld
@@ -169,52 +170,54 @@ public class FuckWorld
 }
 ```
 
-在编辑代码时，注意以下问题：
+When writing the code, pay attention to the following points:
 
-- 源代码中的字母区分大小写
+- Letters in the source code are case-sensitive.
 
-- 标点符号均为半角字符，即英文输入模式下的标点符号
+- All punctuation marks must be half-width characters (standard English input punctuation).
 
-- 缩进只是为了美观，在实际编译时，会删除代码中每行开始和每行结束的所有空格
+- Indentation is only for readability; during compilation, all leading and trailing spaces on each line are ignored.
 
-###　如何保存代码
-Java语言的源文件，后缀名必须是java，不区分大小写，通常都作成小写。
+### How to Save the Code
 
-对于源代码的文件名，如果源代码中声明时使用public，格式如下：
+Java source files must have the `.java` extension. Although the filesystem may be case-insensitive, it is conventionally written in lowercase.
+
+Regarding the source file name, if the class in the source code is declared with `public`, as shown below:
 
 ```java
 public class FuckWorld
 ```
 
-则源代码的名称必须和class后面的单词相同，也就是必须为FuckWorld，这个名称区分大小写。也就是文件的全名必须为FuckWorld.java。
+then the file name must match the identifier following `class`, meaning it must be `FuckWorld`, and this name is case-sensitive. Therefore, the full file name must be `FuckWorld.java`.
 
-如果源代码声明时未使用public，格式如下：
+If the source code declaration does not use `public`, as shown below:
 
 ```java
 class FuckWorld
 ```
 
-则对于源代码的名称没有要求，但是后缀名还必须是java。
+then there is no strict requirement on the file name, though the extension must still be `.java`.
 
-通常情况下，一个源代码只有一个声明，而且把这个声明作成public的。<br>
-在实际保存时，对于源代码的保存路径没有具体的要求，也就是可以保存到任意路径下，为了后续的说明方便，把该代码保存在d:\java\chapter2文件夹中，后续的说明和该路径保持一致。<br>
-保存以后，在对应路径下就将有该文件，具体现实的图标和计算机中安装的软件有关，但是这个图标不影响实际的使用。<br>
-则在记事本中保存代码的操作步骤如下：<br> 1.　选择记事本的“文件”>“保存”<br> 2. 选择d:\java\chapter2路径<br> 3.　保存类型设置为“所有文件”<br> 4.　文件名为“FuckWorld.java”<br> 5. 选择“保存”按钮保存即可。<br> ###　如何编译代码<br>
-源文件保存好以后，就可以使用JDK中的编译工具来编译程序了。<br>
-如前所述，编译是将程序的源代码转换成该程序的可执行文件。Java语言的可执行文件是后缀名为class的文件，称作类文件或字节码文件。<br>
-编译时使用JDK中bin目录下的javac.exe文件来实现。<br>
-在命令行下编译程序的步骤如下：<br>
-l　打开命令提示符窗口<br>
-选择“开始”>“程序”>“附件”>“命令提示符”。<br>
-也可以选择“开始”>“运行”，则输入框中输入“cmd”命令打开该窗口。<br>
-l　切换到源代码保存目录。<br>
-在命令行中输入d:，按回车键切换到d盘<br>
-然后输入cd java\chapter2切换到源代码的保存路径。<br>
-则命令提示符中的提示是：“D:\java\chapter2>”。<br>
-l　输入编译命令。<br>
-命令格式为： javac　源文件全名<br>
-例如：javac　FuckWorld.java<br>
-按回车键执行该命令，如果没有任何提示，则代表编译成功，在源代码所在目录下生成FuckWorld.class文件，如果有一系列提示，则代表有语法错误，可以仔细检查代码书写是否有错，以及文件名或者路径是否有错。<br>
-注意：源文件全名区分大小写。<br>
-编译正确以后，则得到HelloWorld.java对应的可执行文件FuckWorld.class文件。<br>
-说明：javac命令的参数说明，可以在命令提示符窗口中直接输入javac，按回车键查看。<br>
+Usually, a source file contains only one class declaration, and that declaration is marked `public`.<br>
+When saving the file, there is no specific restriction on the directory path—it can be saved anywhere. For clarity in the following explanation, we save this code in the `d:\java\chapter2` folder and use this path consistently below.<br>
+Once saved, the file will appear in that directory. The displayed icon depends on the software installed on your computer, but this does not affect usage.<br>
+The steps to save the code in Notepad are as follows:<br> 1. Select `File` > `Save` in Notepad.<br> 2. Navigate to `d:\java\chapter2`.<br> 3. Set "Save as type" to `All Files`.<br> 4. Enter the file name `FuckWorld.java`.<br> 5. Click the `Save` button.<br> ### How to Compile the Code<br>
+Once the source file is saved, you can compile the program using the compiler included in the JDK.<br>
+As mentioned earlier, compilation translates source code into an executable format for that language. In Java, the executable files have the `.class` extension and are called class files or bytecode files.<br>
+Compilation is performed using `javac.exe` located in the `bin` directory of the JDK.<br>
+The steps to compile a program from the command line are as follows:<br>
+
+- Open the Command Prompt window.<br>
+  Select `Start` > `Programs` > `Accessories` > `Command Prompt`.<br>
+  Alternatively, select `Start` > `Run`, type `cmd` in the input box, and open the window.<br>
+- Switch to the directory where the source code is saved.<br>
+  Type `d:` in the command line and press Enter to switch to drive D.<br>
+  Then type `cd java\chapter2` to switch to the source code directory.<br>
+  The prompt in Command Prompt will now display: `D:\java\chapter2>`.<br>
+- Enter the compilation command.<br>
+  The command syntax is: `javac <full source file name>`<br>
+  For example: `javac FuckWorld.java`<br>
+  Press Enter to execute the command. If there is no output, compilation succeeded and `FuckWorld.class` is generated in the source directory. If error messages appear, there is a syntax error—carefully check your code, file name, and directory path.<br>
+  Note: The full source file name is case-sensitive.<br>
+  After successful compilation, you obtain the compiled `FuckWorld.class` file corresponding to `HelloWorld.java`.<br>
+  Note: To view the command-line options for `javac`, type `javac` directly in the Command Prompt window and press Enter.<br>

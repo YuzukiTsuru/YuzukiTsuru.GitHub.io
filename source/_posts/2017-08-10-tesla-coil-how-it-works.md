@@ -1,43 +1,43 @@
 ---
-title: 闪电制造？特斯拉线圈是如何工作的。
+title: Making Lightning? How a Tesla Coil Works.
 tags: [Hardware]
 date: 2017-08-10 00:00:00
 ---
 
-> 在众多的创新中，尼古拉·特斯拉（Nikola Tesla）梦想着创造出一种向世界供电的方式，而不需要在全球范围内部署电线....
+> Among his many innovations, Nikola Tesla dreamed of creating a way to supply power to the world without deploying wires across the globe....
 
-## 历史
+## History
 
-在众多的创新中，尼古拉·特斯拉（Nikola Tesla）梦想着创造出一种向世界供电的方式，而不需要在全球范围内部署电线。当“疯狂科学家”用电试验时，他创造了特斯拉线圈。
+Among his many innovations, Nikola Tesla dreamed of creating a way to supply power to the world without deploying wires across the globe. While this "mad scientist" was experimenting with electricity, he created the Tesla coil.
 
-特斯拉线圈是可以无线传输电力的第一个装置，这是一个革命性的发明。早期的无线电天线和电报使用了本发明的原理。线圈的变化也可以做简单的酷东西 - 像制造闪电，通过身体发送电流并产生电子风等。
+The Tesla coil was the first device capable of transmitting electrical power wirelessly, making it a revolutionary invention. Early radio antennas and telegraphs relied on the principles of this invention. Variations of the coil can also perform simple, fascinating demonstrations—such as generating lightning, sending electric current through the human body, and producing an electric wind.
 
-特斯拉于1891年发明了线圈，线圈背后的概念实际上相当简单：利用电磁力和谐振。使用线圈与电容来完成谐振。业余电工都可以搭建特斯拉线圈，并制造出高电压。
+Tesla invented the coil in 1891, and the concept behind it is actually quite simple: using electromagnetic force and resonance. A coil and a capacitor are used together to achieve resonance. Even hobbyist electricians can build a Tesla coil and generate high voltages.
 
-## 如何运行的
+## How It Works
 
-特斯拉线圈是一种分布参数高频[串联谐振变压器](http://scholar.google.com.hk/scholar?q=%E4%B8%B2%E8%81%94%E8%B0%90%E6%8C%AF%E5%8F%98%E5%8E%8B%E5%99%A8&hl=zh-CN&as_sdt=0&as_vis=1&oi=scholart&sa=X&ved=0ahUKEwjJtt6ArMzVAhUCmJQKHXAEDEoQgQMIIzAA)，可以获得上百万伏的高频电压。传统特斯拉线圈的是使用变压器使普通电压升压，然后给初级LC回路谐振电容充电，充到放电阈值的，火花间隙放电导通，初级LC回路发生[串联谐振](https://en.wikipedia.org/wiki/RLC_circuit)，给次级线圈提供足够高的励磁功率，其次是和次级LC回路的频率相等，让次级线圈的电感与分布电容发生串联谐振。临界耦合的初级和次级线圈通过[磁相位同步](https://en.wikipedia.org/wiki/Resonant_inductive_coupling)强耦合。特斯拉线圈由一个（有时用两个）谐振感应耦合[谐振电路](https://en.wikipedia.org/wiki/Electrical_resonance)组成（亦：双调谐耦合回路或者单调谐耦合回路）。次级线圈的[短路电感（亦：漏感）](https://en.wikipedia.org/wiki/Short-circuit_inductance)和[寄生电容](https://en.wikipedia.org/wiki/Capacitance#Stray_capacitance)组合为谐振电路。通过以驱动初级线圈在次级线圈的谐振频率（串联谐振频率）磁相位同步使得互磁通量的增加，从而次级线圈中发生最高电压。
+A Tesla coil is a distributed-parameter, high-frequency [series resonant transformer](http://scholar.google.com.hk/scholar?q=%E4%B8%B2%E8%81%94%E8%B0%90%E6%8C%AF%E5%8F%98%E5%8E%8B%E5%99%A8&hl=zh-CN&as_sdt=0&as_vis=1&oi=scholart&sa=X&ved=0ahUKEwjJtt6ArMzVAhUCmJQKHXAEDEoQgQMIIzAA) capable of generating high-frequency voltages in the millions of volts. A conventional Tesla coil uses a transformer to step up standard mains voltage and charge the resonant capacitor in the primary LC circuit. Once charged to the breakdown threshold, the spark gap fires and conducts, causing the primary LC circuit to undergo [series resonance](https://en.wikipedia.org/wiki/RLC_circuit) and deliver sufficient excitation power to the secondary coil. Next, tuned to match the frequency of the secondary LC circuit, the inductance and distributed capacitance of the secondary coil enter series resonance. The critically coupled primary and secondary coils are strongly coupled through [resonant inductive coupling](https://en.wikipedia.org/wiki/Resonant_inductive_coupling) (magnetic phase synchronization). A Tesla coil consists of one (or sometimes two) resonantly inductively coupled [resonant circuits](https://en.wikipedia.org/wiki/Electrical_resonance) (i.e., a double-tuned or single-tuned coupled circuit). The [short-circuit inductance (leakage inductance)](https://en.wikipedia.org/wiki/Short-circuit_inductance) and [stray capacitance](https://en.wikipedia.org/wiki/Capacitance#Stray_capacitance) of the secondary coil combine to form a resonant circuit. By driving the primary coil in magnetic phase synchronization at the secondary coil's resonant frequency (series resonant frequency), the mutual magnetic flux increases, producing the maximum voltage in the secondary coil.
 
-## 制作一台特斯拉线圈
+## Building a Tesla Coil
 
-> Buliding
+> Building
 
-特斯拉线圈由两部分组成：初级线圈和次级线圈，每个线圈都有自己的电容器。（电容器像电池一样存储电能。）两个线圈和电容器通过火花隙连接 ---- 两个电极之间产生火花的空气间隙。连接到变压器的外部电源对整个系统供电。本质上，特斯拉线圈是连接到火花隙的两个开放的电路。
+A Tesla coil consists of two parts: a primary coil and a secondary coil, each with its own capacitor. (A capacitor stores electrical energy much like a battery.) The two coils and capacitors are connected through a spark gap—an air gap between two electrodes across which a spark jumps. An external power source connected to a transformer supplies power to the entire system. Essentially, a Tesla coil is two open circuits connected across a spark gap.
 
-特斯拉线圈需要高压电源。变压器制作的常规电源必须高功率来维持电压与电流。
+A Tesla coil requires a high-voltage power supply. A conventional power supply built with a transformer must have high power capacity to sustain both voltage and current.
 
-在这种情况下，变压器可以将主电源的低电压转换成高电压。
+In this setup, the transformer steps up the low voltage of the mains power supply to a high voltage.
 
-电源连接到初级线圈。初级线圈的电容器像海绵一样，吸收电荷。初级线圈本身必须能够承受大量电荷和巨大的电流浪涌，因此线圈通常由铜制成，铜是良好的导体。最终，电容器聚集了很多的电荷，从而击穿了火花间隙中的空气。然后，类似于挤出浸泡的海绵，电流从初级线圈流出电容器并产生磁场。
+The power supply is connected to the primary coil. The primary coil's capacitor acts like a sponge, absorbing electric charge. The primary coil itself must be able to withstand large amounts of charge and massive current surges, so it is typically made of copper, which is an excellent conductor. Eventually, the capacitor accumulates enough charge to break down the air in the spark gap. Then, much like squeezing a soaked sponge, current flows out of the capacitor through the primary coil and generates a magnetic field.
 
-大量的能量使得磁场迅速崩溃，并在次级线圈中产生电流。通过两个线圈之间的空气的电压在火花间隙中产生火花。能量在两个线圈之间来回摆动，每秒数百次，并在次级线圈和电容器中积累。最终，二次电容器中的电荷变得如此之高，使其在电流突发中继续下去。
+The large amount of energy causes the magnetic field to collapse rapidly, inducing an electric current in the secondary coil. The voltage across the air between the two coils produces a spark in the spark gap. Energy oscillates back and forth between the two coils hundreds of times per second and builds up in the secondary coil and its capacitor. Eventually, the charge in the secondary capacitor becomes so high that it discharges in a burst of current.
 
-所产生的高频电压可以照亮几米远的荧光灯，其中没有电线连接。
+The resulting high-frequency voltage can light up fluorescent lamps several meters away without any wired connection.
 
-在一个完美设计的特斯拉线圈中，当次级线圈达到最大电荷时，整个过程应该重新开始，器件应该自我维持。但实际上，这并不会发生。火花间隙中的加热空气将一些电力从次级线圈中拉出并返回到间隙中，线圈自己的内阻，最终特斯拉线圈将耗尽能量。这就是为什么线圈必须连接到外部电源的原因。
+In an ideally designed Tesla coil, when the secondary coil reaches its maximum charge, the entire process would restart and the device would be self-sustaining. In reality, however, this does not happen. The heated air in the spark gap draws some energy back from the secondary coil into the gap, and combined with the internal resistance of the coils themselves, the Tesla coil eventually runs out of energy. This is why the coil must remain connected to an external power source.
 
-在制作过程中，相关的计算问题，建议去博客的工具中找找计算器
+For calculations needed during the build process, it is recommended to look for a calculator in the tools section of this blog.
 
-## 在生活中的应用
+## Applications in Daily Life
 
-特斯拉线圈虽然没有太多的实际应用，但是特斯拉线圈可产生绚丽的电弧效果，因而在世界上拥有成千上万的爱好者。亦有许多人以制作特斯拉线圈为提升自身电学。
+Although the Tesla coil does not have many practical applications, it produces spectacular electrical arcs and therefore enjoys tens of thousands of enthusiasts worldwide. Many people also build Tesla coils as a way to deepen their understanding of electrical engineering.

@@ -2,13 +2,14 @@
   const menuItems = themeMenu();
   const socialLinks = themeSocial();
   const email = (theme.contact && theme.contact.email) || '';
+  const postsPath = (page && page.lang === 'zh-CN') ? '/zh/posts/' : '/posts/';
 %>
 <nav
   class="fixed top-0 left-0 right-0 z-50 md:hidden border-b border-transparent safe-area-top<% if (typeof isHomepage !== 'undefined' && isHomepage) { %> bg-transparent<% } else { %> bg-white dark:bg-[#18181b] border-[var(--endspace-border-base)]<% } %>"
 >
   <div class="flex items-center justify-between h-14 px-5">
     <a
-      href="<%- url_for('/posts/') %>"
+      href="<%- url_for(postsPath) %>"
       title="<%= __('menu.posts') %>"
       class="flex-shrink-0 flex items-center"
     >

@@ -1,48 +1,48 @@
 ---
-title: libefex 分层架构与核心数据结构
+title: libefex Layered Architecture and Core Data Structures
 tags: [Embedded, Allwinner, USB, C, libefex]
 date: 2026-04-30 00:00:00
 permalink: /posts/libefex-architecture/
 ---
 
-本文分析全志平台 USB 烧录与底层调试库 libefex 的分层体系结构、核心数据结构及各子模块的职责划分。libefex 将跨平台 USB 批量传输、EFEX 协议封包、FEL 内存读写、FES 闪存操作及目标架构机器码注入组织为松耦合的五层抽象，向上为命令行工具、测试程序及多语言绑定提供一致的 C 语言接口。
+This article analyzes the layered architecture, core data structures, and submodule responsibilities of `libefex`, a USB flashing and low-level debugging library for Allwinner platforms. `libefex` organizes cross-platform USB bulk transfers, EFEX protocol packetization, FEL memory access, FES flash operations, and target-architecture machine code injection into five loosely coupled abstraction layers, exposing a consistent C interface to command-line tools, test programs, and multi-language bindings.
 
-## 1. 总体分层架构
+## 1. Overall Layered Architecture
 
-libefex 自顶向下划分为应用层、API 层、协议层、USB 通信层与 USB 后端层，最底层对接操作系统相关的 USB 驱动依赖（`libusb-1.0` 与 Windows `SetupAPI`/WinUSB）。各层之间的依赖关系如下图所示。
+From top to bottom, `libefex` is divided into the Application layer, API layer, Protocol layer, USB Communication layer, and USB Backend layer, with the bottom layer interfacing with OS-specific USB driver dependencies (`libusb-1.0` and Windows `SetupAPI`/WinUSB). The dependencies across layers are illustrated below.
 
 ```mermaid
 graph TB
-    subgraph Application["应用层"]
+    subgraph Application["Application Layer"]
         A1[CLI Tools]
         A2[Test Programs]
         A3[Rust Bindings]
     end
 
-    subgraph API["API 层"]
-        B1[efex-fel.h<br/>FEL 操作接口]
-        B2[efex-fes.h<br/>FES 操作接口]
-        B3[efex-common.h<br/>通用接口]
+    subgraph API["API Layer"]
+        B1[efex-fel.h<br/>FEL Operations Interface]
+        B2[efex-fes.h<br/>FES Operations Interface]
+        B3[efex-common.h<br/>Common Interface]
     end
 
-    subgraph Protocol["协议层"]
-        C1[efex-fel.c<br/>FEL 协议实现]
-        C2[efex-fes.c<br/>FES 协议实现]
-        C3[efex-payloads.c<br/>Payload 调度]
+    subgraph Protocol["Protocol Layer"]
+        C1[efex-fel.c<br/>FEL Protocol Implementation]
+        C2[efex-fes.c<br/>FES Protocol Implementation]
+        C3[efex-payloads.c<br/>Payload Dispatcher]
     end
 
-    subgraph USB["USB 通信层"]
-        D1[efex-usb.c<br/>请求/响应处理]
-        D2[efex-protocol.h<br/>数据包定义]
+    subgraph USB["USB Communication Layer"]
+        D1[efex-usb.c<br/>Request/Response Handling]
+        D2[efex-protocol.h<br/>Packet Definitions]
     end
 
-    subgraph Backend["USB 后端层"]
-        E1[usb_layer.c<br/>后端调度器]
-        E2[usb_layer_libusb.c<br/>libusb 后端]
-        E3[usb_layer_winusb.c<br/>WinUSB 后端]
+    subgraph Backend["USB Backend Layer"]
+        E1[usb_layer.c<br/>Backend Dispatcher]
+        E2[usb_layer_libusb.c<br/>libusb Backend]
+        E3[usb_layer_winusb.c<br/>WinUSB Backend]
     end
 
-    subgraph External["外部依赖"]
+    subgraph External["External Dependencies"]
         F1[libusb-1.0]
         F2[Windows SetupAPI]
     end
@@ -72,90 +72,90 @@ graph TB
     E3 --> F2
 ```
 
-在该分层设计中，协议层仅依赖 USB 通信层提供的逻辑读写原语，不感知底层传输库实现；USB 后端层则通过统一的调度接口屏蔽不同操作系统的驱动差异。
+In this layered design, the protocol layer relies solely on the logical read/write primitives exposed by the USB communication layer without awareness of the underlying transport library implementation. Meanwhile, the USB backend layer abstracts away driver differences across operating systems through a unified dispatch interface.
 
-## 2. 核心数据结构
+## 2. Core Data Structures
 
-### 2.1 设备上下文 `sunxi_efex_ctx_t`
+### 2.1 Device Context `sunxi_efex_ctx_t`
 
-上下文结构定义于 `includes/efex-protocol.h:240-247`，作为全部公开 API 的状态载体，集中维护底层 USB 句柄、后端上下文、设备路径、批量传输端点地址以及握手阶段返回的设备响应信息：
+Defined in `includes/efex-protocol.h:240-247`, this context structure serves as the state carrier for all public APIs, centrally maintaining the underlying USB handle, backend context, device path, bulk transfer endpoint addresses, and the device response information returned during the handshake phase:
 
 ```c
 struct sunxi_efex_ctx_t {
-    void *hdl;                       // USB 设备句柄
-    void *usb_context;               // libusb 上下文
-    char *dev_name;                  // 设备路径/名称
-    int epout;                       // OUT 端点地址
-    int epin;                        // IN 端点地址
-    struct sunxi_efex_device_resp_t resp;  // 设备响应信息
+    void *hdl;                       // USB device handle
+    void *usb_context;               // libusb context
+    char *dev_name;                  // Device path/name
+    int epout;                       // OUT endpoint address
+    int epin;                        // IN endpoint address
+    struct sunxi_efex_device_resp_t resp;  // Device response info
 };
 ```
 
-### 2.2 设备响应结构与运行模式
+### 2.2 Device Response Structure and Operating Modes
 
-设备响应结构定义于 `includes/efex-protocol.h:229-238`，在协议初始化验证阶段由目标设备返回，记录协议魔数 `"AWUSBEFEX"`、芯片标识、固件版本及当前所处的工作模式：
+Defined in `includes/efex-protocol.h:229-238`, the device response structure is returned by the target device during protocol initialization and verification, recording the protocol magic `"AWUSBEFEX"`, chip identifier, firmware version, and current operating mode:
 
 ```c
 struct sunxi_efex_device_resp_t {
     char magic[8];                   // "AWUSBEFEX"
-    uint32_t id;                     // 芯片 ID
-    uint32_t firmware;               // 固件版本
-    uint16_t mode;                   // 设备模式 (FEL/FES)
-    uint8_t data_flag;               // 数据标志
-    uint8_t data_length;             // 数据长度
-    uint32_t data_start_address;     // 数据起始地址
-    uint8_t reserved[8];             // 保留字段
+    uint32_t id;                     // Chip ID
+    uint32_t firmware;               // Firmware version
+    uint16_t mode;                   // Device mode (FEL/FES)
+    uint8_t data_flag;               // Data flag
+    uint8_t data_length;             // Data length
+    uint32_t data_start_address;     // Data start address
+    uint8_t reserved[8];             // Reserved fields
 };
 ```
 
-字段 `mode` 的合法取值由 `includes/efex-protocol.h:97-103` 中的枚举 `sunxi_verify_device_mode_t` 界定，用于区分 BootROM 阶段的 FEL 模式与固件接管后的 FES/SRV 模式：
+Valid values for the `mode` field are specified by the enumeration `sunxi_verify_device_mode_t` in `includes/efex-protocol.h:97-103`, distinguishing the BootROM-stage FEL mode from the firmware-controlled FES/SRV mode:
 
 ```c
 enum sunxi_verify_device_mode_t {
-    DEVICE_MODE_NULL = 0x0,          // 无效模式
-    DEVICE_MODE_FEL = 0x1,           // FEL 模式
-    DEVICE_MODE_SRV = 0x2,           // FES/SRV 模式
-    DEVICE_MODE_UPDATE_COOL = 0x3,   // 冷更新模式
-    DEVICE_MODE_UPDATE_HOT = 0x4,    // 热更新模式
+    DEVICE_MODE_NULL = 0x0,          // Invalid mode
+    DEVICE_MODE_FEL = 0x1,           // FEL mode
+    DEVICE_MODE_SRV = 0x2,           // FES/SRV mode
+    DEVICE_MODE_UPDATE_COOL = 0x3,   // Cold update mode
+    DEVICE_MODE_UPDATE_HOT = 0x4,    // Hot update mode
 };
 ```
 
-## 3. 跨层交互时序
+## 3. Cross-Layer Interaction Sequence
 
-以应用层发起一次 FEL 内存读取请求为例，调用请求自上而下穿越各层的交互过程如下图所示。`efex-fel.c` 按单次最大 64 KB 粒度对读取长度进行分块；每个分块经 `efex-usb.c` 封装为带 `AWUC` 魔数的协议请求包，由 `usb_layer.c` 分派至具体后端执行批量传输，最终收回数据并向上返回。
+Taking a FEL memory read request initiated by the application layer as an example, the top-down interaction across layers is illustrated in the sequence diagram below. `efex-fel.c` splits the read length into chunks of at most 64 KB; each chunk is encapsulated by `efex-usb.c` into a protocol request packet carrying the `AWUC` magic, dispatched by `usb_layer.c` to the concrete backend for bulk transfer, and finally returned upward once the data is received.
 
 ```mermaid
 sequenceDiagram
-    participant App as 应用程序
+    participant App as Application
     participant FEL as efex-fel.c
     participant USB as efex-usb.c
     participant Layer as usb_layer.c
     participant Libusb as libusb
-    participant Device as USB 设备
+    participant Device as USB Device
 
     App->>FEL: sunxi_efex_fel_read(addr, buf, len)
-    FEL->>FEL: 分块处理 (max 64KB)
+    FEL->>FEL: Chunking (max 64KB)
 
-    loop 每个数据块
+    loop Each data chunk
         FEL->>USB: sunxi_send_efex_request(EFEX_CMD_FEL_READ)
-        USB->>USB: 构建请求包 (AWUC magic)
-        USB->>Layer: sunxi_usb_bulk_send(请求包)
+        USB->>USB: Build request packet (AWUC magic)
+        USB->>Layer: sunxi_usb_bulk_send(request packet)
         Layer->>Libusb: libusb_bulk_transfer(EP_OUT)
-        Libusb->>Device: USB 批量传输
-        Device-->>Libusb: 响应数据
-        Libusb-->>Layer: 返回数据
-        Layer-->>USB: sunxi_usb_bulk_recv(响应)
-        USB-->>FEL: 解析响应数据
+        Libusb->>Device: USB bulk transfer
+        Device-->>Libusb: Response data
+        Libusb-->>Layer: Return data
+        Layer-->>USB: sunxi_usb_bulk_recv(response)
+        USB-->>FEL: Parse response data
     end
 
-    FEL-->>App: 返回读取的数据
+    FEL-->>App: Return read data
 ```
 
-## 4. 模块职责与接口定义
+## 4. Module Responsibilities and Interface Definitions
 
-### 4.1 公共控制与错误码体系（`efex-common.c/h`）
+### 4.1 Common Control and Error Code System (`efex-common.c/h`)
 
-公共模块（`includes/efex-common.h:31-96`）承担设备扫描、EFEX 握手初始化、通用命令请求发送、状态读取及错误码字符串转换职责：
+The common module (`includes/efex-common.h:31-96`) handles device scanning, EFEX handshake initialization, generic command request transmission, status reading, and error-code-to-string conversion:
 
 ```c
 int sunxi_send_efex_request(const struct sunxi_efex_ctx_t *ctx,
@@ -174,7 +174,7 @@ int sunxi_efex_init(struct sunxi_efex_ctx_t *ctx);
 const char *sunxi_efex_strerror(int error_code);
 ```
 
-全库统一采用负整数错误码（定义于 `includes/efex-protocol.h:17-59`），按通用错误、USB 通信错误、协议错误、闪存访问错误、校验错误及文件操作错误分段编码，便于调用方定位故障来源：
+The library consistently uses negative integer error codes (defined in `includes/efex-protocol.h:17-59`), partitioned into generic, USB communication, protocol, flash access, verification, and file operation errors to facilitate fault localization by callers:
 
 ```c
 enum sunxi_efex_error_t {
@@ -215,9 +215,9 @@ enum sunxi_efex_error_t {
 };
 ```
 
-### 4.2 USB 协议层（`efex-usb.c/h`）
+### 4.2 USB Protocol Layer (`efex-usb.c/h`)
 
-USB 协议层（`includes/efex-usb.h`）负责将上层读写请求与 FES 事务封装为 `AWUC`/`AWUS` 数据包并执行状态校验：
+The USB protocol layer (`includes/efex-usb.h`) encapsulates upper-layer read/write requests and FES transactions into `AWUC`/`AWUS` packets and performs status validation:
 
 ```c
 int sunxi_usb_write(const struct sunxi_efex_ctx_t *ctx,
@@ -233,12 +233,12 @@ int sunxi_usb_fes_xfer(const struct sunxi_efex_ctx_t *ctx,
                        ssize_t len);
 ```
 
-### 4.3 FEL 与 FES 协议操作层（`efex-fel.c/h`、`efex-fes.c/h`）
+### 4.3 FEL and FES Protocol Operations Layer (`efex-fel.c/h`, `efex-fes.c/h`)
 
-FEL 模块（`includes/efex-fel.h`）面向 BootROM 阶段提供直接内存读写与指定地址跳转执行原语；FES 模块（`includes/efex-fes.h`）面向固件运行阶段提供存储类型探测、闪存数据上传与下载等高层烧录接口：
+The FEL module (`includes/efex-fel.h`) provides direct memory read/write and jump-to-address execution primitives for the BootROM stage; the FES module (`includes/efex-fes.h`) provides high-level flashing interfaces for the firmware runtime stage, including storage type probing as well as flash data upload and download:
 
 ```c
-/* FEL 模式接口 */
+/* FEL mode interface */
 int sunxi_efex_fel_read(const struct sunxi_efex_ctx_t *ctx,
                         uint32_t addr, char *buf, ssize_t len);
 int sunxi_efex_fel_write(const struct sunxi_efex_ctx_t *ctx,
@@ -246,7 +246,7 @@ int sunxi_efex_fel_write(const struct sunxi_efex_ctx_t *ctx,
 int sunxi_efex_fel_exec(const struct sunxi_efex_ctx_t *ctx,
                         uint32_t addr);
 
-/* FES 模式接口 */
+/* FES mode interface */
 int sunxi_efex_fes_query_storage(const struct sunxi_efex_ctx_t *ctx,
                                  uint32_t *storage_type);
 int sunxi_efex_fes_down(const struct sunxi_efex_ctx_t *ctx,
@@ -257,9 +257,9 @@ int sunxi_efex_fes_up(const struct sunxi_efex_ctx_t *ctx,
                       uint32_t addr, enum sunxi_fes_data_type_t type);
 ```
 
-### 4.4 架构相关 Payload 层（`efex-payloads.c/h`）
+### 4.4 Architecture-Specific Payload Layer (`efex-payloads.c/h`)
 
-由于 FEL 协议本身仅支持批量内存传输与代码执行而不直接提供 32 位寄存器读写指令，Payload 模块（`includes/efex-payloads.h`）通过向目标 SRAM 注入极简机器码并触发执行，为上层提供跨架构的 `readl`/`writel` 原语：
+Because the FEL protocol itself supports only bulk memory transfers and code execution without direct 32-bit register read/write commands, the Payload module (`includes/efex-payloads.h`) injects minimal machine code into target SRAM and triggers its execution, providing cross-architecture `readl`/`writel` primitives to upper layers:
 
 ```c
 int sunxi_efex_fel_payloads_init(enum sunxi_efex_fel_payloads_arch arch);
@@ -273,17 +273,17 @@ int sunxi_efex_fel_payloads_writel(const struct sunxi_efex_ctx_t *ctx,
 struct payloads_ops *sunxi_efex_fel_get_current_payload(void);
 ```
 
-当前各目标处理器架构的支持状态如下表所示。
+The current support status for each target processor architecture is summarized below.
 
-| 架构            | 实现文件             | 支持状态 |
-| --------------- | -------------------- | -------- |
-| ARM32 (ARMv7)   | `src/arch/arm.c`     | 完整实现 |
-| AARCH64 (ARMv8) | `src/arch/aarch64.c` | 待实现   |
-| RISC-V (E907)   | `src/arch/riscv.c`   | 完整实现 |
+| Architecture    | Implementation File  | Support Status    |
+| --------------- | -------------------- | ----------------- |
+| ARM32 (ARMv7)   | `src/arch/arm.c`     | Fully implemented |
+| AARCH64 (ARMv8) | `src/arch/aarch64.c` | To be implemented |
+| RISC-V (E907)   | `src/arch/riscv.c`   | Fully implemented |
 
-### 4.5 跨平台 USB 后端层（`src/usb/*.c`）
+### 4.5 Cross-Platform USB Backend Layer (`src/usb/*.c`)
 
-USB 后端层（`includes/usb_layer.h`）抽象了设备枚举、句柄初始化、资源释放及原始批量收发操作，并支持运行期显式切换底层后端实现：
+The USB backend layer (`includes/usb_layer.h`) abstracts device enumeration, handle initialization, resource cleanup, and raw bulk send/receive operations, and supports explicit runtime switching of the underlying backend implementation:
 
 ```c
 int sunxi_usb_bulk_send(void *handle, int ep, const char *buf, ssize_t len);
@@ -294,6 +294,6 @@ int sunxi_usb_exit(struct sunxi_efex_ctx_t *ctx);
 int sunxi_efex_set_usb_backend(enum usb_backend_type backend);
 ```
 
-## 5. 公开 API 表面汇总
+## 5. Summary of Public API Surface
 
-外部应用程序通常按照“设备扫描与上下文初始化 → 依据设备模式执行 FEL/FES/Payload 操作 → 释放 USB 资源”的顺序调用库接口。除上文列出的 FEL、FES 与 Payload 函数外，生命周期管理入口还包含 `sunxi_efex_close(struct sunxi_efex_ctx_t *ctx)` 以统一关闭会话。这种分层接口布局将硬件协议细节严格收敛于库内部，便于上层工具（如 Rust 封装或自动化产线烧录程序）进行复用与扩展。
+External applications typically invoke the library interfaces in the sequence: "device scan and context initialization → execute FEL/FES/Payload operations based on device mode → release USB resources." In addition to the FEL, FES, and Payload functions listed above, the lifecycle management entry points include `sunxi_efex_close(struct sunxi_efex_ctx_t *ctx)` for uniform session teardown. This layered interface layout encapsulates hardware protocol details strictly inside the library, facilitating reuse and extension by higher-level tools such as Rust wrappers or automated production-line flashing utilities.

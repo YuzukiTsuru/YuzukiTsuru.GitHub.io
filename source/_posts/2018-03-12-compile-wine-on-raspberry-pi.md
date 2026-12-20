@@ -1,15 +1,15 @@
 ---
-title: 在树莓派上编译运行wine
+title: Compiling and Running Wine on Raspberry Pi
 tags: [Linux]
 date: 2018-03-12 00:00:00
 categories: [USE]
 ---
 
-Wine （“Wine Is Not an Emulator” 的递归缩写）是一个能够在多种 POSIX-compliant 操作系统（诸如 Linux，Mac OSX 及 BSD 等）上运行 Windows 应用的兼容层。另外英语单词wine是葡萄酒的意思。
+Wine (a recursive acronym for "Wine Is Not an Emulator") is a compatibility layer capable of running Windows applications on various POSIX-compliant operating systems (such as Linux, macOS, and BSD). In English, the word "wine" also means fermented grape juice.
 
 <!-- more -->
 
-# git下载源码
+# Clone Source Code via Git
 
 ```bash
     mkdir -p ~/qemu/qemu-git_2013-03-23_v1.4.0+ntpl+static/qemu
@@ -19,40 +19,40 @@ Wine （“Wine Is Not an Emulator” 的递归缩写）是一个能够在多种
 
 ```
 
-# 打补丁
+# Apply Patches
 
 ```bash
-    # 调整后的版本 http://patchwork.ozlabs.org/patch/45206/
+    # Adjusted version of http://patchwork.ozlabs.org/patch/45206/
     patch -p1 < ../0001-add-usermode-NPTL-support-for-i386_qemu-v1.4.0.patch
 
     patch -p1 < ../0002-disable-epoll-syscalls_qemu-v1.4.0.patch
 ```
 
-# 编译 qemu
+# Compile QEMU
 
 ```bash
     ./configure --target-list=i386-linux-user --static
     make
 ```
 
-# 创造X86环境
+# Create the x86 Environment
 
 ```bash
-    # 以下命令请用Root账户运行或者使用sudo
+    # Run the following commands as root or with sudo
         mount -t binfmt_misc none /proc/sys/fs/binfmt_misc
         echo -1 > /proc/sys/fs/binfmt_misc/status
         echo ':i386:M::\x7fELF\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x03:\xff\xff\xff\xff\xff\xfe\xfe\xff\xff\xff\xff\xff\xff\xff\xff\xff\xfb\xff\xff:/usr/bin/qemu-i386-static:' > /proc/sys/fs/binfmt_misc/register
 ```
 
-# 准备 chroot 环境
+# Prepare the chroot Environment
 
 ```bash
-    # 以下命令请用Root账户运行或者使用sudo
+    # Run the following commands as root or with sudo
         debootstrap --arch=i386 --foreign wheezy chroot-wheezy-i386 http://ftp.de.debian.org/debian
-    # 以下命令请用普通账户运行
+    # Run the following commands as a normal user
         cp ~/qemu/qemu-git_2013-03-23_v1.4.0+ntpl+static/qemu/i386-linux-user/qemu-i386 ~/chroot-wheezy-i386/usr/bin/qemu-i386-static
         id
-    # 以下命令请用Root账户运行或者使用sudo
+    # Run the following commands as root or with sudo
         DEBIAN_FRONTEND=noninteractive DEBCONF_NONINTERACTIVE_SEEN=true LC_ALL=C LANGUAGE=C LANG=C chroot chroot-wheezy-i386 /debootstrap/debootstrap --second-stage
         echo "deb http://ftp.de.debian.org/debian/ wheezy main" > chroot-wheezy-i386/etc/apt/sources.list.d/wheezy.list
         env -i TERM=xterm /usr/sbin/chroot chroot-wheezy-i386 /bin/su -l root
@@ -66,7 +66,7 @@ Wine （“Wine Is Not an Emulator” 的递归缩写）是一个能够在多种
         exit
 ```
 
-# 安装wine
+# Install Wine
 
 ```bash
     mkdir wine
@@ -76,10 +76,10 @@ Wine （“Wine Is Not an Emulator” 的递归缩写）是一个能够在多种
     mv ~/wine/1.5.26/bin/wine-preloader ~/wine/1.5.26/bin/wine-preloader.renamed
 ```
 
-# 进入chroot
+# Enter chroot
 
 ```bash
-    # 以下命令请用Root账户运行或者使用sudo
+    # Run the following commands as root or with sudo
     env -i TERM=xterm /usr/sbin/chroot chroot-wheezy-i386 /bin/su -l user2
         # as user2 in chroot
         export WINEPREFIX=~/wineprefix
@@ -89,10 +89,10 @@ Wine （“Wine Is Not an Emulator” 的递归缩写）是一个能够在多种
 
 ```
 
-# 测试下
+# Test It
 
 ```bash
-        # 在chroot环境下运行
+        # Run inside the chroot environment
         mkdir ~/notepadpp
         cd ~/notepadpp
         wget http://download.tuxfamily.org/notepadplus/6.3.1/npp.6.3.1.bin.zip
@@ -101,9 +101,9 @@ Wine （“Wine Is Not an Emulator” 的递归缩写）是一个能够在多种
         wine notepad++.exe
 ```
 
-# DeBug
+# Debug
 
-其中0001-add-usermode-NPTL-support-for-i386_qemu-v1.4.0.patch的内容为：
+The contents of `0001-add-usermode-NPTL-support-for-i386_qemu-v1.4.0.patch` are:
 
 ```bash
 diff --git a/configure b/configure
@@ -157,7 +157,7 @@ index 9e31ea7..86ecfbc 100644
 
 ```
 
-0002-disable-epoll-syscalls_qemu-v1.4.0.patch
+`0002-disable-epoll-syscalls_qemu-v1.4.0.patch`:
 
 ```bash
 
@@ -176,21 +176,21 @@ index 9e31ea7..dc80c0a 100644
          ret = get_errno(epoll_create(arg1));
 ```
 
-## 安装的软件
+## Installed Software
 
 - Kernel 4.1.8 with 3G/1G user/kernel memory split: https://forum.winehq.org/viewtopic.php?t=1905
 - QEMU 1.4.0 with NPTL patch: https://github.com/AlbrechtL/qemu
 - Wine 1.5.26: http://www.playonlinux.com/wine/binaries/linux-x86/PlayOnLinux-wine-1.5.26-linux-x86.pol
-- Installed Debian Wheezy i386 repository in a chroot enviroment "/home/pi/chroot-wheezy-i386".
+- Installed Debian Wheezy i386 repository in a chroot environment "/home/pi/chroot-wheezy-i386".
 - Binfmt: To wrap the call to QEMU
 
-## 运行速度
+## Execution Speed
 
-慢到死
+Painfully slow
 
-## 相关链接
+## Related Links
 
 - https://www.raspberrypi.org/forums/viewtopic.php?f=41&t=12727
 - https://forum.winehq.org/viewtopic.php?f=8&t=17701&sid=c5501c4a5fb33680caf6a37b47cf62ed
-- http://www.forum-raspberrypi.de/Thread-raspbian-windowsprogramme-ausfuehren-mit-qemu-und-wine (德国网站，需要采取措施)
+- http://www.forum-raspberrypi.de/Thread-raspbian-windowsprogramme-ausfuehren-mit-qemu-und-wine (German website; access workarounds may be needed)
 - http://wiki.winehq.org/ARM

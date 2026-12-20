@@ -94,27 +94,39 @@ hexo.extend.helper.register('postCover', function (post) {
 // Centralized menu + social config consumed by both desktop and mobile nav.
 hexo.extend.helper.register('themeMenu', function () {
   const e = this.theme.endspace || {};
+  const isZh = this.page && this.page.lang === 'zh-CN';
+  const prefix = isZh ? '/zh' : '';
   return [
-    { name: this.__('menu.home'), path: '/', icon: 'home', show: true },
-    { name: this.__('menu.posts'), path: '/posts/', icon: 'posts', show: e.menu_posts !== false },
-    { name: this.__('menu.tag'), path: '/tags/', icon: 'tag', show: e.menu_tag !== false },
+    { name: this.__('menu.home'), path: prefix + '/', icon: 'home', show: true },
+    {
+      name: this.__('menu.posts'),
+      path: prefix + '/posts/',
+      icon: 'posts',
+      show: e.menu_posts !== false
+    },
+    {
+      name: this.__('menu.tag'),
+      path: prefix + '/tags/',
+      icon: 'tag',
+      show: e.menu_tag !== false
+    },
     {
       name: this.__('menu.archive'),
-      path: '/archives/',
+      path: prefix + '/archives/',
       icon: 'archive',
       show: e.menu_archive !== false
     },
-    { name: this.__('menu.about'), path: '/aboutme/', icon: 'about', show: true },
-    { name: this.__('menu.friends'), path: '/friends/', icon: 'friends', show: true },
+    { name: this.__('menu.about'), path: prefix + '/aboutme/', icon: 'about', show: true },
+    { name: this.__('menu.friends'), path: prefix + '/friends/', icon: 'friends', show: true },
     {
       name: this.__('menu.promotion'),
-      path: '/promotion/',
+      path: prefix + '/promotion/',
       icon: 'promotion',
       show: e.menu_promotion !== false
     },
     {
       name: this.__('menu.search'),
-      path: '/search/',
+      path: prefix + '/search/',
       icon: 'search',
       show: e.menu_search !== false
     }

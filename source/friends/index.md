@@ -1,4 +1,4 @@
 ---
-title: Friends | 友链
+title: Friends
 layout: friends
 ---

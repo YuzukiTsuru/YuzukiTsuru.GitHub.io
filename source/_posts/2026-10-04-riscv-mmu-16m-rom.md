@@ -1,185 +1,185 @@
 ---
-title: 没有 SBI 的 RISC-V 上给 Zephyr 加 MMU 和请求调页
+title: 'Adding Sv32 MMU and Demand Paging to Zephyr on RISC-V Without SBI'
 date: 2026-10-04 00:00:00
 tags: [Zephyr, MMU, RISC-V, Linker, Allwinner, F101]
 ---
 
-开发板为 YuzukiNeko，SoC 核心为平头哥 C907（rv32imafdcv），16 MB PSRAM，没有 SBI，内核直接运行在 M 态。
+The target platform is a YuzukiNeko development board powered by a T-Head C907 RISC-V core (`rv32imafdcv`) with 16 MB PSRAM, no SBI, and a kernel running directly in Machine mode (M-mode).
 
-目标是让 mGBA 把一个 16 MiB 的 GBA 游戏 ROM 当作 16 MiB 的内存读取，而板子的内存总量只有 16 MB。
+The objective is to let mGBA read a 16 MiB GBA game ROM as a contiguous 16 MiB memory buffer on a board that has only 16 MB of physical RAM in total.
 
-实现方式是在 Zephyr 中为 RISC-V 增加 Sv32 MMU 和请求调页（demand paging），以 SD 卡上的文件作为后备存储。mGBA 本身没有修改。
+This is achieved by adding Sv32 MMU support and demand paging to Zephyr for RISC-V, backed by a file on the SD card. mGBA itself remains unmodified.
 
-# MMU 基础
+# MMU Fundamentals
 
-已经熟悉 MMU 的可以跳过本节，后文只使用这里涉及的概念。
+Readers already familiar with MMUs may skip this section; later sections build only on the concepts summarized here.
 
-## 虚拟地址和物理地址
+## Virtual and Physical Addresses
 
-CPU 执行 `lw a0, 0(a1)` 时，`a1` 中是虚拟地址。启用 MMU 后，硬件在访问内存之前把虚拟地址翻译成物理地址。翻译规则保存在内存中的页表里，由操作系统填写。
+When the CPU executes `lw a0, 0(a1)`, register `a1` holds a virtual address. With the MMU enabled, hardware translates that virtual address into a physical address prior to memory access. Translation rules reside in in-memory page tables populated by the OS.
 
-翻译表不要求一一对应：
+Mappings do not need to be one-to-one:
 
-- 两个不同的虚拟地址可以指向同一块物理内存
-- 一个虚拟地址可以暂时没有对应的物理内存，对应的数据位于 SD 卡
-- 虚拟地址空间可以比物理内存大
+- Two distinct virtual addresses can map to the same physical memory.
+- A virtual address may temporarily have no backing physical memory, with its data residing on the SD card.
+- The virtual address space can exceed physical memory capacity.
 
-ROM 窗口使用后两条：虚拟地址空间中有连续 16 MiB，物理内存中只有其中一部分。
+The ROM window relies on the latter two properties: 16 MiB of contiguous virtual address space is allocated, while only a subset is resident in physical RAM at any time.
 
-## 页
+## Pages
 
-翻译以页为单位。Sv32 中一页为 4 KiB。32 位虚拟地址分为两段，高 20 位是虚拟页号，低 12 位是页内偏移，翻译前后偏移不变。
+Translation operates at page granularity. In Sv32, each page is 4 KiB. A 32-bit virtual address splits into a 20-bit virtual page number (VPN) and a 12-bit page offset that passes through translation unchanged.
 
 ```mermaid
 flowchart LR
-    VA["32 位虚拟地址"] --> VPN1["VPN[1], 31..22, 10 位"]
-    VA --> VPN0["VPN[0], 21..12, 10 位"]
-    VA --> OFF["页内偏移, 11..0, 12 位"]
-    VPN1 --> L1["查根页表第 VPN1 项"]
-    VPN0 --> L2["查二级页表第 VPN0 项"]
+    VA["32-bit Virtual Address"] --> VPN1["VPN[1], bits 31..22, 10 bits"]
+    VA --> VPN0["VPN[0], bits 21..12, 10 bits"]
+    VA --> OFF["Page Offset, bits 11..0, 12 bits"]
+    VPN1 --> L1["Index Root Table by VPN1"]
+    VPN0 --> L2["Index L2 Table by VPN0"]
     OFF --> PA
     L1 --> L2
-    L2 --> PPN["物理页号"]
-    PPN --> PA["物理地址 = 物理页号 拼上 页内偏移"]
+    L2 --> PPN["Physical Page Number (PPN)"]
+    PPN --> PA["Physical Address = PPN concatenated with Offset"]
 ```
 
-## Sv32：两级页表
+## Sv32: Two-Level Page Tables
 
-Sv32 是 RISC-V 32 位的分页方案，使用两级页表：
+Sv32 is RISC-V's 32-bit paging scheme using two levels:
 
-- 根页表：1024 项，每项 4 字节，共一页。以虚拟地址的 `VPN[1]`（31 到 22 位）为下标
-- 二级页表：同样是 1024 项、4 KiB。根页表项指向二级页表时，以 `VPN[0]`（21 到 12 位）为下标
+- Root page table: 1024 entries × 4 bytes = 4 KiB (one page), indexed by `VPN[1]` (bits 31..22).
+- Level-2 (L2) page table: also 1024 entries × 4 KiB, indexed by `VPN[0]` (bits 21..12) when pointed to by a root entry.
 
-一张二级页表覆盖 1024 页，即 4 MiB 虚拟地址。根页表项也可以直接作为叶子，此时映射一整块 4 MiB 的超页，不再查第二级。外设和程序镜像的映射会用到超页。
+One L2 table covers 1024 pages, or 4 MiB of virtual space. A root entry can also act directly as a leaf, mapping a 4 MiB megapage without a second-level lookup. Megapages are used for peripherals and the kernel image.
 
 ```mermaid
 flowchart TD
-    S["satp 寄存器, 保存根页表的物理页号"] --> R["根页表, 1024 项"]
-    R -->|"项是指针: 指向二级页表"| T["二级页表, 1024 项"]
-    R -->|"项是叶子: 4 MiB 超页"| P4["直接得到物理地址"]
-    T -->|"项是叶子: 4 KiB 页"| P1["得到物理页号"]
-    T -->|"V = 0: 无效"| F["缺页异常"]
-    R -->|"V = 0: 无效"| F
+    S["satp register, holds PPN of root table"] --> R["Root Page Table, 1024 entries"]
+    R -->|"Pointer entry: points to L2 table"| T["L2 Page Table, 1024 entries"]
+    R -->|"Leaf entry: 4 MiB megapage"| P4["Direct Physical Address"]
+    T -->|"Leaf entry: 4 KiB page"| P1["Obtain PPN"]
+    T -->|"V = 0: Invalid"| F["Page Fault"]
+    R -->|"V = 0: Invalid"| F
 ```
 
-页表项（PTE）为 32 位：
+Each Page Table Entry (PTE) is 32 bits wide:
 
-- 31..10 PPN，物理页号，物理地址 = PPN × 4096
-- 9..8 RSW，留给软件使用的两位，硬件不读取。本文使用第 8 位标记"已换出"
-- 7 D，脏位，该页被写过
-- 6 A，访问位，该页被访问过
-- 5 G，Global
-- 4 U，用户态可访问
-- 3 X，可执行
-- 2 W，可写
-- 1 R，可读
-- 0 V，有效。V=0 时访问一定缺页
+- `31..10`: PPN (physical address = PPN × 4096)
+- `9..8`: RSW, two bits reserved for software and ignored by hardware; bit 8 is used here to mark a paged-out page
+- `7`: D (Dirty), set when written
+- `6`: A (Accessed), set when accessed
+- `5`: G (Global)
+- `4`: U (User-accessible)
+- `3`: X (Executable)
+- `2`: W (Writable)
+- `1`: R (Readable)
+- `0`: V (Valid); accessing a `V=0` entry always triggers a page fault
 
-R、W、X 全为 0 表示该项指向下一级页表，任意一位为 1 表示该项是叶子。
+When `R=W=X=0`, the entry points to a next-level table; if any of `R/W/X` is 1, the entry is a leaf.
 
-`satp` 寄存器指定页表位置和是否启用：最高位 MODE=1 表示 Sv32，低 22 位是根页表所在物理页的页号。板子运行后 `satp = 0x80040126`，MODE=1，根页表位于 `0x40126000`。
+The `satp` CSR specifies the translation mode and root table location: `MODE=1` (top bit) selects Sv32, and the lower 22 bits store the root table's PPN. At runtime on this board, `satp = 0x80040126`, meaning `MODE=1` with the root table at `0x40126000`.
 
 ## TLB
 
-每次访问都读两次页表开销过大，硬件使用 TLB 缓存最近翻译过的"虚拟页号 → 物理页号"。这有两点影响：
+Performing two memory reads per access is too expensive, so hardware caches recent `VPN → PPN` translations in the Translation Lookaside Buffer (TLB). This has two implications:
 
-- 修改页表后需要使用 `sfence.vma` 让 TLB 失效。本实现每修改一项就全部刷新，实现简单，性能不是最优
-- TLB 容量有限，这颗 CPU 约为 256 项。访问的页越分散，未命中越多。一个 4 MiB 超页占一项，相当于 1024 个 4 KiB 页，镜像映射一节给出了实测差别
+- Modifying a PTE requires executing `sfence.vma` to invalidate stale TLB entries. For simplicity, this implementation flushes the entire TLB on every PTE update rather than optimizing per-page invalidations.
+- TLB capacity is limited (~256 entries on this CPU). Scattered 4 KiB page accesses increase miss rates, whereas a single 4 MiB megapage occupies only one TLB slot instead of 1024. The image mapping section presents measured differences.
 
-## 缺页异常
+## Page Faults
 
-页表项 V=0（或权限不足、A/D 位不满足）时，访问不会进行，CPU 转到异常处理程序，并提供：
+When `V=0` (or permissions/A/D bits are unsatisfied), memory access is aborted and the CPU traps to the exception handler with:
 
-- `mcause`：原因，13 为读缺页，15 为写缺页
-- `mtval`：出错的虚拟地址
-- `mepc`：出错指令的地址。处理完成后用 `mret` 返回，CPU 重新执行该指令
+- `mcause`: exception cause (13 for load page fault, 15 for store page fault)
+- `mtval`: faulting virtual address
+- `mepc`: address of the faulting instruction; returning via `mret` re-executes that instruction
 
-请求调页依赖这一机制：缺页处理程序可以执行任意操作，例如从 SD 卡读取 4 KiB，只要在返回前把页表项改为有效，出错的指令重新执行即可成功，程序不感知这一过程。
+Demand paging relies on this mechanism: the fault handler can perform arbitrary work — such as reading 4 KiB from the SD card — update the PTE to valid, and return so the re-executed instruction succeeds transparently.
 
-## 请求调页
+## Demand Paging
 
-流程如下：
+The standard demand paging workflow:
 
-1. 一块虚拟内存先登记，页表项全部无效，表示数据尚未读入
-2. 程序访问其中一页，触发缺页
-3. 内核取一个空闲页帧（一页物理内存），读入数据，把页表项改为指向该页帧，返回后重试
-4. 没有空闲页帧时，先淘汰一个正在使用的页（置换）。被淘汰的页如果被修改过（脏页），需要先写回
-5. 后备存储保存页的原始内容，换入从这里读取，脏页换出写入这里
+1. A virtual memory region is registered with all PTEs marked invalid, indicating data is not yet resident.
+2. Code accesses a page and triggers a page fault.
+3. The kernel allocates a free page frame (4 KiB of physical RAM), loads data into it, updates the PTE, and retries the instruction.
+4. When no free frames remain, an in-use page is evicted (page replacement); if dirty, it is written back first.
+5. The backing store holds the underlying page contents for page-in reads and dirty page-out writes.
 
-Zephyr 内核已有通用的请求调页实现（`kernel/mmu.c`，置换算法位于 `subsys/demand_paging/eviction/`）。缺少的是各架构自己的部分：修改页表项，以及在缺页异常中调用通用代码。Zephyr 4.2 中 RISC-V 没有这一部分，需要自行实现。
+Zephyr already provides generic demand paging logic (`kernel/mmu.c` and eviction policies under `subsys/demand_paging/eviction/`). What is missing is the architecture layer: PTE manipulation and invoking generic fault handling from the trap path. Zephyr 4.2 lacked this support for RISC-V, so it had to be implemented from scratch.
 
-# 需求和限制
+# Requirements and Constraints
 
-## 需求
+## Requirements
 
-mGBA 加载 ROM 的方式是：取得一个 `VFile`，调用其 `map()` 得到指向整个 ROM 的指针，之后模拟器通过该指针读取。GBA 卡带 ROM 最大 32 MiB，常见的大型游戏为 16 MiB。
+mGBA loads a ROM by opening a `VFile` and calling `map()` to obtain a pointer covering the entire ROM, through which the emulator performs all reads. GBA cartridge ROMs reach up to 32 MiB, with major titles commonly sized at 16 MiB.
 
-板子的内存分配如下：
+Board memory is partitioned as follows:
 
 ```mermaid
-pie showData title 16 MB PSRAM 的实际用法(分页配置)
-    "代码、数据、栈等(约 4.1 MiB)" : 4208
-    "静态 malloc 区(5 MiB)" : 5120
-    "页帧:留给 ROM 页和其它映射(约 6.8 MiB)" : 6992
+pie showData title 16 MB PSRAM Allocation (Paged Configuration)
+    "Code, data, stacks, etc. (~4.1 MiB)" : 4208
+    "Static malloc arena (5 MiB)" : 5120
+    "Page frames: reserved for ROM pages and mappings (~6.8 MiB)" : 6992
 ```
 
-单位为 KiB，三项合计 16320 KiB，等于 Zephyr 识别的 SRAM 大小。`0x40000000` 起的前 64 KiB 不在 Zephyr 的 SRAM 范围内。
+Values are in KiB, totaling 16320 KiB — matching the SRAM region known to Zephyr (the first 64 KiB from `0x40000000` is excluded from Zephyr's SRAM node).
 
-16 MiB 的 ROM 大于页帧区域。可选方案有三种：
+Because a 16 MiB ROM exceeds the available page frame pool, three options exist:
 
-1. 整个读入内存：容量不足
-2. 修改模拟器，由模拟器自己管理缓存，每次读 ROM 先查缓存再读文件。需要修改 mGBA 中数百处 ROM 访问，并且每次取指都会变慢
-3. 由操作系统处理：ROM 作为一块虚拟内存，访问不在内存中的页时触发缺页，内核在异常中从 SD 卡读入该页，随后重新执行指令。对 mGBA 没有影响
+1. Load the entire ROM into RAM: insufficient capacity.
+2. Modify the emulator to manage an internal software cache: requires patching hundreds of ROM read sites across mGBA and slows down every instruction fetch.
+3. Let the OS handle it via virtual memory: map the ROM as a demand-paged virtual window backed by the SD card, leaving mGBA untouched.
 
-本文采用第三种。
+This work adopts the third approach.
 
-## 硬件限制
+## Hardware Constraints
 
-以下限制决定了后续设计：
+The following hardware constraints shape the design:
 
-- 没有 SBI。xfel 把程序送入 RAM 后执行 `exec`，CPU 处于 M 态，内核只能运行在 M 态，无法使用"S 态内核 + SBI"方案。下一节详细说明
-- M 态取指不经过页表翻译，因此代码不能换页，整个程序镜像常驻内存
-- CLINT、PLIC 只接受 M 态访问，经过页表翻译的访问会被拒绝，需要专门的不翻译读写函数
-- 驱动中大量把缓冲区指针直接当作总线地址使用（SD 卡、DMA、显示），因此提供给硬件使用的内存必须虚拟地址等于物理地址（1:1）
-- 单核。互斥可以简化，但缺页处理程序必须允许睡眠（等待 SD 卡），需要修改一处内核代码
+- **No SBI.** After `xfel` loads the binary into RAM and runs `exec`, the CPU starts in M-mode. Without an SBI layer, the kernel must remain in M-mode rather than using a standard S-mode + SBI split.
+- **M-mode instruction fetches bypass page-table translation.** Code cannot be paged out; the entire program image must remain resident in RAM.
+- **CLINT and PLIC accept only M-mode accesses.** Translated accesses carry U-mode privilege on the bus and are rejected, requiring dedicated untranslated read/write helpers.
+- **Drivers pass buffer pointers directly as bus addresses** (SD card, DMA, display), so any memory handed to hardware must be identity-mapped (1:1).
+- **Single core.** Mutual exclusion is simpler, but the fault handler must be allowed to sleep while waiting on SD card I/O, requiring a small modification to Zephyr's generic MMU code.
 
-## 目标
+## Goals
 
-1. 内核和驱动无需修改，看到的地址不变
-2. 只有通过 `k_mem_map` 映射的页是非 1:1 的
-3. ROM 以只读文件映射的形式提供，页从文件读入，不写回
-4. 不依赖模拟器的任何修改
+1. Keep the kernel and drivers unmodified so addresses visible to them remain unchanged.
+2. Restrict non-1:1 mappings exclusively to pages mapped via `k_mem_map`.
+3. Expose the ROM as a read-only file-backed mapping where pages are read from disk and never written back.
+4. Require zero changes to the emulator core's ROM access logic.
 
-# 整体结构
+# Overall Architecture
 
 ```mermaid
 flowchart TD
-    subgraph APP["应用层"]
-        G["mGBA 核心, 读 ROM 指针"]
-        V["VFile, map 返回窗口指针"]
+    subgraph APP["Application Layer"]
+        G["mGBA Core, reads ROM pointer"]
+        V["VFile, map returns window pointer"]
     end
-    subgraph WIN["ROM 窗口, 16 MiB 虚拟内存"]
-        W["4096 个页, 页表项初始无效"]
+    subgraph WIN["ROM Window, 16 MiB Virtual Memory"]
+        W["4096 pages, PTEs initially invalid"]
     end
-    subgraph ARCH["RISC-V 架构层, 新增"]
-        PT["页表: 根表加 9 张二级表, 静态"]
-        FH["缺页处理: z_riscv_mm_page_fault"]
-        AD["A/D 位软件模拟"]
+    subgraph ARCH["RISC-V Arch Layer (Added)"]
+        PT["Page tables: root + 9 L2 tables, static"]
+        FH["Fault handler: z_riscv_mm_page_fault"]
+        AD["Software A/D bit emulation"]
     end
-    subgraph KERNEL["Zephyr 通用内存管理"]
+    subgraph KERNEL["Zephyr Generic MM"]
         DPF["do_page_fault"]
-        EV["置换: LRU"]
-        PFD["页帧数据库"]
+        EV["Eviction: LRU"]
+        PFD["Page frame database"]
     end
-    subgraph BS["后备存储, 新增"]
+    subgraph BS["Backing Store (Added)"]
         BSF["backing_store_fs"]
-        BUF["4 KiB 对齐的 1:1 缓冲区"]
+        BUF["4 KiB aligned 1:1 bounce buffer"]
     end
-    FS["FatFS 文件系统"]
-    SD["SD 卡驱动, DMA"]
+    FS["FatFS Filesystem"]
+    SD["SD Card Driver, DMA"]
 
     G --> V --> W
-    W -->|"访问无效页"| FH
+    W -->|"Access invalid page"| FH
     FH --> DPF
     DPF --> EV
     DPF --> PFD
@@ -187,93 +187,93 @@ flowchart TD
     BSF --> FS --> SD
     SD --> BUF
     BUF --> BSF
-    DPF -->|"改页表项"| PT
+    DPF -->|"Update PTE"| PT
     AD --> PT
 ```
 
-新增和修改的文件：
+Files added or modified:
 
-- 页表、`arch_mem_map` 等架构接口、缺页入口、A/D 位：`arch/riscv/core/mmu.c`、`include/zephyr/arch/riscv/mm.h`
-- 缺页时的 CPU 状态切换：`arch/riscv/core/switch.S`、`thread.c`、`fatal.c`
-- CLINT/PLIC 的不翻译读写：`mm.h` 中的 `z_riscv_mmode_read32/write32`，以及 `drivers/timer/riscv_machine_timer.c`、`drivers/interrupt_controller/intc_plic.c`
-- 外设的 1:1 映射表：`soc/allwinner/sun252i_f101/mmu_regions.c`
-- 允许缺页时睡眠：`kernel/mmu.c`、`kernel/Kconfig.vm`
-- 文件后备存储：`subsys/demand_paging/backing_store/backing_store_fs.c`
-- mGBA 接入：`zephyr-components/mgba/src/gba_player.c`、`src/gba_memory.c`
+- Page tables, `arch_mem_map` and arch hooks, fault entry, A/D handling: `arch/riscv/core/mmu.c`, `include/zephyr/arch/riscv/mm.h`
+- CPU privilege state transitions on fault/switch: `arch/riscv/core/switch.S`, `thread.c`, `fatal.c`
+- Untranslated CLINT/PLIC accesses: `z_riscv_mmode_read32/write32` in `mm.h`, plus `drivers/timer/riscv_machine_timer.c` and `drivers/interrupt_controller/intc_plic.c`
+- SoC 1:1 peripheral regions: `soc/allwinner/sun252i_f101/mmu_regions.c`
+- Sleeping inside page faults on UP: `kernel/mmu.c`, `kernel/Kconfig.vm`
+- Filesystem backing store: `subsys/demand_paging/backing_store/backing_store_fs.c`
+- mGBA integration: `zephyr-components/mgba/src/gba_player.c`, `src/gba_memory.c`
 
-通用调页逻辑和 LRU 置换（`kernel/mmu.c`、`subsys/demand_paging/eviction/lru.c`）是 Zephyr 原有的。
+Generic paging orchestration and LRU eviction (`kernel/mmu.c`, `subsys/demand_paging/eviction/lru.c`) come directly from Zephyr.
 
-# 没有 SBI 时 M 态内核使用 MMU
+# Using the MMU in an M-Mode Kernel Without SBI
 
-## 问题
+## The Problem
 
-RISC-V 有三种特权级：M 机器态，权限最高，固件（SBI）运行于此；S 监督态，操作系统内核运行于此；U 用户态，应用程序运行于此。
+RISC-V defines three privilege levels: Machine (M, highest, used by SBI firmware), Supervisor (S, OS kernels), and User (U, applications).
 
-Linux 等系统的标准布局是 SBI 在 M 态，内核在 S 态，应用在 U 态，MMU（`satp`、页表）面向 S 态和 U 态。
+Standard systems like Linux place SBI in M-mode, the kernel in S-mode, and applications in U-mode, since `satp` translation applies only to S-mode and U-mode.
 
-这块板子没有 SBI，xfel 把代码送入 RAM 后跳转，CPU 停留在 M 态。RISC-V 规范规定 M 态的取指和普通访存不经过页表翻译，因此内核一直运行在 M 态时，设置 `satp` 不产生翻译。
+Because this board has no SBI and `xfel` jumps to the kernel in M-mode, the RISC-V spec dictates that M-mode instruction fetches and normal loads/stores bypass `satp`. Simply writing `satp` in M-mode has no effect.
 
-有两种处理方式：
+Two solutions exist:
 
-1. 降到 S 态。用 `mret` 返回到 S 态，自行编写 SBI 垫片（时钟、核间中断、外设访问），并处理中断和异常委托。Zephyr 主线没有 S 态内核，所有 CSR 访问（`mstatus`、`mepc`、`mtvec` 等）和异常入口都要改成 S 态版本，CLINT/PLIC 只接受 M 态访问，需要在 M 态编写垫片。工作量大
-2. 留在 M 态，使用访存特权级修改机制。本文采用这种方式
+1. **Drop to S-mode.** Execute `mret` into S-mode, write an M-mode SBI shim (timer, IPI, peripheral proxies), and handle trap delegation. Upstream Zephyr lacks an S-mode RISC-V port, so every CSR access (`mstatus`, `mepc`, `mtvec`, etc.) and trap entry would need S-mode variants, plus an M-mode proxy for CLINT/PLIC. This requires substantial surgery.
+2. **Stay in M-mode using `MPRV`.** This implementation uses `MPRV` to alter effective data-access privilege.
 
-## MPRV 和 MPP
+## MPRV and MPP
 
-`mstatus` 中有两个相关位域：
+Two fields in `mstatus` control this behavior:
 
-- MPP（11..12 位）：进入 M 态异常之前的特权级。`mret` 返回时 CPU 切换到 MPP 指定的特权级
-- MPRV（17 位）：`MPRV = 1` 时，load 和 store（仅数据访问，不含取指）按 MPP 指定的特权级进行地址翻译和权限检查，CPU 本身仍处于 M 态
+- `MPP` (bits 11..12): previous privilege mode before entering an M-mode trap; `mret` returns to the privilege in `MPP`.
+- `MPRV` (bit 17): when `MPRV = 1`, load and store instructions (data accesses only, not instruction fetches) are translated and checked using the privilege level in `MPP`, while the CPU itself remains in M-mode.
 
-设置 `MPRV = 1`、`MPP = U(0)` 后，M 态中每一次 load/store 都按用户态访问查页表。因此页表叶子项的 U 位需要置 1。取指不受影响，始终使用物理地址。
+Setting `MPRV = 1` and `MPP = U(0)` forces every M-mode load/store to walk the Sv32 page tables with U-mode privilege (so leaf PTEs must set the `U` bit). Instruction fetches are unaffected and continue using physical addresses.
 
-结论：数据可以是非 1:1 的，通过页表任意映射；代码必须 1:1，整个程序镜像常驻内存，不能换页。程序镜像约 4 MB，这一限制可以接受。ROM 窗口属于数据，可以使用该机制。
+Consequently, data can live at non-1:1 virtual addresses mapped flexibly via page tables, while code must remain 1:1 and resident in memory. At ~4 MB for the image, keeping code resident is acceptable, while the ROM window is purely data and works seamlessly under `MPRV`.
 
-## 陷入时的状态变化
+## State Transitions Across Traps
 
-翻译是否生效由 MPP 的值决定，硬件在陷入（异常、中断）和 `mret` 时自动改写 MPP。
+Whether translation is active depends on `MPP`, which hardware updates automatically on traps and `mret`.
 
-规范规定：
+Per the RISC-V specification:
 
-- 陷入 M 态时，硬件把 MPP 设为陷入前的特权级。内核本来处于 M 态，所以 `MPP = M(3)`。此时 `MPRV = 1` 且 `MPP = M`，等价于以 M 的特权访存，不翻译
-- `mret` 时，CPU 回到 MPP 指定的特权级（M），随后硬件把 MPP 设为支持的最低特权级（U）。返回的是 M 态，MPRV 不会被清除，因此 `MPRV = 1, MPP = U`，翻译重新生效
+- **On trapping into M-mode**, hardware writes the prior privilege into `MPP`. Since the kernel runs in M-mode, `MPP = M(3)`. With `MPRV = 1` and `MPP = M`, loads/stores execute with M-mode privilege and **bypass translation**.
+- **On `mret`**, the CPU returns to `MPP` (M-mode) and hardware sets `MPP` to the lowest supported mode (U). Because the target is M-mode, `MPRV` is not cleared, leaving `MPRV = 1, MPP = U` and **re-enabling translation**.
 
-线程代码在翻译开启下运行，中断和异常的入口代码以及中断处理函数在翻译关闭下运行，切换由硬件自动完成。
+Thus, thread code runs with translation enabled, while trap entry/exit code and ISRs run with translation disabled, toggled automatically by hardware.
 
 ```mermaid
 stateDiagram-v2
     direction LR
-    state "线程运行<br/>MPRV 为 1 且 MPP 为 U<br/>数据访存翻译" as Thread
-    state "陷入<br/>MPP 为 M<br/>数据访存不翻译" as Trap
-    state "缺页处理中<br/>MPP 被改成 U<br/>数据访存翻译" as Fault
-    [*] --> Thread: 新线程的初始 mstatus 带 MPRV
-    Thread --> Trap: 中断或异常，硬件写入 MPP 为 M
-    Trap --> Thread: mret，硬件写入 MPP 为 U
-    Trap --> Fault: 软件清除 MPP，为了访问非直接映射的 scratch 页
-    Fault --> Trap: 软件把 MPP 设回 M
-    Trap --> Thread: 上下文切换，z_riscv_switch 清 MPP
+    state "Thread Running<br/>MPRV=1, MPP=U<br/>Data accesses translated" as Thread
+    state "In Trap<br/>MPP=M<br/>Data accesses untranslated" as Trap
+    state "Page Fault Handling<br/>MPP cleared to U<br/>Data accesses translated" as Fault
+    [*] --> Thread: New thread mstatus includes MPRV
+    Thread --> Trap: Interrupt or exception, hardware sets MPP=M
+    Trap --> Thread: mret, hardware sets MPP=U
+    Trap --> Fault: Software clears MPP to write via scratch page
+    Fault --> Trap: Software restores MPP=M
+    Trap --> Thread: Context switch, z_riscv_switch clears MPP
 ```
 
-由此产生三个结果：
+Three design rules follow from this state machine:
 
-1. 中断处理函数运行时翻译关闭，访问的所有地址必须是物理地址。中断中会访问的内容（驱动的寄存器基地址、全局数据、栈）都必须 1:1。因此外设使用 1:1 映射，`device_map()` 需要直接返回物理地址，见后文
-2. 缺页处理需要手动开启翻译。缺页处理程序在陷入状态下运行，翻译关闭，但需要通过一个非 1:1 的特殊页（scratch 页）向新页帧写入数据，所以要手动清除 MPP，处理完成后再设回 M。设回 M 不是返回正确性所必需的：Zephyr 的异常出口汇编会从栈上的异常帧恢复 `mstatus`（其中 MPP 是陷入时硬件写入的 M），然后才执行 `mret`。设回 M 的目的是让未解决的缺页进入致命错误路径时，处于与普通陷入相同的不翻译状态。另外，`mret` 按 MPP 决定返回的特权级，`MPP = U` 时执行 `mret` 会使 CPU 降到用户态，内核随即异常
-3. 线程切换时需要保证翻译开启。例如线程 A 在线程态被打断，线程 B 在陷入态（翻译关闭）中被调度走，之后切回 A：A 原本翻译开启，但此时 MPP 仍是陷入留下的 M，A 会在翻译关闭下运行到下一次 `mret`。处理方式是在 `z_riscv_switch` 末尾清除一次 MPP
+1. **ISRs run with translation off**, so every address accessed in an ISR (register bases, globals, stacks) must be 1:1. Peripherals therefore use 1:1 mappings and `device_map()` returns physical addresses directly.
+2. **Page-fault handling must re-enable translation manually.** Fault handlers run in trap context with translation off, yet backing-store `memcpy` writes to a non-1:1 scratch page (`K_MEM_SCRATCH_PAGE`). The handler clears `MPP` during `k_mem_page_fault()` and sets `MPP` back to `M` afterward. Restoring `MPP=M` is not needed for normal `mret` return (Zephyr's trap exit pops `mstatus` with `MPP=M` from the stack frame), but ensures that an unresolved fault entering the fatal error handler stays in the standard untranslated trap state — and prevents an accidental `mret` with `MPP=U` from dropping the kernel into user mode.
+3. **Context switches must restore translation.** If thread A is interrupted and thread B is scheduled out from trap context, switching back to A leaves `MPP=M` from the trap until the next `mret`, running A with translation disabled. Clearing `MPP` at the end of `z_riscv_switch` avoids this.
 
-## 对应的代码
+## Implementation Code
 
-启用翻译，位于 `z_riscv_mm_init` 末尾：
+Enabling translation at the end of `z_riscv_mm_init`:
 
 ```c
 csr_write(satp, SATP_SV32 | ((uintptr_t)root_table >> 12));
 tlb_flush();
 
-/* 从这里开始本代码的 load/store 都会被翻译 */
+/* From this point on, loads/stores in this thread are translated */
 csr_clear(mstatus, MSTATUS_MPP);   /* MPP = U */
 csr_set(mstatus, MSTATUS_MPRV);    /* MPRV = 1 */
 ```
 
-新线程从第一条指令起即带翻译（`arch_new_thread`）。线程首次运行走异常返回路径，初始 `mstatus` 中 `MPP = M`，`mret` 之后 MPP 变为 U，MPRV 保持 1：
+New threads start with translation active on their first instruction (`arch_new_thread`). Since a new thread enters via the trap-exit path, `MPP=M` in the initial frame becomes `MPP=U` after `mret` while `MPRV` stays 1:
 
 ```c
 #if defined(CONFIG_RISCV_MMU)
@@ -281,7 +281,7 @@ csr_set(mstatus, MSTATUS_MPRV);    /* MPRV = 1 */
 #endif
 ```
 
-线程切换后恢复翻译（`switch.S` 中 `z_riscv_switch` 末尾，`ret` 之前）：
+Restoring translation on context switch (end of `z_riscv_switch` in `switch.S`, right before `ret`):
 
 ```asm
 #if defined(CONFIG_RISCV_MMU)
@@ -291,77 +291,77 @@ csr_set(mstatus, MSTATUS_MPRV);    /* MPRV = 1 */
 	ret
 ```
 
-还需要配置 PMP（物理内存保护）。PMP 通常不检查 M 态访问，但启用 MPRV 后 load/store 的有效特权级是 U，PMP 会参与检查，没有 PMP 项匹配时 U 态访问默认被拒绝，产生 load/store 访问异常（`mcause` 5 或 7）。因此设置一条覆盖全部地址空间、可读写执行的 NAPOT 项：
+Physical Memory Protection (PMP) must also be configured. Normally M-mode accesses bypass PMP, but with `MPRV=1, MPP=U`, data accesses are checked against PMP as U-mode accesses; without a matching entry, U-mode accesses fail with load/store access faults (`mcause` 5 or 7). A single NAPOT entry covering the entire address space with `R/W/X` permissions is installed:
 
 ```c
-#define PMP_ALL_ADDR	0x3fffffffUL	/* NAPOT, 整个 34 位地址空间 */
+#define PMP_ALL_ADDR	0x3fffffffUL	/* NAPOT, entire 34-bit physical space */
 #define PMP_ALL_CFG	0x1fUL		/* NAPOT, R, W, X */
 csr_write(pmpaddr0, PMP_ALL_ADDR);
 csr_write(pmpcfg0, PMP_ALL_CFG);
 ```
 
-因此 Zephyr 自带的 PMP（`CONFIG_RISCV_PMP`）不能同时启用，`RISCV_MMU` 的 Kconfig 中设置了 `depends on !RISCV_PMP`。
+Because this occupies PMP, Zephyr's built-in PMP driver (`CONFIG_RISCV_PMP`) cannot be enabled simultaneously (`depends on !RISCV_PMP` in `RISCV_MMU` Kconfig).
 
-## 与降到 S 态的比较
+## Comparison Against Dropping to S-Mode
 
-- 留在 M 态：代码不能换页；需要修改页表、缺页入口和少量汇编；CLINT/PLIC 增加不翻译的读写函数即可；已有驱动基本不需要修改；后续实现用户态和多进程受限
-- 降到 S 态加 SBI 垫片：代码可以换页；需要修改所有 CSR 访问、异常入口、定时器、中断控制器、核间中断；CLINT/PLIC 需要在 M 态编写垫片；已有驱动同样基本不需要修改；后续可以实现用户态
+- **Staying in M-mode (`MPRV`):** Code cannot be paged; requires page-table code, fault entry, and minimal assembly; CLINT/PLIC need untranslated helpers; existing drivers work largely untouched; cannot support true U-mode processes later.
+- **Dropping to S-mode + SBI shim:** Code can be paged; requires updating all CSR accesses, trap entries, timer, PLIC, and IPI; requires an M-mode SBI shim for CLINT/PLIC; drivers likewise untouched; supports full U-mode later.
 
-对于"把 16 MiB 数据文件作为内存使用"这一目标，M 态方案满足需求且改动小得多。需要用户态或需要对代码换页时，应采用 S 态方案，那属于另一个项目。
+For mapping a 16 MiB data file as memory, the M-mode `MPRV` design meets the goal with a fraction of the invasiveness. Full user mode or code paging belongs in a separate S-mode effort.
 
-## 裸机验证
+## Bare-Metal Validation
 
-在编写完整实现之前，先编写裸机程序验证上述假设：
+Before writing the Zephyr integration, a bare-metal test program verified each hardware assumption:
 
-1. 在 M 态建立只映射少量区域的页表，写 `satp`，设置 `MPRV=1`、`MPP=U`
-2. 访问非 1:1 映射的页，检查数据是否正确
-3. 访问 V=0 的页，检查 `mcause` 是否为 13/15，`mtval` 是否为出错地址，`mepc` 是否指向出错指令
-4. 去掉 PMP 放行项，检查是否出现 `mcause` 5/7
-5. 清除页表项的 A 位，检查是否触发缺页，即硬件是否不会自动置位 A
+1. Build a minimal page table in M-mode, write `satp`, and set `MPRV=1, MPP=U`.
+2. Access a non-1:1 mapped page and verify data correctness.
+3. Access a `V=0` page and verify `mcause` (13/15), `mtval` (faulting address), and `mepc` (faulting instruction).
+4. Remove the PMP allow-all entry and confirm `mcause` 5/7 occurs.
+5. Clear the `A` bit in a PTE and confirm a fault triggers (verifying hardware does not auto-set `A`).
 
-以上现象均得到确认，后续设计基于这些结果。
+All five behaviors matched expectations, forming the basis for the Zephyr design.
 
-# 地址空间和页表布局
+# Address Space and Page Table Layout
 
-## 物理内存
+## Physical Memory
 
-板子的 16 MB PSRAM 起始于 `0x40000000`。Zephyr 识别的 SRAM 起始于 `0x40010000`，前 64 KiB 不在设备树的 SRAM 节点中，物理上同样是内存。
+The 16 MB PSRAM begins at `0x40000000`. Zephyr's SRAM region starts at `0x40010000`; the initial 64 KiB lies outside the devicetree SRAM node, though it is physically identical RAM.
 
 ```mermaid
 flowchart TB
-    subgraph PHYS["物理内存 0x40000000 .. 0x40ffffff, 共 16 MB"]
+    subgraph PHYS["Physical Memory 0x40000000 .. 0x40ffffff (16 MB)"]
         direction TB
-        A["0x40000000..0x4000ffff, 前 64 KiB, 不在 Zephyr 的 SRAM 里"]
-        B["0x40010000..0x4092c000, 程序镜像, 约 9.1 MiB, 含 5 MiB 静态 malloc 区, 1:1 映射"]
-        C["0x4092c000..0x40ffffff, 页帧, 约 6.8 MiB, 由内核分配"]
+        A["0x40000000..0x4000ffff, first 64 KiB, outside Zephyr SRAM"]
+        B["0x40010000..0x4092c000, kernel image, ~9.1 MiB incl. 5 MiB static malloc arena, 1:1"]
+        C["0x4092c000..0x40ffffff, page frames, ~6.8 MiB managed by kernel"]
     end
     A --> B --> C
 ```
 
-镜像中的静态 malloc 区用于驱动的 DMA 缓冲区，必须是 1:1 的。如果让 libc 的 malloc 使用全部剩余内存（`CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1`），它会占用页帧，而页帧是 `k_mem_map` 映射出的非 1:1 页，DMA 会读写错误的地址。因此启用 MMU 时 malloc 区必须设置为有限的静态大小，本文设置为 5 MiB。
+The static `malloc` arena inside the image supplies DMA buffers for drivers and must remain 1:1. Using `CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1` (all remaining RAM) would consume the page frame pool, handing non-1:1 `k_mem_map` frames to DMA and corrupting transfers. Therefore, the `malloc` arena is fixed to 5 MiB when the MMU is enabled.
 
-## 虚拟地址空间
+## Virtual Address Space
 
-Zephyr 的 MMU 抽象中有内核虚拟地址空间（起始于 `CONFIG_KERNEL_VM_BASE`，大小 `CONFIG_KERNEL_VM_SIZE`）。本文设置为从 `0x40010000` 起 32 MiB，即 `0x40010000 .. 0x4200ffff`。该范围大于物理内存（物理内存止于 `0x40ffffff`），原因是 `k_mem_map` 需要在虚拟空间中找到一块连续地址，而物理页帧可以任意分布。
+Zephyr's MMU abstraction defines a kernel virtual address space (`CONFIG_KERNEL_VM_BASE` and `CONFIG_KERNEL_VM_SIZE`), configured here as 32 MiB starting at `0x40010000` (`0x40010000 .. 0x4200ffff`). Extending beyond physical RAM (`0x40ffffff`) allows `k_mem_map` to carve out contiguous virtual windows backed by arbitrary physical frames.
 
 ```mermaid
 flowchart TB
-    subgraph VA["虚拟地址空间(内核可见部分)"]
+    subgraph VA["Virtual Address Space (Kernel View)"]
         direction TB
-        P0["0x01c00000 ..., 外设, 以 4 MiB 为单位, 1:1"]
+        P0["0x01c00000 ..., peripherals in 4 MiB blocks, 1:1"]
         P1["0x10000000 PLIC, 0x14000000 CLINT, 1:1"]
-        I["0x40010000..0x4092c000, 程序镜像, 1:1"]
-        F["0x4092c000..0x40ffffff, 虚拟地址存在, 但页表项无效, 物理页帧由内核管理"]
-        W["0x41000000..0x4200ffff, 只有虚拟地址, 没有对应的物理内存, k_mem_map 窗口在这里分配"]
+        I["0x40010000..0x4092c000, program image, 1:1"]
+        F["0x4092c000..0x40ffffff, virtual range exists with invalid PTEs; physical frames kernel-managed"]
+        W["0x41000000..0x4200ffff, virtual-only space; k_mem_map windows allocated here"]
     end
     P0 --> P1 --> I --> F --> W
 ```
 
-例如 FireRed 的 ROM 窗口映射在 `0x4100e000`，物理内存中不存在该地址，它是纯虚拟地址，每一页由页表指向某个页帧，或者当前不在内存中。
+For instance, FireRed's ROM window is mapped at `0x4100e000` — an address with no corresponding physical RAM at that offset, backed dynamically by paged frames.
 
-## 页表：静态预分配
+## Static Preallocation of Page Tables
 
-Zephyr 的 `arch_mem_map()` 是 `void` 函数，不能失败，也不能分配内存。因此需要预先准备好整个内核虚拟空间的二级页表：
+Because Zephyr's `arch_mem_map()` returns `void` and cannot fail or allocate dynamically, all L2 page tables covering the kernel VM range are statically preallocated:
 
 ```c
 #define VM_START	ROUND_DOWN(CONFIG_KERNEL_VM_BASE, RISCV_SV32_MEGAPAGE)
@@ -372,9 +372,9 @@ static uint32_t root_table[PTES] __aligned(4096);
 static uint32_t l2_tables[L2_TABLES][PTES] __aligned(4096);
 ```
 
-按当前参数，`VM_START = 0x40000000`，`VM_END = 0x42400000`，`L2_TABLES = 9`，9 张二级表占 36 KiB，加根页表 4 KiB。它们是静态数组，位于镜像内，页表本身也是 1:1 的，硬件页表遍历和软件读写使用同一地址。
+With the current parameters (`VM_START = 0x40000000`, `VM_END = 0x42400000`, `L2_TABLES = 9`), the nine L2 tables consume 36 KiB plus 4 KiB for the root table. As static arrays inside the 1:1 image, hardware page-table walks and software updates share identical addresses.
 
-启动时（`z_riscv_mm_init`）把这 9 张表挂到根页表：
+At boot, `z_riscv_mm_init` links these nine L2 tables into the root table:
 
 ```c
 for (unsigned int i = 0; i < L2_TABLES; i++) {
@@ -382,9 +382,9 @@ for (unsigned int i = 0; i < L2_TABLES; i++) {
 }
 ```
 
-`ROOT_SHIFT = 22`，虚拟地址右移 22 位即为根页表下标。`0x40000000 >> 22 = 256`，使用根页表第 256 到 264 项。
+With `ROOT_SHIFT = 22`, `0x40000000 >> 22 = 256`, populating root entries 256 through 264.
 
-`leaf_pte()` 用于查找虚拟地址对应的二级页表项：
+`leaf_pte()` resolves the L2 PTE pointer for a virtual address:
 
 ```c
 static uint32_t *leaf_pte(uintptr_t va)
@@ -403,11 +403,11 @@ static uint32_t *leaf_pte(uintptr_t va)
 }
 ```
 
-`pte_is_table` 表示 V=1 且 R、W、X 全为 0，即该项指向下一级。
+`pte_is_table` checks `V=1` and `R=W=X=0`, indicating a pointer to a second-level table.
 
-## 1:1 映射：外设、镜像和超页
+## 1:1 Mappings: Peripherals, Image, and Megapages
 
-外设寄存器按 4 MiB 一块映射为根页表中的超页叶子，虚拟地址等于物理地址。映射表由 SoC 提供（`soc/allwinner/sun252i_f101/mmu_regions.c`）：
+Peripheral register blocks are identity-mapped as 4 MiB leaf megapages in the root table (`soc/allwinner/sun252i_f101/mmu_regions.c`):
 
 ```c
 const struct riscv_mmu_region riscv_mmu_regions[] = {
@@ -424,7 +424,7 @@ const struct riscv_mmu_region riscv_mmu_regions[] = {
 };
 ```
 
-一个 4 MiB 超页对应根页表的一项：
+Each 4 MiB megapage occupies a single root entry:
 
 ```c
 root_table[(r->base + off) >> ROOT_SHIFT] =
@@ -432,11 +432,11 @@ root_table[(r->base + off) >> ROOT_SHIFT] =
     RISCV_PTE_U | RISCV_PTE_A | RISCV_PTE_D;
 ```
 
-A 和 D 位在建立时即置 1。硬件不会自动置这两位，未预先置位时第一次访问会触发缺页，详见 A/D 位一节。
+`A` and `D` are pre-set because hardware does not set them automatically; leaving them clear would fault on first access.
 
-程序镜像中的每一页也需要 1:1。最直接的做法是全部使用 4 KiB 页映射（`make_leaf(va, K_MEM_PERM_RW)`），但镜像有 9 MB，内容包括模拟器的堆、全局表等分散访问的数据，TLB 约 256 项，覆盖范围不足 1 MiB，未命中较多。实测启用 MMU 后模拟器每帧耗时增加 4.5%。
+The kernel image must also be mapped 1:1. Mapping the ~9 MB image solely with 4 KiB pages (`make_leaf(va, K_MEM_PERM_RW)`) causes frequent TLB misses because the ~256-entry TLB covers less than 1 MiB of scattered heap and table accesses, increasing emulator frame time by 4.5%.
 
-对应的处理是：镜像中被完整占满的 4 MiB 块使用一个超页项代替 1024 个 4 KiB 项。镜像范围为 `0x40010000..0x4092c000`，因此 `0x40000000..0x40400000` 和 `0x40400000..0x40800000` 两块可以做成超页（第一块起始的 64 KiB 同为内存，可一并映射），剩余的 `0x40800000..0x4092c000`（1.2 MiB，300 页）仍使用 4 KiB 页：
+Instead, any full 4 MiB block within the image is mapped with a megapage rather than 1024 4 KiB PTEs. For an image spanning `0x40010000..0x4092c000`, `0x40000000..0x40400000` (including the initial 64 KiB of RAM) and `0x40400000..0x40800000` become megapages, while the trailing `0x40800000..0x4092c000` (1.2 MiB, 300 pages) uses 4 KiB pages:
 
 ```c
 mega_start = ROUND_DOWN((uintptr_t)z_mapped_start, RISCV_SV32_MEGAPAGE);
@@ -453,25 +453,25 @@ for (va = (uintptr_t)z_mapped_start; va < (uintptr_t)z_mapped_end; va += PAGE_SI
 }
 ```
 
-最后一块没有做成超页，原因是镜像后面紧接页帧区域，两者不能同时存在 1:1 的别名映射：同一块物理内存通过两个虚拟地址访问，会产生缓存别名。
+The final partial block cannot be promoted to a megapage because the page frame pool starts immediately after `z_mapped_end`: keeping a 1:1 mapping over free frames while also mapping them into the ROM window would introduce cache aliasing.
 
-启动信息会打印该划分：
+Boot output confirms the layout:
 
 ```
 mmu: 1:1 image     0x40010000-0x4092c000, 9328 KiB, 8 MiB in 4 MiB pages, the rest 4 KiB pages
 mmu: 300 pages mapped, 0 paged out, 6992 KiB of page frames free
 ```
 
-300 页可以按 `(0x4092c000 - 0x40800000) / 4096 = 300` 核对。
+The 300-page count matches `(0x4092c000 - 0x40800000) / 4096 = 300`.
 
-使用超页后，塞尔达基准的每帧耗时：未启用 MMU 12.98 ms；启用 MMU 并使用 4 KiB 页 13.56 ms，增加 4.5%；使用超页 13.32 ms，增加 2.6%。三种配置下模拟器画面的 CRC 完全一致。
+On the Zelda benchmark, frame times measured: 12.98 ms without MMU; 13.56 ms (+4.5%) with 4 KiB pages; and 13.32 ms (+2.6%) with 4 MiB megapages — with identical framebuffer CRCs across all three configurations.
 
-为了正确识别超页，`arch_page_phys_get()`（虚拟地址转物理地址）需要先检查根页表项是否为叶子：
+To handle megapages during virtual-to-physical lookups, `arch_page_phys_get()` checks first whether the root entry is a leaf:
 
 ```c
 uint32_t root = root_table[va >> ROOT_SHIFT], *pte;
 
-/* 4 MiB 的项: 镜像的一块或者外设寄存器 */
+/* 4 MiB leaf: image megapage or peripheral block */
 if ((root & RISCV_PTE_V) != 0U && !pte_is_table(root)) {
     if (phys != NULL) {
         *phys = pte_phys(root) | (va & (RISCV_SV32_MEGAPAGE - 1U));
@@ -480,9 +480,9 @@ if ((root & RISCV_PTE_V) != 0U && !pte_is_table(root)) {
 }
 ```
 
-## 启动顺序
+## Boot Sequence
 
-页表在 `z_prep_c`（C 环境已准备好、内核尚未启动）中建立并启用：
+Page tables are initialized and enabled in `z_prep_c` (once C is ready, before kernel startup):
 
 ```c
 #if CONFIG_ARCH_CACHE
@@ -494,9 +494,9 @@ if ((root & RISCV_PTE_V) != 0U && !pte_is_table(root)) {
 	z_cstart();
 ```
 
-之后 Zephyr 通用代码的 `z_mem_manage_init()` 初始化页帧数据库，登记哪些物理页是空闲页帧，哪些被镜像占用。
+`z_mem_manage_init()` then builds the page frame database, marking image frames as pinned/reserved and the remainder as free.
 
-为了让通用代码获知镜像起始位置，链接脚本（`include/zephyr/arch/riscv/common/linker.ld`）增加：
+To expose the image bounds to generic code, `include/zephyr/arch/riscv/common/linker.ld` defines:
 
 ```ld
 #ifdef CONFIG_MMU
@@ -504,45 +504,45 @@ if ((root & RISCV_PTE_V) != 0U && !pte_is_table(root)) {
 #endif
 ...
 #ifdef CONFIG_MMU
-/* 镜像末尾按页对齐 */
+/* Page-align the end of the image */
 #define LAST_RAM_ALIGN . = ALIGN(CONFIG_MMU_PAGE_SIZE);
 #endif
 ```
 
-后一段使镜像末尾按页对齐，镜像的最后一页不会与页帧共用。
+Aligning the image end ensures the final image page is never shared with the free page frame pool.
 
-这一步可以单独验证：启动日志中应出现 `mmu:` 开头的几行；先完成镜像和外设映射，不启用请求调页，运行一个已有的完整示例（本文使用 mGBA 播放器），确认画面 CRC 与未启用 MMU 时一致，即可确定启用 MMU 本身不改变已有行为；再检查启动信息中的页数能否与上述公式对应。
+This stage can be verified independently before enabling demand paging: check the `mmu:` boot lines, match page counts against the formula above, and run the mGBA player to confirm identical frame CRCs with and without MMU enabled.
 
-# 页表项的三种状态
+# Three States of a Page Table Entry
 
-请求调页中，一个页表项在三种状态之间切换。
+Under demand paging, each PTE transitions among three states:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> 未映射: 全零, V=0, 软件位=0
-    未映射 --> 已换出: k_mem_map_unpaged 登记窗口, 软件位置 1, PPN 里放位置
-    已换出 --> 已映射: 缺页, 页被读入页帧, 填物理页号, V=1, A=0, D=0
-    已映射 --> 已换出: 被淘汰, V 清零, 软件位置 1, PPN 里放位置
-    已映射 --> 未映射: k_mem_unmap
+    [*] --> Unmapped: all zeros, V=0, RSW=0
+    Unmapped --> PagedOut: k_mem_map_unpaged registers window, RSW=1, PPN holds location
+    PagedOut --> Mapped: page fault loads frame, sets PPN, V=1, A=0, D=0
+    Mapped --> PagedOut: evicted, V=0, RSW=1, PPN holds location
+    Mapped --> Unmapped: k_mem_unmap
 ```
 
-- 未映射：V=0，软件位=0，PPN 全零。访问会缺页，但不属于调页，按真实错误处理
-- 已换出（paged out）：V=0，软件位（bit 8）=1，PPN 字段保存该页在后备存储中的位置，不是物理页号。访问时缺页，进入调页处理
-- 已映射（paged in）：V=1，PPN 是真实的物理页号。正常访问；A/D 位未满足时会缺页，见下一节
+- **Unmapped:** `V=0`, software bit = 0, PPN = 0. Accessing it triggers a fatal error.
+- **Paged out:** `V=0`, software bit (bit 8) = 1, and the PPN field stores the backing-store location rather than a physical frame. Accesses enter demand paging.
+- **Mapped (paged in):** `V=1`, PPN holds a physical page frame. Accesses proceed normally (or fault for A/D tracking).
 
-V=0 的项，硬件不读取其余位，软件可以自由使用。本实现把位置存放在 PPN 字段中，并用软件位标记。对文件后备存储，位置即页在文件中的偏移（以 4 KiB 为单位），因此 FireRed 窗口的页表项中 PPN 依次为 0、1、2……4095。
+Because hardware ignores bits 31..1 when `V=0`, software can store the backing-store location directly inside the PPN field. For the file backing store, location equals file offset in 4 KiB pages, so FireRed's window PTEs store PPNs 0, 1, 2, ..., 4095.
 
 ```c
-#define RISCV_PTE_PAGED_OUT	BIT(8)   /* 软件位, RSW 的低位 */
+#define RISCV_PTE_PAGED_OUT	BIT(8)   /* Software bit, low bit of RSW */
 #define RISCV_PTE_PPN_SHIFT	10
 
 static inline uint32_t pte_ppn(uintptr_t phys)  { return (uint32_t)(phys >> 12) << RISCV_PTE_PPN_SHIFT; }
 static inline uintptr_t pte_phys(uint32_t pte)  { return (uintptr_t)(pte >> RISCV_PTE_PPN_SHIFT) << 12; }
 ```
 
-## 换出和换入时 PTE 的修改
+## Updating PTEs on Page-Out and Page-In
 
-换出（`arch_mem_page_out`）：页帧被回收，记录位置，清除 V，保留权限位（R/W/X/U），换入时不需要重新计算权限：
+Page-out (`arch_mem_page_out`): releases the frame, records the backing-store location, clears `V`, and preserves permission bits (`R/W/X/U`) so page-in need not recompute them:
 
 ```c
 *pte = pte_ppn(location) | RISCV_PTE_PAGED_OUT | (*pte & RISCV_PTE_PERM_MASK);
@@ -550,16 +550,16 @@ pte_sync(pte);
 tlb_flush();
 ```
 
-换入（`arch_mem_page_in`）：数据已读入页帧，填入物理页号，V=1，A=0，D=0：
+Page-in (`arch_mem_page_in`): after data is loaded into `phys`, installs the PPN with `V=1, A=0, D=0`:
 
 ```c
-/* 干净且没访问过: 第一次访问会缺页, 两个位就是这样被追踪的 */
+/* Clean and unaccessed: first access faults to track A/D bits */
 *pte = pte_ppn(phys) | RISCV_PTE_V | (*pte & RISCV_PTE_PERM_MASK);
 pte_sync(pte);
 tlb_flush();
 ```
 
-登记窗口（`arch_mem_map` 加 `K_MEM_MAP_UNPAGED` 标志）通过 `make_leaf` 直接生成已换出状态，此时 `phys` 参数传入的是位置（文件偏移），每页递增 4096：
+Registering an unpaged window (`arch_mem_map` with `K_MEM_MAP_UNPAGED`) initializes PTEs directly in the paged-out state via `make_leaf`, where `phys` carries the starting location incrementing by 4096 per page:
 
 ```c
 if ((flags & K_MEM_MAP_UNPAGED) != 0U) {
@@ -567,9 +567,9 @@ if ((flags & K_MEM_MAP_UNPAGED) != 0U) {
 }
 ```
 
-## pte_sync
+## `pte_sync`
 
-RISC-V 硬件的页表遍历器直接读内存，而 CPU 写页表经过数据缓存。缓存行未写回时，遍历器可能读到旧的页表项。因此每次修改页表项后需要写回其所在的缓存行：
+The RISC-V hardware page-table walker reads directly from memory, whereas CPU stores to PTEs pass through the D-cache. Without flushing the cache line, the walker may observe stale PTEs. Every PTE write is therefore flushed and fenced:
 
 ```c
 static inline void pte_sync(uint32_t *pte)
@@ -579,40 +579,40 @@ static inline void pte_sync(uint32_t *pte)
 }
 ```
 
-未执行该步骤时，页表内容已经修改，但访问偶尔仍使用旧映射。
+Without `pte_sync`, modified mappings intermittently behave as if the old PTE were still active.
 
-## 页帧的状态
+## Page Frame States
 
-页表项描述虚拟页到物理页的关系。Zephyr 通用代码还为每个物理页帧维护状态（页帧数据库）：
+While PTEs map virtual pages to physical frames, Zephyr's generic layer tracks per-frame state in the page frame database:
 
 ```mermaid
 stateDiagram-v2
     direction LR
-    [*] --> 空闲: z_mem_manage_init
-    空闲 --> 已映射可淘汰: 缺页时被取走, 读入数据, 加入 LRU
-    已映射可淘汰 --> 空闲: k_mem_unmap
-    已映射可淘汰 --> 已映射可淘汰: 被淘汰后立即复用给另一页
-    已映射可淘汰 --> 固定: k_mem_pin, 移出 LRU
-    固定 --> 已映射可淘汰: k_mem_unpin
-    state "后备存储有一份拷贝(BACKED)" as 备份
-    已映射可淘汰 --> 备份: backing store 的 finalize 打上标记
+    [*] --> Free: z_mem_manage_init
+    Free --> MappedEvictable: allocated on fault, data loaded, appended to LRU
+    MappedEvictable --> Free: k_mem_unmap
+    MappedEvictable --> MappedEvictable: evicted and immediately reused for another page
+    MappedEvictable --> Pinned: k_mem_pin, removed from LRU
+    Pinned --> MappedEvictable: k_mem_unpin
+    state "Copy exists in backing store (BACKED)" as Backed
+    MappedEvictable --> Backed: marked by backing store finalize
 ```
 
-BACKED 标志是文件后备存储的关键：它表示该页的内容在后备存储中有一份相同的拷贝，淘汰时按干净页处理，直接丢弃，不写回。镜像占用的页帧被标记为保留/固定，不参与调页。
+The `BACKED` flag is central to the read-only file backing store: it indicates an identical copy already exists on disk, so an unmodified frame can be discarded immediately on eviction without writeback. Image frames are marked reserved/pinned and excluded from paging.
 
-# A 位、D 位和 LRU
+# A/D Bits and LRU Eviction
 
-## 硬件在 A=0 时触发缺页
+## Hardware Faults When `A=0`
 
-RISC-V 规范允许两种实现：硬件在访问时自动置位 A、D；或者硬件不修改，发现 A=0（写入时 D=0）就报缺页，由软件置位。C907 属于后者，已在裸机验证中确认。
+The RISC-V specification allows hardware either to set `A` and `D` automatically or to trap with a page fault whenever `A=0` (or `D=0` on stores) so software can update them. As confirmed in bare-metal testing, the C907 uses software-managed `A/D` bits.
 
-这带来两点结果。已映射的页在 A=0 时第一次访问会缺页，必须处理。另一方面，A 位正是置换算法需要的信息：内核需要知道一页最近是否使用过，只要把 A 清零，再观察是否再次缺页即可，缺页说明该页被访问，处理程序记录一次。
+Consequently, a newly paged-in mapping with `A=0` faults on its first access. Rather than being an obstacle, this provides the exact hook required by page replacement: clearing `A` lets the kernel detect when a page is next touched, triggering a lightweight fault that updates LRU recency.
 
-因此本实现不是为兼容性而模拟 A/D 位，而是用缺页来追踪访问。
+Rather than emulating `A/D` bits purely for compatibility, the fault path uses them directly to track page usage.
 
-## 缺页处理函数
+## Fault Handler
 
-所有 load/store 缺页（`mcause` 13 和 15）首先进入 `z_riscv_fault`（`arch/riscv/core/fatal.c`），在 Zephyr 原有的 PMP 和用户态错误处理之后增加：
+Load/store page faults (`mcause` 13 and 15) enter `z_riscv_fault` (`arch/riscv/core/fatal.c`), checked right after Zephyr's PMP and user-mode checks:
 
 ```c
 #ifdef CONFIG_RISCV_MMU
@@ -627,26 +627,26 @@ RISC-V 规范允许两种实现：硬件在访问时自动置位 A、D；或者�
 #endif /* CONFIG_RISCV_MMU */
 ```
 
-返回 true 表示已处理，重新执行出错指令；返回 false 才进入原有的致命错误处理。`z_riscv_mm_page_fault` 的逻辑（`arch/riscv/core/mmu.c`）：
+Returning `true` retries the faulting instruction; returning `false` proceeds to the fatal error handler. Logic of `z_riscv_mm_page_fault` (`arch/riscv/core/mmu.c`):
 
 ```mermaid
 flowchart TD
-    S["z_riscv_mm_page_fault, 参数: 出错地址, 是不是写"] --> L["找到二级页表项 pte"]
-    L --> N{"pte 为空? 地址不在内核虚拟空间"}
-    N -->|"是"| FALSE["返回 false, 真错误"]
-    N -->|"否"| V{"V = 1?"}
-    V -->|"是, 页在内存里"| PERM{"权限不够? 没有 R, 或写但没有 W, 或 A/D 已经齐了"}
-    PERM -->|"是"| FALSE
-    PERM -->|"否, 只是 A 或 D 没置"| SET["pte 置 A, 写则同时置 D, pte_sync, sfence.vma"]
-    SET --> ACC["通知 LRU: k_mem_paging_eviction_accessed"]
-    ACC --> TRUE["返回 true, 重试"]
-    V -->|"否"| PO{"软件位 PAGED_OUT = 1?"}
-    PO -->|"否"| FALSE
-    PO -->|"是"| PIN["page_in, 见后面缺页流程一节"]
+    S["z_riscv_mm_page_fault(addr, is_store)"] --> L["Lookup L2 PTE"]
+    L --> N{"pte == NULL? Outside kernel VM"}
+    N -->|"Yes"| FALSE["return false (real fault)"]
+    N -->|"No"| V{"V == 1?"}
+    V -->|"Yes, resident"| PERM{"Permission error? No R, store without W, or A/D already set"}
+    PERM -->|"Yes"| FALSE
+    PERM -->|"No, missing A or D"| SET["Set A (and D on store), pte_sync, sfence.vma"]
+    SET --> ACC["Notify LRU: k_mem_paging_eviction_accessed"]
+    ACC --> TRUE["return true, retry"]
+    V -->|"No"| PO{"PAGED_OUT == 1?"}
+    PO -->|"No"| FALSE
+    PO -->|"Yes"| PIN["page_in (see fault flow)"]
     PIN --> TRUE
 ```
 
-对应代码：
+Implementation:
 
 ```c
 bool z_riscv_mm_page_fault(struct arch_esf *esf, unsigned long mcause, unsigned long addr)
@@ -662,7 +662,7 @@ bool z_riscv_mm_page_fault(struct arch_esf *esf, unsigned long mcause, unsigned 
 	entry = *pte;
 
 	if ((entry & RISCV_PTE_V) != 0U) {
-		/* 页在内存里: 硬件要的是 A 位 (store 还有 D 位), 这正是要追踪的 */
+		/* Page is resident: hardware needs A (and D for stores), which we track */
 		uint32_t want = RISCV_PTE_A | (store ? RISCV_PTE_D : 0U);
 
 		if ((entry & RISCV_PTE_R) == 0U || (store && (entry & RISCV_PTE_W) == 0U) ||
@@ -680,93 +680,93 @@ bool z_riscv_mm_page_fault(struct arch_esf *esf, unsigned long mcause, unsigned 
 	...
 ```
 
-## 首次访问产生两次异常
+## Two Faults on First Access
 
-`arch_mem_page_in` 把 PTE 设为 V=1、A=0、D=0，因此页被换入后，出错指令重新执行时会再次缺页（此时 V=1 但 A=0），处理程序置位 A 后，指令第三次执行才成功。首次访问一个页会进入两次异常：第一次换入，第二次置 A。第二次不涉及 SD 卡，约为几十条指令，开销可以忽略。内核统计的 page faults 只计第一种。
+Because `arch_mem_page_in` sets `V=1, A=0, D=0`, retrying the faulting instruction immediately triggers a second fault (`V=1, A=0`), during which the handler sets `A=1`; the instruction then succeeds on its third execution. The second fault involves no SD card I/O — only a few dozen instructions — and is negligible, while kernel page-fault statistics count only the first fault.
 
-换入的页不直接设置 A=1，是因为 LRU 需要刚换入的页处于未访问状态，下一次访问时才记为最近使用，见下一节。
+Leaving `A=0` upon page-in is intentional so LRU distinguishes newly loaded pages and promotes them on actual access.
 
-## LRU：根据 A 位选择被淘汰的页
+## LRU: Selecting Victims Using the `A` Bit
 
-LRU 的实现位于 `subsys/demand_paging/eviction/lru.c`，数据结构是按页帧编号索引的双向链表，以数组形式存放：
+Zephyr's LRU (`subsys/demand_paging/eviction/lru.c`) maintains an array-backed doubly linked list indexed by page frame number:
 
 ```c
-/* 每个页帧记录队列里前一个和后一个页帧 */
+/* Each frame stores previous and next indices in the LRU queue */
 struct lru_pf_idx {
 	uint32_t next : PF_IDX_BITS;
 	uint32_t prev : PF_IDX_BITS;
 };
 ```
 
-规则如下：
+Rules:
 
-- 加入（`k_mem_paging_eviction_add`）：页被换入后，其页帧放到队尾
-- 访问（`k_mem_paging_eviction_accessed`）：某页因 A=0 缺页并被置 A=1 时通知 LRU，其页帧移到队尾
-- 选择（`k_mem_paging_eviction_select`）：取队首页帧（最久未使用），并读取其 D 位判断是否为脏页
-- 取出时清 A：页帧从队列中取出（被淘汰，或被访问而移到队尾）时，若其原为队首，则新队首页的 A 位清零（`lru_pf_remove` 中的 `arch_page_info_get(..., clear_accessed=true)`）。新队首页若仍在使用，会立即因 A=0 缺页并被移到队尾，不会被淘汰
+- **Add** (`k_mem_paging_eviction_add`): appends a newly paged-in frame to the tail.
+- **Accessed** (`k_mem_paging_eviction_accessed`): when an `A=0` fault sets `A=1`, moves the frame to the tail.
+- **Select** (`k_mem_paging_eviction_select`): evicts the head frame (least recently used) and checks its `D` bit to determine whether it is dirty.
+- **Clear `A` on head advance**: whenever the head frame is removed (evicted or promoted to tail), the new head frame's `A` bit is cleared via `arch_page_info_get(..., clear_accessed=true)` inside `lru_pf_remove`. If the new head is still actively used, it immediately triggers an `A=0` fault and moves back to the tail rather than being evicted.
 
 ```mermaid
 flowchart LR
-    subgraph Q["LRU 队列, 左边是队首, 最先被淘汰"]
+    subgraph Q["LRU Queue (head on left, evicted first)"]
         direction LR
-        H["页帧 7, A=0"] --> M1["页帧 3, A=1"] --> M2["页帧 9, A=1"] --> T["页帧 1, A=1"]
+        H["Frame 7, A=0"] --> M1["Frame 3, A=1"] --> M2["Frame 9, A=1"] --> T["Frame 1, A=1"]
     end
-    X["访问页帧 3 的页, 缺页发现 A=0"] -.->|"置 A, 移到队尾"| Q
-    Y["需要页帧: 取队首 7"] -.->|"淘汰, 并清下一个队首的 A"| Q
+    X["Access page in Frame 3, faults on A=0"] -.->|"Set A, move to tail"| Q
+    Y["Need frame: take head 7"] -.->|"Evict, clear A on new head"| Q
 ```
 
-不常访问的页集中在队首，常用的页位于队尾。算法复杂度为 O(1)，页集合稳定时不产生额外缺页。
+Cold pages migrate toward the head while hot pages stay near the tail. Operations are O(1) and cause no extra faults once the working set stabilizes.
 
-## 单独验证
+## Standalone Verification
 
-样例 `samples/subsys/demand_paging_anon` 使用 `k_mem_map` 映射 64 页匿名内存，留给调页的页帧只有 24 个；向每一页写入由页号决定的图案，再全部读回校验。预期结果为 `0 wrong words`，并且统计中 `eviction.dirty` 不为零：这些页是脏页，换出时写入后备存储（此时为 RAM 中的一块区域）。
+`samples/subsys/demand_paging_anon` maps 64 anonymous pages via `k_mem_map` while reserving only 24 physical page frames. Each page is filled with a deterministic pattern and verified on readback. Expected result: `0 wrong words` with non-zero `eviction.dirty` counts (confirming dirty pages are written out to and read back from the RAM backing store).
 
-通过该样例可确认页表项三种状态、A/D 模拟、LRU、换入换出均正确，并且不涉及 SD 卡，出现问题时排查范围较小。
+Passing this test validates all three PTE states, `A/D` handling, LRU eviction, and page-in/page-out mechanics without involving the SD card.
 
-# 缺页处理的完整流程
+# Complete Page-Fault Flow
 
-以下是程序读取 ROM 窗口中一个字节，而该页不在内存中时的完整流程。
+Trace of reading a byte from the ROM window when the target page is not in memory:
 
 ```mermaid
 sequenceDiagram
-    participant T as 线程(mGBA), 翻译开启
-    participant HW as CPU 硬件
-    participant X as z_riscv_fault 和 z_riscv_mm_page_fault
-    participant K as Zephyr 内存管理 do_page_fault
+    participant T as Thread (mGBA), translation on
+    participant HW as CPU Hardware
+    participant X as z_riscv_fault & z_riscv_mm_page_fault
+    participant K as Zephyr MM do_page_fault
     participant B as backing_store_fs
-    participant F as FatFS 和 SD 卡
+    participant F as FatFS & SD Card
 
-    T->>HW: lw 读窗口里的地址
-    HW->>HW: 查页表, V=0, 软件位=1
-    HW->>X: 异常 mcause=13, mtval=地址, MPP 变成 M, 翻译关闭
-    X->>X: leaf_pte 找到表项, 软件位=1, 是已换出的页
-    X->>X: page_in: 清 MPP 打开翻译, 若原来开着中断就重新开中断
-    X->>K: k_mem_page_fault(地址)
-    K->>K: 取得调页互斥锁
-    K->>K: arch_page_location_get 得到文件偏移
-    K->>K: 取空闲页帧, 没有就让 LRU 淘汰一个
-    K->>K: 淘汰时 arch_mem_page_out 把旧页改成已换出, arch_mem_scratch 把 scratch 页指向目标页帧
-    K->>B: do_backing_store_page_in(偏移)
-    B->>F: fs_seek(必要时), fs_read 4 KiB 到 1:1 缓冲区
-    Note over B,F: 线程在这里睡眠, 等 SD 卡 DMA, 其它线程照常运行
-    F-->>B: 数据在缓冲区里
-    B->>B: memcpy 到 scratch 页, 即新页帧
-    B-->>K: 返回
-    K->>K: arch_mem_page_in(地址, 页帧): V=1, A=0, D=0
-    K->>K: finalize 打上 BACKED 标记, eviction_add 加入 LRU 队尾
-    K-->>X: 返回 true
-    X->>X: 把 MPP 设回 M
-    X-->>HW: 返回, 出口代码恢复 mstatus, mret
-    HW->>T: 重新执行 lw
-    T->>HW: 这次 V=1 但 A=0, 再缺页一次, 处理程序置 A
-    HW->>T: 第三次执行 lw, 成功
+    T->>HW: lw reads address in window
+    HW->>HW: Walk page table, V=0, RSW=1
+    HW->>X: Trap mcause=13, mtval=addr, MPP=M, translation off
+    X->>X: leaf_pte finds entry, RSW=1 -> paged out
+    X->>X: page_in: clear MPP (translation on), re-enable IRQs if previously enabled
+    X->>K: k_mem_page_fault(addr)
+    K->>K: Acquire paging mutex
+    K->>K: arch_page_location_get returns file offset
+    K->>K: Get free frame, or evict one via LRU
+    K->>K: If evicting: arch_mem_page_out marks old PTE paged-out; arch_mem_scratch maps scratch page
+    K->>B: do_backing_store_page_in(offset)
+    B->>F: fs_seek (if needed), fs_read 4 KiB into 1:1 buffer
+    Note over B,F: Thread sleeps waiting on SD DMA; other threads continue running
+    F-->>B: Data ready in bounce buffer
+    B->>B: memcpy to scratch page (new physical frame)
+    B-->>K: Return
+    K->>K: arch_mem_page_in(addr, frame): V=1, A=0, D=0
+    K->>K: finalize sets BACKED, eviction_add appends to LRU tail
+    K-->>X: Return true
+    X->>X: Restore MPP=M
+    X-->>HW: Return; trap exit restores mstatus, mret
+    HW->>T: Re-execute lw
+    T->>HW: Now V=1, A=0 -> second fault sets A
+    HW->>T: Third execution of lw succeeds
 ```
 
-各步骤说明：
+Step-by-step details:
 
-1. 访问。线程用虚拟地址读取窗口中的数据，翻译开启，硬件查页表发现 V=0，触发 load 缺页异常
-2. 陷入。硬件记录 `mepc`（出错指令）、`mcause=13`、`mtval`（出错地址），`MPP←M`（翻译关闭），`MIE←0`（关中断，原状态保存在 `MPIE`）。随后跳转到 Zephyr 的异常入口 `_isr_wrapper`（`arch/riscv/core/isr.S`），把全部寄存器保存到栈上，再调用 C 函数 `z_riscv_fault(esf)`
-3. 识别。`z_riscv_fault` 调用 `z_riscv_mm_page_fault`，查页表项得到 V=0 且软件位=1，确认是已换出的页，调用 `page_in`
+1. **Access.** The thread loads from a window virtual address; translation is active, the walker sees `V=0`, and a load page fault fires.
+2. **Trap.** Hardware saves `mepc`, `mcause=13`, `mtval`, sets `MPP=M` (translation off), and clears `MIE` (preserving prior state in `MPIE`). `_isr_wrapper` (`arch/riscv/core/isr.S`) saves registers to the stack and calls `z_riscv_fault(esf)`.
+3. **Dispatch.** `z_riscv_fault` invokes `z_riscv_mm_page_fault`, identifies `V=0` and `PAGED_OUT=1`, and calls `page_in`:
 
 ```c
 static bool page_in(uintptr_t va, const struct arch_esf *esf)
@@ -774,96 +774,96 @@ static bool page_in(uintptr_t va, const struct arch_esf *esf)
 	bool irq_on = (esf->mstatus & MSTATUS_MPIE_EN) != 0U;
 	bool ok;
 
-	/* 处理程序是不翻译地跑的, 后备存储要通过 scratch 页填页帧,
-	 * 所以从这里开始让访存翻译 */
+	/* Handler runs untranslated, but backing store writes via scratch page;
+	 * enable translation here */
 	csr_clear(mstatus, MSTATUS_MPP);
 
-	/* 缺页发生时中断是开着的, k_mem_page_fault() 也要求开着 */
+	/* Re-enable IRQs only if enabled when faulting; k_mem_page_fault() requires IRQs on */
 	if (irq_on) {
 		arch_irq_unlock(MSTATUS_IEN);
 	}
 	ok = k_mem_page_fault((void *)va);
 	(void)arch_irq_lock();
 
-	/* 没解决缺页的话, 出口要回到不翻译的状态 */
+	/* Return to untranslated state in case fault failed */
 	csr_set(mstatus, MSTATUS_MPP);
 
 	return ok;
 }
 ```
 
-该函数有两点需要说明：清除 MPP 以开启翻译，是因为后续要使用 scratch 页；仅当异常发生时中断是开启的才重新开启中断，这样在关中断状态下出错的代码（例如持有自旋锁的代码）不会被意外打断，Zephyr 通用代码也要求如此。
+Clearing `MPP` enables translation for scratch-page access; conditionally unlocking interrupts avoids enabling IRQs if a fault occurred under a spinlock, matching Zephyr's generic requirement.
 
-4. 通用调页。`k_mem_page_fault` 调用 `kernel/mmu.c` 中的 `do_page_fault`，这是调页的主流程：
+4. **Generic paging.** `k_mem_page_fault` calls `do_page_fault` in `kernel/mmu.c`:
 
 ```mermaid
 flowchart TD
-    A["do_page_fault(地址)"] --> L1["取调页锁: 互斥锁, 或者 k_sched_lock"]
-    L1 --> L2["取自旋锁, 记下当前线程"]
-    L2 --> Q["arch_page_location_get: 页的位置和状态"]
-    Q --> B{"状态"}
-    B -->|"BAD"| R0["返回 false, 真错误"]
-    B -->|"已在内存里"| OUT["什么都不做, 返回 true"]
-    B -->|"已换出"| ST["统计缺页次数加一"]
-    ST --> FREE{"空闲页帧列表里有页帧?"}
-    FREE -->|"有"| P
-    FREE -->|"没有"| EV["do_eviction_select: LRU 选一个页帧, 得到它是否脏"]
-    EV --> P["page_frame_prepare_locked: 如需写出就把 scratch 页指向它, 取得旧页的位置, arch_mem_page_out 把旧页改成已换出"]
-    P --> UL["放开自旋锁, 此时中断可以进来"]
-    UL --> D{"旧页是脏的?"}
-    D -->|"是"| PO["do_backing_store_page_out(旧位置)"]
-    D -->|"否, 干净或者 BACKED"| PI
-    PO --> PI["do_backing_store_page_in(新位置)"]
-    PI --> RL["重新取自旋锁, 清 BUSY 标志"]
-    RL --> MP["frame_mapped_set: 记录页帧属于哪个虚拟地址"]
+    A["do_page_fault(addr)"] --> L1["Acquire paging lock: mutex or k_sched_lock"]
+    L1 --> L2["Acquire spinlock, record current thread"]
+    L2 --> Q["arch_page_location_get: location and status"]
+    Q --> B{"Status"}
+    B -->|"BAD"| R0["return false, fatal fault"]
+    B -->|"Already resident"| OUT["No-op, return true"]
+    B -->|"Paged out"| ST["Increment pagefault counter"]
+    ST --> FREE{"Free frame available?"}
+    FREE -->|"Yes"| P
+    FREE -->|"No"| EV["do_eviction_select: LRU picks frame and dirty status"]
+    EV --> P["page_frame_prepare_locked: map scratch page if writeback needed, get old location, arch_mem_page_out marks old PTE"]
+    P --> UL["Release spinlock, IRQs enabled"]
+    UL --> D{"Old page dirty?"}
+    D -->|"Yes"| PO["do_backing_store_page_out(old_loc)"]
+    D -->|"No, clean or BACKED"| PI
+    PO --> PI["do_backing_store_page_in(new_loc)"]
+    PI --> RL["Re-acquire spinlock, clear BUSY"]
+    RL --> MP["frame_mapped_set: bind frame to VA"]
     MP --> AP["arch_mem_page_in: V=1, A=0, D=0"]
-    AP --> FIN["k_mem_paging_backing_store_page_finalize: 标记 BACKED"]
-    FIN --> LRU["k_mem_paging_eviction_add: 加入 LRU 队尾"]
-    LRU --> UNL["放锁, 返回 true"]
+    AP --> FIN["k_mem_paging_backing_store_page_finalize: set BACKED"]
+    FIN --> LRU["k_mem_paging_eviction_add: append to LRU tail"]
+    LRU --> UNL["Unlock, return true"]
 ```
 
-5. 后备存储读页，见下一节。过程是 `fs_read` 把 4 KiB 读入一个 1:1 的对齐缓冲区，再 `memcpy` 到 scratch 页。scratch 页是内核在虚拟地址空间中预留的一页专用地址（`K_MEM_SCRATCH_PAGE`），需要向某个物理页帧写数据时，先由架构层把它映射到该页帧（`arch_mem_scratch(phys)`），再通过这个固定的虚拟地址读写。后备存储代码因此不需要知道页帧对应的虚拟地址，该页帧此时尚未映射
-6. 返回。`page_in` 把 MPP 设回 M，函数逐层返回，出口代码按栈上保存的 `mstatus`（此时 MPP=M）恢复，随后 `mret`，CPU 回到出错指令重新执行
+5. **Backing-store read.** `fs_read` loads 4 KiB into a 1:1 aligned bounce buffer and `memcpy`s into `K_MEM_SCRATCH_PAGE` (a reserved kernel VA mapped to the target frame via `arch_mem_scratch(phys)`), decoupling the backing store from the final target VA.
+6. **Return.** `page_in` sets `MPP=M`, unwinds to trap exit (which restores `mstatus` with `MPP=M`), and `mret` returns to re-execute the faulting load.
 
-## 缺页处理期间的睡眠
+## Sleeping During Page Faults
 
-缺页处理需要读 SD 卡，SD 卡驱动使用 DMA 加中断：发起读取后线程睡眠，DMA 完成的中断唤醒线程。而 Zephyr 通用代码在单核上使用 `k_sched_lock()`（锁定调度器）保证调页操作不被其它线程打断。调度器被锁定时线程不能睡眠，否则没有线程可运行，中断之后的唤醒也无法处理，形成死锁。
+Reading the SD card uses DMA and interrupts: the thread sleeps until the DMA completion IRQ wakes it. However, on uniprocessor (UP) builds, Zephyr's generic paging code uses `k_sched_lock()` instead of a mutex. Sleeping while the scheduler is locked causes a deadlock because no other thread can run and wakeups cannot proceed.
 
-多核（SMP）下 Zephyr 使用互斥锁（`z_mm_paging_lock`），没有该问题。因此增加配置项 `CONFIG_DEMAND_PAGING_BACKING_STORE_SLEEPS`（`kernel/Kconfig.vm`），使单核也使用互斥锁：
+SMP builds already serialize paging with a mutex (`z_mm_paging_lock`). Adding `CONFIG_DEMAND_PAGING_BACKING_STORE_SLEEPS` (`kernel/Kconfig.vm`) enables the mutex path on UP as well:
 
 ```c
 /*
- * SMP 上调页操作用互斥锁串行化, 因为那里不能锁调度器;
- * UP 上只要后备存储可能睡眠也用互斥锁, 否则调页期间锁住调度器.
+ * On SMP, serialize paging with a mutex since the scheduler cannot be locked;
+ * on UP, also use a mutex if the backing store can sleep.
  */
 #if defined(CONFIG_SMP) || defined(CONFIG_DEMAND_PAGING_BACKING_STORE_SLEEPS)
 #define Z_MM_PAGING_LOCK_IS_MUTEX 1
 #endif
 ```
 
-`kernel/mmu.c` 中 `#ifdef CONFIG_SMP` 的几处（`do_page_fault`、`do_mem_evict`、`k_mem_page_frame_evict`）改为 `#ifdef Z_MM_PAGING_LOCK_IS_MUTEX`。
+Three `#ifdef CONFIG_SMP` guards in `kernel/mmu.c` (`do_page_fault`, `do_mem_evict`, `k_mem_page_frame_evict`) were switched to `#ifdef Z_MM_PAGING_LOCK_IS_MUTEX`.
 
-睡眠期间其它线程会运行，如果它们访问同一个尚未读入的页，也会缺页，并在这把互斥锁上排队。该选项适用于只有一个线程使用分页内存的系统，例如 mGBA 的模拟线程。播放器的视频线程、音频线程在此期间正常运行，因此缺页读取 SD 卡时画面和声音不受影响。
+While one thread sleeps on SD I/O, other threads run normally; if another thread hits an unmapped page, it queues on the paging mutex. Video and audio playback threads run undisturbed while the emulator thread faults in ROM pages.
 
-另外，持有文件系统锁时不能访问窗口内存。缺页要调用 FatFS 读文件，FatFS 有自己的互斥锁，访问窗口的代码若此时持有该锁会形成死锁。mGBA 只读窗口，不涉及这一情况，其它应用需要注意。
+Note that code holding a filesystem lock must never touch the paged window: FatFS holds its own mutex, so faulting inside a FatFS critical section would deadlock. mGBA only reads the window, avoiding this hazard.
 
-## 中断和缺页
+## Interrupts and Page Faults
 
-启用 `CONFIG_DEMAND_PAGING_ALLOW_IRQ`（本文已启用）时，通用代码规定中断处理函数中禁止缺页（`__ASSERT(!k_is_in_isr(), "ISR page faults are forbidden")`）。本实现满足该规定：中断处理函数运行时翻译关闭，使用的全是物理地址，访问的内容都是 1:1 的，不会缺页。这也是后文"1:1 映射的范围"一节的依据。
+With `CONFIG_DEMAND_PAGING_ALLOW_IRQ` enabled, Zephyr forbids page faults inside ISRs (`__ASSERT(!k_is_in_isr(), "ISR page faults are forbidden")`). Because ISRs execute with translation disabled and touch only 1:1 memory, they never fault.
 
-## 单独验证
+## Standalone Verification
 
-校验和样例 `samples/subsys/demand_paging_fs`：挂载 SD 卡，用 `k_mem_paging_map_file` 把一个 16 MiB 文件映射为窗口；先通过窗口指针用 CRC32 读完整个文件，再用 `fs_read` 普通读取一遍，两个 CRC 必须相等；然后随机读 512 页测量延迟。两个 CRC 均为 `84ee4776`，输出 `PASS`。具体数据见实测数据一节。
+`samples/subsys/demand_paging_fs` mounts the SD card, maps a 16 MiB file with `k_mem_paging_map_file`, computes CRC32 sequentially through the window pointer, and compares it against a direct `fs_read` pass, followed by 512 random page reads to measure latency. Both CRCs matched (`84ee4776`) with `PASS`.
 
-# 以 SD 卡文件作为后备存储
+# SD Card File Backing Store
 
-通用调页代码要求后备存储实现一组函数（声明于 `include/zephyr/kernel/mm/demand_paging.h`）。Zephyr 自带的实现只有 RAM 和半主机（semihost）两种，本文增加第三种：以文件系统中的文件作为后备存储（`subsys/demand_paging/backing_store/backing_store_fs.c`）。
+Zephyr provides only RAM and semihosting backing stores by default. Here a third backing store is added (`subsys/demand_paging/backing_store/backing_store_fs.c`) implementing the callbacks declared in `include/zephyr/kernel/mm/demand_paging.h`.
 
-设计要点：
+Key design points:
 
-- 位置即文件内偏移。窗口第 N 页对应文件第 N×4096 字节，不需要额外的映射表
-- 只读，干净页直接丢弃。ROM 内容不变，内存中的页不会比文件新，因此内核淘汰页帧时，只要该页帧带有 BACKED 标志，就按干净页处理，不写回，页帧直接复用
-- 一次一个文件，一个缓冲区。调页操作由内核串行化，一个静态缓冲区足够
+- **Location equals file offset.** Window page `N` corresponds directly to byte offset `N × 4096` without auxiliary lookup tables.
+- **Read-only; clean pages are discarded directly.** Because ROM contents never change on disk, frames marked `BACKED` are treated as clean upon eviction and reused without writeback.
+- **One file, one static bounce buffer.** Because paging operations are serialized by the kernel, a single static buffer suffices.
 
 ```mermaid
 classDiagram
@@ -873,31 +873,31 @@ classDiagram
         base : void*
         mapped : size_t
         file_pos : off_t
-        buffer : uint8_t[4096], 64 字节对齐
+        buffer : uint8_t[4096], 64-byte aligned
     }
-    class 接口函数 {
-        k_mem_paging_map_file(path, size, flags) 返回窗口地址
+    class API_Functions {
+        k_mem_paging_map_file(path, size, flags) returns window VA
         k_mem_paging_unmap_file(addr)
-        location_get(pf, location) 由页帧得到文件偏移
-        location_query(addr) 由地址得到文件偏移
-        page_in(location) 读文件到 scratch 页
-        page_out(location) 只告警, 不写
-        page_finalize(pf, location) 打 BACKED 标志
+        location_get(pf, location) frame to file offset
+        location_query(addr) VA to file offset
+        page_in(location) read file to scratch page
+        page_out(location) warn only, no writeback
+        page_finalize(pf, location) set BACKED flag
     }
-    backing_store_fs --> 接口函数
+    backing_store_fs --> API_Functions
 ```
 
 ```c
 static struct fs_file_t file;
 static bool opened;
-static void *base;               /* 窗口的起始虚拟地址 */
-static size_t mapped;            /* 窗口大小, 向上取整到页 */
-/* 下一次读文件从哪里开始, 顺序读的时候可以省掉 seek */
+static void *base;               /* Starting virtual address of window */
+static size_t mapped;            /* Window size rounded up to page boundary */
+/* Current file cursor to elide fs_seek during sequential reads */
 static off_t file_pos = -1;
 static uint8_t buffer[PAGE] __aligned(64);
 ```
 
-## 把文件映射为窗口
+## Mapping a File to a Window
 
 ```c
 void *k_mem_paging_map_file(const char *path, size_t *size, uint32_t flags)
@@ -908,7 +908,7 @@ void *k_mem_paging_map_file(const char *path, size_t *size, uint32_t flags)
 	opened = true;
 	file_pos = 0;
 
-	/* 第一页的位置是 0, 每页加一页的大小; 内容来自文件, 所以页不能被清零 */
+	/* First page starts at offset 0; K_MEM_MAP_UNINIT prevents zeroing */
 	addr = k_mem_map_unpaged(0, mapped, K_MEM_MAP_UNINIT | flags);
 	...
 	base = addr;
@@ -917,13 +917,11 @@ void *k_mem_paging_map_file(const char *path, size_t *size, uint32_t flags)
 }
 ```
 
-`k_mem_map_unpaged(location, size, flags)` 是 Zephyr 通用代码中已有的函数，在虚拟空间中查找 `size` 大小的连续地址，前后各保留一个不映射的保护页（越界访问立即缺页），然后对窗口的每一页调用 `arch_mem_map`，flags 中带有 `K_MEM_MAP_UNPAGED`，由前文的 `make_leaf` 把每个页表项生成为已换出状态，PPN 字段为 `location + 页序号×4096`。
+`k_mem_map_unpaged(location, size, flags)` reserves `size` bytes of virtual space flanked by unmapped guard pages and populates each PTE via `arch_mem_map` with `K_MEM_MAP_UNPAGED`, generating paged-out PTEs whose PPN encodes `location + page_index × 4096`.
 
-`K_MEM_MAP_UNINIT` 必须设置。通用的 `k_mem_map_phys_guard` 默认在映射完成后把整块内存 `memset` 为 0，因为匿名内存需要清零。对于文件窗口，这会向 16 MiB 全部写入：逐页触发缺页，并且读入的内容立即被清为零，文件内容被破坏。板子上首次运行时即在 `memset(0x4100e000, 0, 16 MiB)` 处出错（窗口地址 `0x4100e000`，大小 `0x01000000`，`mcause=15`），加上 `K_MEM_MAP_UNINIT` 后恢复正常。
+`K_MEM_MAP_UNINIT` is essential. Without it, `k_mem_map_phys_guard` calls `memset(..., 0)` across the entire mapping (standard for anonymous memory), which would fault through all 16 MiB and overwrite every loaded page with zeros. The first hardware run failed precisely at `memset(0x4100e000, 0, 16 MiB)` with `mcause=15` until `K_MEM_MAP_UNINIT` was added.
 
-## 位置查询
-
-内核淘汰页帧时，需要知道该页应写回后备存储的位置（`location_get`）；缺页时页表项中已记录位置。对文件后备存储，两者都是地址减去窗口基址：
+## Location Queries
 
 ```c
 int k_mem_paging_backing_store_location_query(void *addr, uintptr_t *location)
@@ -942,14 +940,14 @@ int k_mem_paging_backing_store_location_get(struct k_mem_page_frame *pf, uintptr
 	if (k_mem_page_frame_is_backed(pf)) {
 		return k_mem_paging_backing_store_location_query(k_mem_page_frame_to_virt(pf), location);
 	}
-	/* 只读的后备存储: 其它页没地方换出 */
+	/* Read-only backing store: non-file pages cannot be paged out */
 	return -ENOMEM;
 }
 ```
 
-只有 BACKED 的页帧在后备存储中有位置。非 BACKED 的页帧（例如其它位置 `k_mem_map` 得到的匿名页，在文件中没有位置）无处换出，返回 `-ENOMEM`，内核淘汰到这类页帧时会报 "out of backing store memory"（调试版本中断言失败）。因此使用文件后备存储时，其它 `k_mem_map` 得到的匿名内存需要加 `K_MEM_MAP_LOCK` 固定，不参与置换。
+Only `BACKED` frames have a file offset. Other anonymous `k_mem_map` pages return `-ENOMEM`, which triggers "out of backing store memory" if selected for eviction; any other `k_mem_map` allocations in the system must therefore pass `K_MEM_MAP_LOCK`.
 
-## 换入：读文件
+## Page-In: Reading the File
 
 ```c
 void k_mem_paging_backing_store_page_in(uintptr_t location)
@@ -962,7 +960,7 @@ void k_mem_paging_backing_store_page_in(uintptr_t location)
 	n = fs_read(&file, buffer, PAGE);
 	if (n < 0) { ... k_panic(); }
 	file_pos = (off_t)location + n;
-	/* 文件的最后一页 */
+	/* Partial final page */
 	if ((size_t)n < PAGE) {
 		memset(buffer + n, 0, PAGE - n);
 	}
@@ -970,25 +968,25 @@ void k_mem_paging_backing_store_page_in(uintptr_t location)
 }
 ```
 
-设计说明：
+Design notes:
 
-1. 先读入 `buffer` 再 `memcpy` 到 scratch 页，而不是直接读入 scratch 页。SD 卡驱动使用 DMA，DMA 需要 1:1 且 64 字节对齐的缓冲区（驱动把指针直接作为总线地址使用，同时需要避免缓存行共享）。scratch 页是非 1:1 的，其虚拟地址与目标页帧的物理地址不同，直接交给 DMA 会写入错误的物理位置。因此必须经过镜像中的静态缓冲区。额外的 4 KiB 拷贝相对 SD 卡约 0.7 到 1 ms 的读取时间可以忽略
-2. `file_pos` 用于顺序读取。顺序读窗口时，下一页的位置等于上一次读完的位置，不需要 `fs_seek`。FatFS 的 `fs_seek` 需要沿簇链向前遍历，文件位置越靠后耗时越长，顺序读时省去该操作的收益较明显
-3. 最后一页不满。文件大小不是 4096 的整数倍时，最后一页读到的字节数不足，剩余部分补零
+1. **Bounce buffer.** The SD driver uses DMA requiring a 1:1, 64-byte-aligned buffer. Because `K_MEM_SCRATCH_PAGE` is non-1:1, passing it directly to DMA would write to the wrong physical address. Copying 4 KiB from the static bounce buffer adds negligible overhead relative to the ~0.7–1 ms SD read.
+2. **Sequential optimization (`file_pos`).** Skipping `fs_seek` when `location == file_pos` avoids FatFS cluster-chain traversal overhead, which grows linearly with file offset.
+3. **Partial last page.** If file size is not a 4 KiB multiple, trailing bytes are zero-padded.
 
-## 换出：不会发生
+## Page-Out: Never Written Back
 
 ```c
 void k_mem_paging_backing_store_page_out(uintptr_t location)
 {
-	/* 文件是不写的: 通过可写映射改过、又没固定的页, 修改会丢掉 */
+	/* File is read-only; writable unpinned pages lose modifications on eviction */
 	LOG_WRN("modified page at %#lx dropped", location);
 }
 ```
 
-文件为只读，换出只输出告警。该函数在内核选出脏页帧（D 位为 1）时调用。只读映射（不带 `K_MEM_PERM_RW`）的页不会被写，D 位始终为 0，不会进入该函数。映射为可写时（mGBA 需要可写，见下一节），被写过的页被淘汰后修改会丢失，因此 mGBA 对可能被写入的第一页使用 `k_mem_pin` 固定。
+Read-only mappings never set `D=1`. When writable mappings are required (as for mGBA), pages whose writes must persist are pinned via `k_mem_pin`.
 
-## 标记 BACKED
+## Marking `BACKED`
 
 ```c
 void k_mem_paging_backing_store_page_finalize(struct k_mem_page_frame *pf, uintptr_t location)
@@ -997,36 +995,32 @@ void k_mem_paging_backing_store_page_finalize(struct k_mem_page_frame *pf, uintp
 }
 ```
 
-每次换入完成后调用，设置 BACKED 标志。此后内核认为该页帧在后备存储中有一份相同的拷贝，淘汰时不需要写回，直接复用。"干净页直接丢弃"即通过该标志实现。
+Called after each page-in, signaling that the frame matches disk contents and can be discarded cleanly on eviction.
 
-## 预读
+## Readahead
 
-当前每次缺页只读 4 KiB。实测 SD 卡随机读 4 KiB 约 1.0 ms，16 KiB 约 1.44 ms，64 KiB 约 3.8 ms，一次读 16 KiB 只比读 4 KiB 多 40% 的时间，而顺序访问时可以一次换入 4 页。因此缺页时同时读入后续几页是明确的优化方向，目前尚未实现。
+Currently each fault reads 4 KiB. On this SD card, 4 KiB random reads take ~1.0 ms, 16 KiB takes ~1.44 ms, and 64 KiB takes ~3.8 ms — fetching 16 KiB takes only 40% longer while loading four times as much data. Multi-page readahead is a clear optimization target not yet implemented.
 
-## 验证
+## Verification
 
-`demand_paging_fs` 样例中 CRC 一致。页帧数量也可以核对：样例中空闲页帧为 15552 KiB = 3888 页，窗口 4096 页，顺序读完一遍后应为 4096 次缺页、208 次干净淘汰（4096 − 3888 = 208）。板子上的输出为 `4096 page faults, 208 clean pages dropped`，与计算一致。
+In `demand_paging_fs`, free frames totaled 15552 KiB (3888 pages) for a 4096-page window. A sequential scan should produce 4096 faults and `4096 - 3888 = 208` clean evictions. Target output printed `4096 page faults, 208 clean pages dropped`, matching exactly.
 
-# 1:1 映射的范围
+# Scope of 1:1 Mappings
 
-线程在翻译开启下运行，中断和异常处理在翻译关闭下运行，对应的实现规则如下：
+Because threads execute with translation on and traps/ISRs with translation off, the boundary rules are:
 
-- 线程代码使用虚拟地址，没有限制
-- 中断处理函数使用物理地址，访问的所有内存和寄存器地址必须 1:1
-- 陷入入口和出口汇编（保存、恢复寄存器）使用物理地址，栈和异常帧必须 1:1，镜像中的栈天然满足
-- DMA 引擎、SD 卡控制器使用物理地址（总线地址），提供给它们的缓冲区必须 1:1
-- 缓存维护指令（`th.dcache.*`）使用物理地址，作用的内存必须 1:1
-- 窗口内存（非 1:1 的页）是虚拟地址，不能交给驱动、DMA、缓存维护，也不能在中断中访问
+- **Thread code:** unrestricted virtual addresses.
+- **ISRs:** physical addresses only; every accessed buffer and register must be 1:1.
+- **Trap entry/exit assembly:** uses physical addresses; stacks and exception frames must be 1:1 (satisfied naturally inside the image).
+- **DMA engines and SD controller:** use physical bus addresses; all buffers must be 1:1.
+- **Cache maintenance (`th.dcache.*`):** takes physical addresses; must not be invoked on non-1:1 window pages unless translated via `arch_page_phys_get`.
+- **Window pages:** strictly virtual; never pass them to drivers, DMA, cache ops, or ISRs.
 
-1:1 的部分有程序镜像（含静态 malloc 区和栈）、外设寄存器（4 MiB 块）。非 1:1 的只有 `k_mem_map` 映射的页，即 ROM 窗口、scratch 页等。
+## CLINT and PLIC Require M-Mode Accesses
 
-## CLINT 和 PLIC 只接受 M 态访问
+On this SoC, CLINT (`mtime`/`mtimecmp`) and PLIC reject U-mode bus transactions, returning all-ones (`0xffffffff`) when accessed through `MPRV=1, MPP=U`. Consequently, once translation was enabled, system time froze and `mtime` read `0xffffffff`.
 
-CLINT（核心本地中断控制器，包含 `mtime`/`mtimecmp` 计时器）和 PLIC（平台级中断控制器）在这颗 SoC 上只接受 M 态的总线访问。经过页表翻译的访问在总线上带有用户态身份，会被拒绝，读出值恒为全 1。
-
-实际现象是：翻译开启后系统时间不走，读 `mtime` 得到 `0xffffffff`。
-
-处理方式是为这两个设备编写专用的不翻译读写函数，在单条 load/store 期间临时清除 MPRV，之后恢复（`include/zephyr/arch/riscv/mm.h`）：
+Dedicated helpers in `include/zephyr/arch/riscv/mm.h` temporarily clear `MPRV` around individual accesses:
 
 ```c
 static inline uint32_t z_riscv_mmode_read32(mem_addr_t addr)
@@ -1035,10 +1029,10 @@ static inline uint32_t z_riscv_mmode_read32(mem_addr_t addr)
 	unsigned long saved;
 	uint32_t val;
 
-	__asm__ volatile("csrrc %[s], mstatus, %[m]\n"   /* 读出 mstatus 并清 MPRV */
-			 "lw %[v], 0(%[a])\n"            /* 这一次读, 不翻译 */
-			 "and %[s], %[s], %[m]\n"        /* 只留下原来 MPRV 的值 */
-			 "csrs mstatus, %[s]"            /* 把 MPRV 恢复 */
+	__asm__ volatile("csrrc %[s], mstatus, %[m]\n"   /* Read mstatus and clear MPRV */
+			 "lw %[v], 0(%[a])\n"            /* Untranslated load */
+			 "and %[s], %[s], %[m]\n"        /* Mask original MPRV bit */
+			 "csrs mstatus, %[s]"            /* Restore MPRV */
 			 : [s] "=&r"(saved), [v] "=&r"(val)
 			 : [m] "r"(mprv), [a] "r"(addr)
 			 : "memory");
@@ -1047,36 +1041,34 @@ static inline uint32_t z_riscv_mmode_read32(mem_addr_t addr)
 }
 ```
 
-说明：`csrrc` 一条指令同时读出旧值并清位，是原子操作；若这几条指令之间发生中断，中断入口保存的 `mstatus` 中 MPRV 为 0，处理完 `mret` 返回后 MPRV 仍为 0，序列继续执行，最后一条 `csrs` 恢复 MPRV，状态不会丢失；未启用 MMU 时，同名宏退化为 `sys_read32`/`sys_write32`，没有额外开销。
+`csrrc` atomically reads and clears `MPRV`; if an interrupt fires mid-sequence, trap entry saves `MPRV=0`, `mret` restores `MPRV=0`, and the final `csrs` restores the original `MPRV` bit. When MMU is disabled, these macros expand to standard `sys_read32`/`sys_write32`. All `mtime`/`mtimecmp` accesses in `drivers/timer/riscv_machine_timer.c` and PLIC accesses in `drivers/interrupt_controller/intc_plic.c` were converted to these helpers.
 
-使用方式是把 `drivers/timer/riscv_machine_timer.c` 中读写 `mtime`、`mtimecmp` 的位置全部换成这两个函数（包括防止 64 位寄存器读取时翻转的"高字、低字、再读高字"循环），`drivers/interrupt_controller/intc_plic.c` 中读写 PLIC 寄存器的位置同样处理。
+## `device_map()` Address Mismatch: Debugging an Interrupt Storm
 
-## device_map 的地址问题：一次中断风暴的排查
+By default with `CONFIG_MMU`, Zephyr's `device_map()` allocates a fresh virtual address via `k_mem_map_phys_bare()`. Threads translate that VA back to the physical register, whereas ISRs execute untranslated and hit invalid addresses.
 
-Zephyr 驱动初始化时调用 `device_map()` 把设备寄存器映射到虚拟地址，之后用该地址访问寄存器。启用 MMU 后，`device_map()` 默认会在内核虚拟空间中分配一个新的虚拟地址（使用 `k_mem_map_phys_bare`），与寄存器的物理地址不同。线程中访问时翻译开启，会翻译回物理地址，没有问题；中断处理函数中翻译关闭，同一个虚拟地址被当作物理地址，访问到错误的位置。
-
-该问题的表现是系统停在 `fs_mount`：
+This manifested as a hang inside `fs_mount`:
 
 ```mermaid
 flowchart TD
-    A["shell 后端用 UART 发送中断"] --> B["中断处理函数 uart_ns16550_isr 运行, 翻译关闭"]
-    B --> C["要清 IER 的发送中断使能位, 地址是 device_map 给的 0x4200ec04"]
-    C --> D["翻译关闭, 0x4200ec04 被当成物理地址, 写到了不存在的位置"]
-    D --> E["真正的 IER 没被清, UART 发送中断一直挂着"]
-    E --> F["外部中断的优先级高于定时器中断, 一直抢占"]
-    F --> G["定时器中断得不到服务, mtimecmp 早就小于 mtime"]
-    G --> H["sleep 中的主线程一直无法唤醒, 表现为停在 fs_mount"]
+    A["Shell backend enables UART TX IRQ"] --> B["uart_ns16550_isr runs untranslated"]
+    B --> C["Attempts to clear TX enable in IER via device_map VA 0x4200ec04"]
+    C --> D["Translation off: 0x4200ec04 treated as PA, writes nowhere"]
+    D --> E["Real IER remains set, UART TX IRQ stays asserted"]
+    E --> F["External IRQ priority > timer IRQ, preempts continuously"]
+    F --> G["Timer IRQ starved, mtimecmp far behind mtime"]
+    G --> H["Sleeping main thread never wakes, hangs in fs_mount"]
 ```
 
-排查通过 JTAG 完成：
+JTAG diagnosis steps:
 
-1. 连接 CKLink 调试器。其 JTAG 与 SD 卡槽共用 PF0/1/3/5 引脚，需要单独构建关闭 SD、将引脚切换为 JTAG 的固件
-2. 连接后暂停，CPU 每次都停在 `uart_tx_handle` / `plic_irq_handler` 等中断函数中
-3. `mip`（中断挂起寄存器）为 `0x880`，第 7 位（定时器）和第 11 位（外部）同时挂起；`mtime` 为 `0x883296cd`，`mtimecmp` 为 `0x0af53fc0`，定时器中断早已到期
-4. 主线程 `z_main_thread` 状态为 `SLEEPING`，不在任何等待队列上，等待的是定时器
-5. UART 的 `IER`（`0x02500c04`）值为 3，发送中断开启；执行 `uart_ns16550_irq_tx_disable` 之后仍为 3，写入未生效；查看汇编，驱动使用的寄存器地址是 `0x4200ec04`，不是 `0x02500c04`
+1. Connected CKLink (built a separate SD-disabled image muxing `PF0/1/3/5` to JTAG).
+2. Halting consistently landed inside `uart_tx_handle` / `plic_irq_handler`.
+3. `mip` read `0x880` (both timer bit 7 and external bit 11 pending), while `mtime = 0x883296cd` and `mtimecmp = 0x0af53fc0` showed an overdue timer tick.
+4. `z_main_thread` was `SLEEPING` waiting on the timer.
+5. UART `IER` (`0x02500c04`) stayed at `3` even after `uart_ns16550_irq_tx_disable`; disassembly revealed the driver was writing `0x4200ec04` instead of `0x02500c04`.
 
-修复方式是新增一个仅在 RISC-V MMU 配置下为真的隐藏选项，使 `device_map()` 直接返回物理地址，外设已经 1:1 映射：
+Fix: add a hidden option `RISCV_MMU_MMIO_IDENTITY` so `device_map()` returns `phys_addr` directly:
 
 ```c
 config RISCV_MMU_MMIO_IDENTITY
@@ -1089,7 +1081,7 @@ static inline void device_map(mm_reg_t *virt_addr, uintptr_t phys_addr,
 			      size_t size, uint32_t flags)
 {
 #if defined(CONFIG_RISCV_MMU_MMIO_IDENTITY)
-	/* 寄存器是 1:1 映射的, 中断里也是不翻译地用 */
+	/* Registers are 1:1 mapped and accessed untranslated inside ISRs */
 	ARG_UNUSED(size);
 	ARG_UNUSED(flags);
 	*virt_addr = phys_addr;
@@ -1097,72 +1089,72 @@ static inline void device_map(mm_reg_t *virt_addr, uintptr_t phys_addr,
 	...
 ```
 
-该修改解决了所有驱动在中断中读写寄存器的情况。结论：在该设计中，凡是线程中正常、中断中异常的现象，首先检查地址是否为 1:1。
+Rule of thumb for this architecture: whenever code works in thread context but fails inside an ISR, verify 1:1 mapping first.
 
-## DMA 和缓存
+## DMA and Caches
 
-- 静态 malloc 区：驱动用于 DMA 的缓冲区（显示、音频、SD）均来自 libc 的 malloc 区，位于镜像内，是 1:1 的。`CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE` 必须设为有限值，本文设为 5 MiB。默认值 -1 表示占用全部空闲内存，会占用页帧，而页帧是非 1:1 的，DMA 会出错
-- bounce buffer：后备存储读 SD 卡时，使用镜像中 64 字节对齐的静态缓冲区作为 DMA 目标，再拷贝到 scratch 页，见前文
-- 缓存维护：`th.dcache.*`（平头哥的缓存维护扩展）接受物理地址。当前实现的缓存维护没有做虚拟地址到物理地址的转换，因此不能对窗口内存做缓存维护。如需支持，应在 SoC 的缓存函数中增加 `arch_page_phys_get` 转换
-- 页表本身：页表遍历器读内存而不读缓存，因此每次修改页表项都要写回缓存行（`pte_sync`），启动时建立完整页表后调用一次 `sys_cache_data_flush_all()`
+- **Static malloc arena:** Driver DMA buffers (display, audio, SD) come from libc `malloc` inside the 1:1 image (`CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=5242880`).
+- **Bounce buffer:** `backing_store_fs` reads SD sectors into a 64-byte-aligned static 1:1 buffer before copying to the scratch page.
+- **Cache ops:** `th.dcache.*` accepts physical addresses; window pages must not be passed to cache ops without `arch_page_phys_get`.
+- **Page tables:** Always flushed via `pte_sync` on updates and `sys_cache_data_flush_all()` after initial table construction.
 
-## 验证
+## Verification
 
-启用 MMU 后依次验证：系统计时（`k_uptime_get` 在走）、串口 shell（中断驱动的 UART）、SD 卡读写、显示和音频。某一项出现异常时，首先检查是否有地址在中断中为非 1:1。
+After enabling the MMU, subsystems were verified sequentially: system clock (`k_uptime_get`), interrupt-driven UART shell, SD card I/O, display, and audio.
 
-# 接入 mGBA
+# Integrating mGBA
 
-内核和架构层完成后，提供的接口为 `k_mem_paging_map_file(path, &size, flags)`，把文件转换为窗口指针。下面把它接入 mGBA。
+With `k_mem_paging_map_file(path, &size, flags)` available, connecting mGBA requires minimal changes.
 
-## mGBA 获取 ROM 的方式
+## How mGBA Loads a ROM
 
-`GBALoadROM(gba, vf)` 接收一个 `VFile`，执行以下操作：
+`GBALoadROM(gba, vf)` accepts a `VFile` and:
 
-1. `vf->size(vf)` 获取 ROM 大小
-2. 读取 `0xAC` 处的字节判断类型
-3. `vf->map(vf, size, MAP_READ)` 获取指向整个 ROM 的指针，保存到 `gba->memory.rom`
-4. 对整个 ROM 计算 CRC32（`doCrc32`，用于识别游戏）
-5. 之后的取指、读数据均通过该指针
+1. Reads ROM size via `vf->size(vf)`.
+2. Inspects the byte at `0xAC`.
+3. Calls `vf->map(vf, size, MAP_READ)` and stores the pointer in `gba->memory.rom`.
+4. Computes CRC32 (`doCrc32`) across the entire ROM to identify the game.
+5. Uses that pointer for all subsequent instruction fetches and reads.
 
-mGBA 自带基于内存的 `VFile`：`VFileFromConstMemory(mem, size)`，其 `map()` 直接返回传入的 `mem` 指针。传入窗口指针即可，模拟器无法区分这是真实内存还是窗口。
+Passing the window pointer into mGBA's `VFileFromConstMemory(mem, size)` makes `map()` return the window pointer transparently.
 
-## gba_open
+## `gba_open`
 
-位于 `zephyr-components/mgba/src/gba_player.c`：
+In `zephyr-components/mgba/src/gba_player.c`:
 
 ```c
 #ifdef CONFIG_MGBA_ROM_DEMAND_PAGED
 	g.rom = k_mem_paging_map_file(rom_path, &rom_len, K_MEM_PERM_RW);
 	if (g.rom != NULL) {
 		g.rom_mapped = true;
-		/* 带时钟或传感器的卡带, 端口在 ROM 的第一页里, 写进去的东西要留住 */
+		/* Cartridges with RTC/solar sensors map GPIO ports in page 0; pin to retain writes */
 		k_mem_pin(g.rom, CONFIG_MMU_PAGE_SIZE);
 		ret = 0;
 	} else
 #endif
 	{
-		ret = read_file(rom_path, &g.rom, &rom_len);     /* 回退: 整个读进内存 */
+		ret = read_file(rom_path, &g.rom, &rom_len);     /* Fallback: load full file */
 	}
 	...
 	if (!g.core->loadROM(g.core, VFileFromConstMemory(g.rom, rom_len))) {
 ```
 
-两处说明：
+Two details:
 
-- 映射为可写（`K_MEM_PERM_RW`）的原因：带实时时钟、太阳能传感器的游戏卡带（例如宝可梦红宝石、绿宝石）把 GPIO 端口放在 ROM 地址空间的 `0xC4` 处，模拟器会向 ROM 缓冲区的该位置写入。窗口为只读时，写入会触发真实的缺页错误，因此映射为可写
-- `k_mem_pin` 固定第一页的原因：被写过的可写页是脏页，而文件后备存储不会写回，页被淘汰时修改会丢失。GPIO 端口位于第一页（偏移 `0xC4`），固定该页后不会被淘汰，写入内容持续保留
+- **Writable mapping (`K_MEM_PERM_RW`):** Cartridges with RTC or solar sensors (e.g., Pokémon Ruby/Emerald) expose GPIO registers at ROM offset `0xC4`, which the emulator writes to directly. A read-only mapping would fault fatally on those stores.
+- **Pinning page 0 (`k_mem_pin`):** Because the backing store never writes dirty pages back to disk, pinning page 0 keeps offset `0xC4` resident so GPIO state is preserved.
 
-## 写 ROM 区：写时复制
+## Writes to the ROM Region: Copy-on-Write
 
-FireRed 运行不久后在板子上直接异常：`_pristineCow` 中 `memcpy` 的目的地址为 0。原因是游戏会向 AGB 调试打印端口（同样位于 ROM 地址空间高处）写入一串魔术数据，mGBA 为了模拟可写的烧录卡，会调用 `_pristineCow`：为整个 32 MiB 的卡带地址空间分配一份匿名的私有拷贝，把 ROM 复制进去，之后的写操作写入拷贝。32 MiB 的分配失败，返回 NULL，随后 `memcpy` 向地址 0 写入，触发缺页错误。
+FireRed initially crashed shortly after boot with a null destination in `_pristineCow`'s `memcpy`. Games write magic debug strings to the AGB debug print port in upper ROM space; to emulate writable flash carts, mGBA calls `_pristineCow` to allocate a private 32 MiB anonymous copy of the ROM. That 32 MiB allocation failed and returned `NULL`, causing a fault at address 0.
 
-处理方式是让这些写操作直接写入窗口。它们只是调试端口的写入，页被丢弃不影响游戏运行。为此对 mGBA 的 `gba/memory.c` 做了一份带一处修改的拷贝（`mgba/src/gba_memory.c`），使 `_pristineCow` 在分页模式下不执行任何操作：
+Copying `gba/memory.c` to `mgba/src/gba_memory.c` (keeping the mGBA submodule clean) and stubbing `_pristineCow` under `MGBA_ROM_DEMAND_PAGED` lets harmless debug writes target the window directly:
 
 ```c
 void _pristineCow(struct GBA* gba) {
 #ifdef MGBA_ROM_DEMAND_PAGED
-	/* ROM 是请求调页的窗口: 私有拷贝要分配整个 32 MiB 的卡带空间。
-	 * 调试打印端口和卡带端口直接写进窗口, 写过又没固定的页会丢掉修改 */
+	/* ROM is demand-paged: private COW would allocate 32 MiB.
+	 * Let debug/cart writes hit the window directly (unpinned pages drop changes). */
 	return;
 #endif
 	if (!gba->isPristine) {
@@ -1171,34 +1163,32 @@ void _pristineCow(struct GBA* gba) {
 	...
 ```
 
-采用拷贝文件而不是打补丁，是因为 mGBA 以 git 子模块方式引入，保持不修改。该拷贝只在 `CONFIG_MGBA_ROM_DEMAND_PAGED` 启用时生效，未启用时与上游行为一致。
-
-## 加载时序
+## Load Timeline
 
 ```mermaid
 sequenceDiagram
     participant M as gba_open
-    participant K as 内核
+    participant K as Kernel
     participant G as mGBA GBALoadROM
-    participant P as 缺页路径
+    participant P as Fault Path
 
-    M->>K: k_mem_paging_map_file(路径, 可写)
-    K->>K: 打开文件, 登记 4096 页的窗口, 全部已换出
-    K-->>M: 窗口指针, 例如 0x4100e000
-    M->>K: k_mem_pin(第一页), 立即换入并固定
-    M->>G: loadROM(VFileFromConstMemory(窗口, 大小))
-    G->>G: vf->map 得到窗口指针
-    G->>P: doCrc32 顺序读完整个 ROM
-    P->>P: 4096 次缺页, 每次约 0.7 ms, 页帧不够时 LRU 淘汰最早的页
-    G-->>M: 完成, 约 3 秒
-    M->>G: 开始模拟, 之后的读基本都命中内存
+    M->>K: k_mem_paging_map_file(path, RW)
+    K->>K: Open file, register 4096 paged-out pages
+    K-->>M: Window pointer (e.g. 0x4100e000)
+    M->>K: k_mem_pin(page 0), page in and pin
+    M->>G: loadROM(VFileFromConstMemory(window, size))
+    G->>G: vf->map returns window pointer
+    G->>P: doCrc32 scans entire ROM sequentially
+    P->>P: 4096 faults (~0.7 ms each), LRU evicts oldest pages
+    G-->>M: Done in ~3 seconds
+    M->>G: Emulation begins; subsequent reads mostly hit RAM
 ```
 
-加载约需 3 秒，主要用于 CRC 计算时读取全部 16 MiB。之后游戏运行时 ROM 访问的局部性较强，每 5 秒只有几次到几十次缺页。
+Initial load takes ~3 seconds, dominated by the full 16 MiB CRC32 pass. During gameplay, strong locality keeps paging down to a handful of faults every 5 seconds.
 
-## 配置
+## Configuration
 
-配置片段 `paged.conf` 启用所需的全部选项（`zephyr-components/mgba/samples/gba_player/paged.conf`）：
+`paged.conf` (`zephyr-components/mgba/samples/gba_player/paged.conf`):
 
 ```
 CONFIG_SUN252I_F101_MMU=y
@@ -1208,91 +1198,66 @@ CONFIG_EVICTION_LRU=y
 CONFIG_BACKING_STORE_FS=y
 CONFIG_MGBA_ROM_DEMAND_PAGED=y
 CONFIG_MGBA_MAX_ROM_SIZE_MB=32
-# 有限的 arena: 剩下的内存留给 ROM 的页帧
+# Bounded arena: leave remaining RAM for ROM page frames
 CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=5242880
 ```
 
-构建时使用 `-DEXTRA_CONF_FILE=.../paged.conf` 叠加到示例自身的 `prj.conf` 上。
+Applied via `-DEXTRA_CONF_FILE=.../paged.conf`.
 
-## 内存分配
+## Memory Budget
 
-- 镜像（代码、数据、栈）约 4.1 MiB，包含 LVGL、显示、音频、SD 等
-- 静态 malloc 区 5 MiB，mGBA 的模拟状态、帧缓冲、音频缓冲位于其中
-- 页帧约 6.8 MiB（1748 个），用于 ROM 页
-- ROM 窗口 16 MiB（4096 页），为虚拟地址，不占用物理内存
+- Image (code, data, stacks): ~4.1 MiB (LVGL, display, audio, SD, etc.)
+- Static `malloc` arena: 5 MiB (mGBA state, framebuffers, audio buffers)
+- Page frames: ~6.8 MiB (1748 frames) for ROM pages
+- ROM window: 16 MiB (4096 pages), virtual only
 
-窗口大小是页帧的 2.3 倍。LRU 有效的原因是 ROM 访问局部性强，游戏当前使用的代码和数据只是一小部分，工作集通常小于 6.8 MiB，换页次数较少。
+The virtual window is 2.3× larger than the physical frame pool; strong ROM access locality keeps the active working set comfortably below 6.8 MiB, minimizing paging.
 
-启动日志中应出现 `ROM /SD:/xxx.gba, 16777216 bytes`，`demand_paging_fs` 中加载的 CRC 一致，游戏正常启动并有声音。
+The boot log should show `ROM /SD:/xxx.gba, 16777216 bytes`, matching the CRC loaded in `demand_paging_fs`, and the game starts with audio working normally.
 
-# 实现步骤
+# Implementation Roadmap
 
-以下按顺序说明从零实现的过程，起点为支持 Sv32 的 RISC-V 板子和可运行的 Zephyr。每个阶段设有检查点，按顺序进行，出现问题时排查范围较小。
+Staged bring-up from a working Sv32 RISC-V Zephyr port:
 
 ```mermaid
 flowchart LR
-    S0["裸机探针: 确认硬件行为"] --> M1["阶段一: 只做 1:1 映射, 不开调页"]
-    M1 -->|"检查点: 原有例子行为完全一样"| M2["阶段二: 缺页入口加匿名内存调页"]
-    M2 -->|"检查点: demand_paging_anon 通过"| M3["阶段三: 文件后备存储"]
-    M3 -->|"检查点: demand_paging_fs 通过, CRC 一致"| M4["阶段四: 接入应用"]
-    M4 -->|"检查点: 游戏能运行, 画面校验和不变"| DONE["完成"]
+    S0["Bare-metal probe: verify HW behavior"] --> M1["Stage 1: 1:1 MMU only, no paging"]
+    M1 -->|"Checkpoint: existing demos identical"| M2["Stage 2: Fault handler + anon paging"]
+    M2 -->|"Checkpoint: demand_paging_anon passes"| M3["Stage 3: File backing store"]
+    M3 -->|"Checkpoint: demand_paging_fs passes, CRC match"| M4["Stage 4: App integration"]
+    M4 -->|"Checkpoint: game runs, identical frame CRCs"| DONE["Done"]
 ```
 
-1. 裸机探针。确认以下行为，整个设计以此为前提：`MPRV=1, MPP=U` 时数据访存按页表翻译、取指不翻译；陷入时 MPP 变为 M、`mret` 之后变回 U；没有 PMP 放行项时产生访问异常；缺页的 `mcause`/`mtval`/`mepc` 符合预期；A 位为 0 时缺页（硬件不自动置位）；CLINT/PLIC 在翻译开启时读出全 1。CPU 行为与此不同时（例如硬件自动置 A/D），设计中相应部分需要调整
-2. Kconfig。`arch/riscv/Kconfig` 中增加：
-
-```
-config RISCV_MMU
-	bool "Sv32 MMU for a machine mode kernel"
-	depends on !64BIT && !SMP && !RISCV_PMP
-	select CPU_HAS_MMU
-	select MMU
-	select ARCH_HAS_DEMAND_PAGING
-	select ARCH_HAS_DEMAND_MAPPING
-	select ARCH_SUPPORTS_EVICTION_TRACKING
-
-config RISCV_MMU_MMIO_IDENTITY
-	bool
-	default y if RISCV_MMU
-
-config RISCV_MMU_BOOT_INFO
-	bool "Print the memory map at boot"
-	depends on RISCV_MMU
-	default y
-```
-
-   SoC 的 Kconfig 中增加总开关（`SUN252I_F101_MMU`，`select RISCV_MMU`），并在 `Kconfig.defconfig` 中为 `KERNEL_VM_SIZE` 设置默认值，本文为 `0x2000000`（32 MiB）。`KERNEL_VM_SIZE` 决定需要预备的二级页表数量，每 4 MiB 一张
-3. 链接脚本。`linker.ld` 中定义 `z_mapped_start`，并使镜像末尾按页对齐。通用内存管理代码通过 `z_mapped_start`/`z_mapped_end` 获知镜像占用的物理页
-4. 头文件 `include/zephyr/arch/riscv/mm.h`。包含 PTE 位定义（含软件位）、`struct riscv_mmu_region`、`ARCH_DATA_PAGE_*` 和 `ARCH_UNPAGED_ANON_*` 常量（通用代码使用）、CLINT/PLIC 的不翻译读写函数。在 `arch.h` 中 `#include` 该文件（`#ifdef CONFIG_MMU`），在 `irq.h` 中增加两个异常号：
+1. **Bare-metal probe:** Confirm `MPRV=1, MPP=U` translates data only, traps set `MPP=M` and `mret` restores `U`, missing PMP faults, `A=0` faults, and CLINT/PLIC return `0xffffffff` under translation.
+2. **Kconfig:** Add `RISCV_MMU`, `RISCV_MMU_MMIO_IDENTITY`, and `RISCV_MMU_BOOT_INFO` in `arch/riscv/Kconfig`, plus `SUN252I_F101_MMU` and `KERNEL_VM_SIZE=0x2000000` (32 MiB) in SoC Kconfig.
+3. **Linker script:** Define `z_mapped_start` and page-align image end in `linker.ld`.
+4. **Header `include/zephyr/arch/riscv/mm.h`:** Define PTE bits, `struct riscv_mmu_region`, `ARCH_DATA_PAGE_*`, `ARCH_UNPAGED_ANON_*`, and `z_riscv_mmode_read32/write32`; add fault codes to `irq.h`:
 
 ```c
 #define RISCV_EXC_LOAD_PAGE_FAULT 13
 #define RISCV_EXC_STORE_PAGE_FAULT 15
 ```
 
-5. `arch/riscv/core/mmu.c` 主体。依次包括：页表（`root_table`、`l2_tables`，4096 对齐）；辅助函数（`pte_ppn`、`pte_phys`、`pte_is_table`、`tlb_flush`、`pte_sync`、`leaf_pte`、`make_leaf`）；`z_riscv_mm_init()`（挂载二级表、映射镜像、映射外设、`sys_cache_data_flush_all()`、PMP 放行、写 `satp`、`sfence.vma`、`MPP←U`、`MPRV←1`）。SoC 提供 `riscv_mmu_regions[]`，并在 SoC 的 `CMakeLists.txt` 中增加 `zephyr_sources_ifdef(CONFIG_SUN252I_F101_MMU mmu_regions.c)`
-6. 启动流程。在 `z_prep_c()` 中，`arch_cache_init()` 之后、`z_cstart()` 之前调用 `z_riscv_mm_init()`
-7. 通用内存管理所需的架构接口：`arch_mem_map`、`arch_mem_unmap`、`arch_page_phys_get`。只启用 `CONFIG_MMU` 而不启用 `CONFIG_DEMAND_PAGING` 时，Zephyr 使用它们为 `k_mem_map` 分配匿名页
-8. 缺页入口。在 `fatal.c` 的 `z_riscv_fault` 中增加钩子，在 `mmu.c` 中先实现 `z_riscv_mm_page_fault` 的 A/D 位部分，暂不处理换页
-9. CPU 状态切换。`thread.c` 的 `arch_new_thread` 中增加 `stack_init->mstatus |= MSTATUS_MPRV`；`switch.S` 的 `z_riscv_switch` 末尾增加 `csrc mstatus, MPP`
-10. CLINT、PLIC、`device_map`。定时器驱动和 PLIC 驱动中所有对 CLINT/PLIC 寄存器的读写换成 `z_riscv_mmode_read32/write32`；`device_map()` 在 `RISCV_MMU_MMIO_IDENTITY` 下直接返回物理地址
+5. **`arch/riscv/core/mmu.c`:** Implement page tables, helpers, `z_riscv_mm_init()`, and SoC `mmu_regions.c`.
+6. **Boot hook:** Call `z_riscv_mm_init()` inside `z_prep_c()` between `arch_cache_init()` and `z_cstart()`.
+7. **Generic MM hooks:** Implement `arch_mem_map`, `arch_mem_unmap`, and `arch_page_phys_get`.
+8. **Fault hook:** Wire `z_riscv_mm_page_fault` into `fatal.c` starting with `A/D` bit updates.
+9. **Privilege state updates:** Update `arch_new_thread` (`thread.c`) and `z_riscv_switch` (`switch.S`).
+10. **CLINT/PLIC/MMIO:** Convert timer and PLIC register accesses to `z_riscv_mmode_*` and enable `RISCV_MMU_MMIO_IDENTITY` in `device_map()`. _(Stage 1 checkpoint)_
+11. **Demand paging core:** Enable `CONFIG_DEMAND_PAGING` and `CONFIG_EVICTION_LRU`; implement `arch_mem_page_out`, `arch_mem_page_in`, `arch_page_location_get`, `arch_page_info_get`, `arch_mem_scratch`, and `page_in()`. Verify with `demand_paging_anon`. _(Stage 2 checkpoint)_
+12. **Kernel sleep support:** Add `CONFIG_DEMAND_PAGING_BACKING_STORE_SLEEPS` and `Z_MM_PAGING_LOCK_IS_MUTEX` in `kernel/Kconfig.vm` and `kernel/mmu.c`.
+13. **Filesystem backing store:** Add `backing_store_fs.c`, `Kconfig`, `CMakeLists.txt`, and `backing_store_fs.h`. Verify with `demand_paging_fs` (with `CONFIG_SDHC`, `CONFIG_FILE_SYSTEM`, FatFS, `CONFIG_MAIN_STACK_SIZE=8192`). _(Stage 3 checkpoint)_
+14. **Application integration:** Wire `k_mem_paging_map_file` into mGBA, cap the malloc arena, and verify frame CRCs. _(Stage 4 checkpoint)_
 
-完成以上步骤即达到阶段一的检查点：仅实现 1:1 映射，可以启动、打印，串口和定时器正常。
+## Running on Hardware
 
-11. 启用 `CONFIG_DEMAND_PAGING`、`CONFIG_EVICTION_LRU`，在 `mmu.c` 中补充 `arch_mem_page_out`、`arch_mem_page_in`、`arch_page_location_get`、`arch_page_info_get`、`arch_mem_scratch` 和 `page_in()`，运行 `demand_paging_anon`，结果应为 0 个错误字，并有脏页淘汰。这是阶段二的检查点
-12. 内核小改动：增加 `CONFIG_DEMAND_PAGING_BACKING_STORE_SLEEPS`（`kernel/Kconfig.vm`）和 `Z_MM_PAGING_LOCK_IS_MUTEX`（`kernel/mmu.c`），把 `#ifdef CONFIG_SMP` 的三处替换为后者
-13. 文件后备存储。`subsys/demand_paging/backing_store/backing_store_fs.c` 加上 `Kconfig`（`CONFIG_BACKING_STORE_FS`）和 `CMakeLists.txt`，头文件 `include/zephyr/kernel/mm/backing_store_fs.h` 声明 `k_mem_paging_map_file`/`k_mem_paging_unmap_file`。阶段三的检查点是 `demand_paging_fs` 样例 CRC 一致、输出 `PASS`。SD 卡中需要放置足够大的文件（本文为 16 MiB），应用的 `prj.conf` 需要 `CONFIG_SDHC`、`CONFIG_FILE_SYSTEM`、FatFS、`CONFIG_MAIN_STACK_SIZE=8192`，缺页读文件时调用栈较深
-14. 应用接入。按上一节的方式：`k_mem_paging_map_file` 得到窗口指针交给应用；malloc 区设为有限大小；窗口不交给驱动。阶段四的检查点是应用行为与之前一致（本文为画面 CRC 不变），启动时间增加加载一遍的耗时
+Load over USB FEL without boot0 or U-Boot:
 
-## 在这块板子上运行
+1. Power-cycle the board (FEL exits after `exec`).
+2. Run `xfel ddr f101-s3`, `xfel write 0x40010000 zephyr.bin`, and `xfel exec 0x40010000`.
+3. Observe UART3 (`PE08/PE09`, 115200 baud).
 
-使用 xfel 通过 USB 下载，不经过 boot0 和 u-boot：
-
-1. 板子断电再上电，每次下载都需要重新上电，`exec` 之后 FEL 模式即退出
-2. 执行 `xfel ddr f101-s3`（初始化 PSRAM，并打开 UART3 时钟和引脚）、`xfel write 0x40010000 zephyr.bin`、`xfel exec 0x40010000`
-3. 通过串口（UART3，PE08/PE09，115200）查看输出
-
-构建命令：
+Build commands:
 
 ```
 west build -b f101_evb -d build/dp-fs zephyr/samples/subsys/demand_paging_fs
@@ -1301,82 +1266,82 @@ west build -b f101_evb -d build/gba-kirby zephyr-components/mgba/samples/gba_pla
        -DCONFIG_SAMPLE_GBA_ROM=\"/SD:/Kirby.gba\"
 ```
 
-# 调试和已遇到的问题
+# Debugging and Issues Encountered
 
-## 已遇到的问题
+## Resolved Issues
 
-- 启用 MMU 后第一次访存即异常，`mcause` 为 5 或 7。M 态加 MPRV=U 的访问受 PMP 检查，没有匹配项时默认拒绝。增加一条覆盖全部地址、可读写执行的 NAPOT PMP。裸机探针阶段已出现该现象
-- 系统时间不走，读 `mtime` 得到 `0xffffffff`。CLINT 不接受翻译后的访问。使用 `z_riscv_mmode_read32/write32`
-- 显示初始化之后系统无响应。原因不是 MMU，而是 `main` 线程默认栈只有 1 KiB，发生溢出，最初误判为 MMU 问题。修改 `CONFIG_MAIN_STACK_SIZE=8192`。结论：出现无响应时先排除栈溢出
-- 停在 `fs_mount`，PC 位于 UART 中断中。`device_map()` 返回的虚拟地址在中断中被当作物理地址，UART 发送中断无法关闭，定时器中断得不到服务。使用 `RISCV_MMU_MMIO_IDENTITY`，见前文
-- 映射 16 MiB 窗口时在 `memset` 处异常，`mcause=15`。`k_mem_map` 默认把映射清零，对文件窗口既耗时又会破坏内容。使用 `K_MEM_MAP_UNINIT`
-- 使用 JTAG 调试时 SD 卡不可用。板子的 SD 卡槽与 JTAG 共用 PF0/1/3/5 引脚，调试需要单独构建，关闭 SD，并把这几个引脚切换为 JTAG 复用（复用号 4）
+- **Immediate fault (`mcause` 5/7) on first memory access after enabling MMU:** U-mode effective accesses failed PMP checks until an allow-all NAPOT PMP entry was added.
+- **Frozen system clock (`mtime == 0xffffffff`):** CLINT rejected translated accesses; resolved with `z_riscv_mmode_read32/write32`.
+- **Hang after display init:** Caused by overflowing the default 1 KiB `main` stack rather than the MMU; fixed with `CONFIG_MAIN_STACK_SIZE=8192`.
+- **Hang in `fs_mount` stuck in UART ISR:** `device_map()` returned a non-1:1 VA; fixed with `RISCV_MMU_MMIO_IDENTITY`.
+- **`mcause=15` during `memset` over 16 MiB window:** Missing `K_MEM_MAP_UNINIT`.
+- **SD card unavailable under JTAG:** `PF0/1/3/5` are shared; debug builds disable SD and mux those pins to JTAG (function 4).
 
-以下几项在设计阶段已处理，没有实际出现过：
+Prevented at design time (never triggered in practice):
 
-- 页表项已修改，访问仍使用旧映射：页表遍历器读内存而不读数据缓存，因此每次修改页表项后写回缓存行（`pte_sync`）
-- 手动修改 `mstatus.MPP` 的代码存在进入用户态的风险：`mret` 按 MPP 返回，MPP=U 时执行 `mret` 会降到用户态。清除 MPP 的位置在退出前需要设回 M（`page_in` 即如此处理），或确认后续的出口会从异常帧恢复 `mstatus`（Zephyr 的出口即如此）
-- 线程恢复后在翻译关闭状态下运行：上下文切换发生在陷入态，MPP 为 M，被恢复的线程本应翻译开启。因此 `z_riscv_switch` 末尾清除 MPP
-- 启动时 DMA 数据错误：缓冲区来自 `k_mem_map` 的页（非 1:1），或 malloc 区被设为全部空闲内存。malloc 区设为有限的静态大小
-- 窗口中被写过的数据丢失：可写映射的脏页被淘汰时，后备存储为只读，修改丢失。需要保留修改的页使用 `k_mem_pin`，mGBA 中固定了第一页
+- Stale PTEs read by the hardware walker (`pte_sync`).
+- `mret` dropping to U-mode (`page_in` restoring `MPP=M`, plus trap-exit frame).
+- Resumed threads running untranslated (`z_riscv_switch` clearing `MPP`).
+- DMA targeting non-1:1 buffers (bounded static malloc arena + 1:1 bounce buffer).
+- Silent loss of modified ROM header writes (`k_mem_pin` on page 0).
 
-## 调试手段
+## Diagnostic Techniques
 
-1. 启动信息（`CONFIG_RISCV_MMU_BOOT_INFO`）：页表划分、页帧数量一目了然，可用超页一节的公式核对
-2. 缺页统计（`CONFIG_DEMAND_PAGING_STATS`，`k_mem_paging_stats_get`）：缺页次数、干净和脏淘汰次数，用于核对，例如前文的 4096 − 3888 = 208
-3. 未处理的异常：Zephyr 的致命错误输出包含 `mcause`、`mtval`、`mepc`、`mstatus`，用 `addr2line` 把 `mepc` 和调用栈转换为源码行，先确认 `mtval` 是哪个地址、`mcause` 是读还是写
-4. JTAG 加 GDB（CKLink 加平头哥 DebugServer）：暂停后执行 `info registers pc mstatus mcause mepc mtval satp mip`，读取 `mtime`/`mtimecmp`，查看 `z_main_thread` 的状态和 `callee_saved.ra`。对于系统无响应的问题，比添加打印更有效，前述 UART 中断风暴即通过该方式定位
-5. PC 采样：由一个线程定时读取被测线程栈上保存的 `mepc`，按 64 字节块统计热点，再用 `addr2line` 汇总到函数，用于区分停顿位置和耗时位置
-6. 分阶段样例：先用匿名内存样例（无 SD 卡、无文件系统）验证调页，再用文件样例验证后备存储，最后接入应用
+1. Boot map summary (`CONFIG_RISCV_MMU_BOOT_INFO`) checked against page formulas.
+2. Paging statistics (`CONFIG_DEMAND_PAGING_STATS` / `k_mem_paging_stats_get`).
+3. Fatal fault dumps (`mcause`, `mtval`, `mepc`, `mstatus`) resolved via `addr2line`.
+4. JTAG + GDB (`info registers pc mstatus mcause mepc mtval satp mip`, inspecting `mtime`/`mtimecmp` and `z_main_thread`), essential for hang diagnosis.
+5. PC sampling thread aggregating `mepc` in 64-byte buckets to separate stalls from CPU hotspots.
+6. Incremental test samples (`demand_paging_anon` → `demand_paging_fs` → full app).
 
-## 未确定原因的问题
+## Unresolved Sporadic Hang
 
-同一份固件（FireRed，分页配置）在几十次运行中出现过两次无响应，一次在启动阶段，一次在游戏运行 7 秒后，重新运行后不再出现，原因未确定，也没有复现方法。可能的原因包括：CPU 频率提高到 960 MHz（之后版本为 1008 MHz）但未调整电压，时钟边沿不稳定；SD 卡偶发读超时；分页代码中极少触发的竞争。遇到类似现象时，先降低 CPU 频率以排除时钟因素。
+Twice across dozens of runs of the FireRed paged image (once during boot, once 7 seconds into gameplay), the board hung without a reproducible trigger. Possible causes include CPU overclocking to 960 MHz (later 1008 MHz) without voltage adjustment, occasional SD read timeouts, or a rare race in the paging path. Lowering CPU clock frequency is the first check for similar hangs.
 
-# 实测数据
+# Benchmarks
 
-以下数据均来自板子上的实测（F101 EVB，SD 卡，串口日志）。`demand_paging_fs` 样例没有调频，运行在 FEL 启动后的 600 MHz；mGBA 播放器的数据在 960 MHz 下测得，之后频率提高到 1008 MHz，声音和帧率略有改善，不影响结论。
+All measurements were recorded on hardware (F101 EVB, SD card, UART logs). `demand_paging_fs` ran at the default 600 MHz FEL clock; mGBA numbers were measured at 960 MHz (later raised to 1008 MHz with slightly improved audio/frame pacing).
 
-## 匿名内存调页
+## Anonymous Demand Paging
 
-`demand_paging_anon`：`k_mem_map` 映射 64 页，可用页帧只留 24 个，每页写入图案后读回校验，错误字数为 0，统计中有脏页淘汰（换出到 RAM 后备存储再换入）。
+`demand_paging_anon` (64 mapped pages, 24 physical frames): `0 wrong words`, with dirty evictions exercised via the RAM backing store.
 
-## 文件后备存储
+## File Backing Store
 
-`demand_paging_fs`，16 MiB 文件（FireRed ROM），空闲页帧 15552 KiB（3888 页）：
+`demand_paging_fs` on a 16 MiB file (FireRed ROM) with 15552 KiB (3888 pages) free:
 
-- 通过窗口顺序读完整个文件：2850 到 2879 ms，4096 次缺页，208 次干净淘汰
-- 用 `fs_read` 顺序读同一文件：1504 到 1508 ms
-- 两种读法的 CRC32 均为 `84ee4776`，相等，结果 `PASS`
+- Sequential window scan: 2850–2879 ms, 4096 faults, 208 clean evictions.
+- Direct `fs_read` scan: 1504–1508 ms.
+- CRC32 for both: `84ee4776` (`PASS`).
 
-窗口读法比直接 `fs_read` 慢约一倍，原因是每次只读 4 KiB（`fs_read` 以 64 KiB 为单位），并且每次缺页都有陷入、换入以及两次异常的开销。平均每次缺页 `2.9 s / 4096 ≈ 0.7 ms`。
+The window scan is roughly 2× slower than `fs_read` because it reads 4 KiB per fault (vs. 64 KiB chunks in `fs_read`) and incurs trap, page-in, and double-fault overhead (~0.7 ms per fault).
 
-随机读 512 页平均 25 到 29 µs，这一数字不代表缺页延迟：测量时页大多已在内存中，之前已顺序读过整个文件，3888 页仍保留在页帧中。真实的随机缺页延迟取决于 SD 卡读取 4 KiB 的时间，约 1.0 ms。
+512 random page reads averaged 25–29 µs because the 3888 frames already cached most pages from the preceding sequential pass; a cold random fault is governed by the ~1.0 ms 4 KiB SD read time.
 
-## SD 卡读取速度
+## SD Card Read Latency
 
-随机读，每个文件取平均：
+Average random read latency across ROM files:
 
-- 4 KiB：约 1.0 ms（FireRed 1063 µs，Kirby 1001 µs）
-- 16 KiB：约 1.44 到 1.5 ms
-- 64 KiB：约 3.8 ms
-- 256 KiB：约 13.6 ms
+- 4 KiB: ~1.0 ms (FireRed 1063 µs, Kirby 1001 µs)
+- 16 KiB: ~1.44–1.5 ms
+- 64 KiB: ~3.8 ms
+- 256 KiB: ~13.6 ms
 
-读取 16 KiB 只比读取 4 KiB 多 40% 的时间，数据量为 4 倍，预读有明显的收益空间。
+Reading 16 KiB adds only 40% latency for 4× the data, making multi-page readahead worthwhile.
 
-## mGBA 播放器
+## mGBA Player
 
-- FireRed、Kirby 从窗口加载，均可启动运行，声音和画面正常（演示动画中部分重场景超出帧时间预算，见下）
-- 加载时的 CRC 遍历：约 4166（FireRed）到 4246（Kirby）次缺页，约 2418 到 2505 次干净淘汰（页帧只有 1748 个，少于 ROM 的 4096 页）
-- 稳态：每 5 秒几次到几十次缺页，进入新场景时短暂升至 80 多次，占用时间很少
-- 塞尔达基准每帧耗时：未启用 MMU 12.98 ms；启用 MMU 使用 4 KiB 页 13.56 ms（+4.5%）；使用 4 MiB 超页 13.32 ms（+2.6%）
-- 塞尔达基准的画面 CRC（第 400、600、800、1000、1200 帧）：三种配置完全相同
-- 重场景（Kirby 演示约 105 秒处、FireRed 演示中的几段）：每帧 18 ms 左右，这段时间每 5 秒的缺页只有 0 到 30 次，瓶颈在模拟器解释器本身，不在调页
+- Both FireRed and Kirby boot and run with audio and video from the paged window (heavy cutscene frames exceed budget, noted below).
+- Initial CRC pass: ~4166 faults (FireRed) to ~4246 faults (Kirby), with ~2418–2505 clean evictions (1748 frames < 4096 ROM pages).
+- Steady state: single-digit to tens of faults per 5 seconds, spiking briefly above 80 on scene transitions.
+- Zelda benchmark frame time: 12.98 ms without MMU; 13.56 ms (+4.5%) with 4 KiB pages; 13.32 ms (+2.6%) with 4 MiB megapages.
+- Zelda framebuffer CRCs (frames 400, 600, 800, 1000, 1200): identical across all three configurations.
+- Heavy scenes (~105 s in Kirby intro, segments in FireRed intro): ~18 ms/frame while paging stays at 0–30 faults per 5 seconds, confirming the bottleneck is the emulator interpreter rather than demand paging.
 
-出现卡顿时，需要先确认是否由换页引起，上述数据表明重场景的耗时与换页无关。
+When frame drops occur, it is important to first verify whether paging is responsible; the measurements above demonstrate that heavy-scene frame times are unrelated to paging.
 
-## 复现方法
+## Reproducibility
 
-- 缺页统计：`CONFIG_DEMAND_PAGING_STATS=y`，调用 `k_mem_paging_stats_get(&s)`，查看 `s.pagefaults.cnt`、`s.eviction.clean`、`s.eviction.dirty`
-- 塞尔达基准：`CONFIG_SAMPLE_GBA_BENCH=y`，每 200 帧打印一次画面 CRC，不限速运行 1200 帧，对比不同配置的 CRC 和耗时
-- SD 卡速度：`CONFIG_SAMPLE_GBA_ROM_DIAG=y`，对卡上每个 ROM 文件做随机读测试
+- Paging stats: `CONFIG_DEMAND_PAGING_STATS=y` with `k_mem_paging_stats_get(&s)`.
+- Zelda benchmark: `CONFIG_SAMPLE_GBA_BENCH=y` (prints CRC every 200 frames, uncapped 1200-frame run).
+- SD read benchmark: `CONFIG_SAMPLE_GBA_ROM_DIAG=y`.

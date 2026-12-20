@@ -1,51 +1,51 @@
 ---
-title: Raspbian GUI图形配置
+title: Raspbian GUI Configuration
 tags: [Linux]
 date: 2018-02-14 00:00:00
 ---
 
-Raspbian GUI图形配置
+Raspbian GUI Configuration
 
-# 你将要做的有：<br>
+# What You Will Do:<br>
 
-1. 准备材料<br>
-2. 选择系统<br>
-3. 建立基础<br>
-4. 桌面建立<br>
+1. Prepare materials<br>
+2. Choose an OS<br>
+3. Set up the base system<br>
+4. Set up the desktop environment<br>
 
-## 你需要准备:<br>
+## What You Need to Prepare:<br>
 
-1.随便什么版本的Raspberry Pi<br> 2.带桌面或者不带桌面的Raspbian 系统镜像<br>
-3.SD / MicroSD卡（至少4GB或更高）<br> 4.键盘和鼠标<br> 5.电视/监视器<br> 6.一台电脑：可以是Linux，MacOS或者Windows（用于烧录rasbian ）<br> 7.网络<br>
+1. Any version of Raspberry Pi<br> 2. A Raspbian system image (with or without desktop)<br>
+2. An SD / MicroSD card (at least 4 GB or larger)<br> 4. Keyboard and mouse<br> 5. TV / monitor<br> 6. A computer running Linux, macOS, or Windows (for flashing Raspbian)<br> 7. Network connection<br>
 
-## 建立基础
+## Base Setup
 
-### 烧录系统就不说了
+### Flashing the OS (details omitted)
 
-### 设置系统（语言/键盘）：
+### Configure System Settings (Language / Keyboard):
 
 `sudo raspi-config`
 
-### 更新系统
+### Update the System
 
 `sudo apt-get update`<br>
 `sudo apt-get upgrade`<br>
 `sudo apt-get dist-upgrade`<br>
 `sudo reboot`<br>
 
-### 自带桌面的系统如果想换桌面
+### If You Want to Switch Desktop Environments on a Desktop-Included Image
 
 `sudo apt-get autoremove raspberrypi-ui-mods`
 
 `sudo apt-get autoremove --no-install-recommends raspberrypi-ui-mods lxterminal gvfs`
 
-## 安装GUI
+## Installing the GUI
 
-### 安装显示服务：
+### Install the Display Server:
 
 `sudo apt-get install --no-install-recommends xserver-xorg`
 
-### 选一个桌面（只安装一个）
+### Choose One Desktop Environment (Install Only One)
 
 #### Raspberry Pi Desktop (RPD)
 
@@ -65,10 +65,10 @@ Raspbian GUI图形配置
 
 `sudo apt-get install mate-desktop-environment-core`
 
-### 安装登陆服务
+### Install the Display Manager
 
 `sudo apt-get install lightdm`
 
-### 启动你的桌面
+### Launch Your Desktop
 
 `startx`

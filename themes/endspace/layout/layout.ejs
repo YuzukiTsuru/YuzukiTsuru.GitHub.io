@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="<%= config.language || 'en' %>" class="<%= theme.default_dark ? 'dark' : '' %>">
+<html lang="<%= page.lang || (Array.isArray(config.language) ? config.language[0] : config.language) || 'en' %>" class="<%= theme.default_dark ? 'dark' : '' %>">
 <head>
   <%- partial('_partial/head') %>
 </head>
@@ -10,7 +10,7 @@
   <% } %>
 
   <%
-  const isHomepage = page.path === 'index.html';
+  const isHomepage = page.path === 'index.html' || page.path === 'zh/index.html';
   const showBanner = isHomepage && theme.endspace && theme.endspace.homepage_banner && theme.endspace.homepage_banner.enable;
 %>
 

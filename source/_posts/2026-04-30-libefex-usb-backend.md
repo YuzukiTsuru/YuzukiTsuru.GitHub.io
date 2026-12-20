@@ -1,37 +1,37 @@
 ---
-title: libefex 跨平台 USB 后端抽象与实现
+title: Cross-Platform USB Backend Abstraction and Implementation in libefex
 tags: [Embedded, USB, C, libefex]
 date: 2026-04-30 00:00:00
 permalink: /posts/libefex-usb-backend/
 ---
 
-本文阐述 libefex 跨平台 USB 后端抽象层的设计与实现。为同时兼容 Linux、macOS 与 Windows 三个操作系统，libefex 通过统一的操作函数表 `usb_backend_ops` 将协议层与底层驱动解耦：在 Linux 与 macOS 平台默认采用 `libusb`，在 Windows 平台则支持原生 `WinUSB`（基于 SetupAPI 枚举）与可选的 `libusb` 两种后端，并允许调用方在运行期切换。
+This article describes the design and implementation of the cross-platform USB backend abstraction layer in libefex. To support Linux, macOS, and Windows simultaneously, libefex decouples the protocol layer from underlying platform drivers through a unified operations table, `usb_backend_ops`. Linux and macOS default to `libusb`, while Windows supports both native `WinUSB` (via SetupAPI enumeration) and an optional `libusb` backend, with runtime switching between them.
 
-## 1. 后端抽象架构与调度机制
+## 1. Backend Abstraction Architecture and Dispatch Mechanism
 
-USB 后端层位于协议层（`efex-usb.c`）与平台驱动之间，由统一调度模块 `usb_layer.c` 依据编译目标平台及运行期配置路由至具体的操作表实现，其结构如下图所示。
+The USB backend layer sits between the protocol layer (`efex-usb.c`) and platform-specific drivers. A unified dispatch module, `usb_layer.c`, routes calls to the concrete operations table based on the compilation target and runtime configuration, as illustrated below.
 
 ```mermaid
 graph TB
-    subgraph Application["应用层"]
+    subgraph Application["Application Layer"]
         A1[libefex API]
     end
 
-    subgraph Abstraction["抽象层 - usb_layer.c"]
-        B1[后端接口定义]
-        B2[平台检测]
-        B3[后端调度]
+    subgraph Abstraction["Abstraction Layer - usb_layer.c"]
+        B1[Backend Interface Definition]
+        B2[Platform Detection]
+        B3[Backend Dispatch]
     end
 
-    subgraph Libusb["libusb 后端"]
-        C1[Linux 实现]
-        C2[macOS 实现]
-        C3[Windows 实现（可选）]
+    subgraph Libusb["libusb Backend"]
+        C1[Linux Implementation]
+        C2[macOS Implementation]
+        C3["Windows Implementation (Optional)"]
     end
 
-    subgraph WinUSB["WinUSB 后端"]
-        D1[SetupAPI 设备枚举]
-        D2[WinUSB 驱动接口]
+    subgraph WinUSB["WinUSB Backend"]
+        D1[SetupAPI Device Enumeration]
+        D2[WinUSB Driver Interface]
     end
 
     A1 --> B1
@@ -45,13 +45,13 @@ graph TB
     B3 -->|Windows + WinUSB| D2
 ```
 
-后端接口契约定义于 `includes/usb_layer.h`，涵盖批量收发、单/多设备扫描、热插拔快照及生命周期管理：
+The backend interface contract is defined in `includes/usb_layer.h`, covering bulk transfers, single/multi-device scanning, hotplug snapshots, and lifecycle management:
 
 ```c
 enum usb_backend_type {
-    USB_BACKEND_AUTO = 0,    // 自动选择
-    USB_BACKEND_LIBUSB = 1,  // 强制使用 libusb
-    USB_BACKEND_WINUSB = 2,  // 强制使用 WinUSB (仅 Windows)
+    USB_BACKEND_AUTO = 0,    // Auto-select
+    USB_BACKEND_LIBUSB = 1,  // Force libusb
+    USB_BACKEND_WINUSB = 2,  // Force WinUSB (Windows only)
 };
 
 struct usb_backend_ops {
@@ -69,7 +69,7 @@ struct usb_backend_ops {
 };
 ```
 
-调度器 `src/usb/usb_layer.c` 维护静态变量 `current_backend`（初始为 `USB_BACKEND_AUTO`）。在非 Windows 平台上，`get_backend_ops()` 恒返回 `&usb_libusb_ops`；在 Windows 平台上，仅当显式选择 `USB_BACKEND_LIBUSB` 时返回 `libusb` 后端，否则默认返回 `&usb_winusb_ops`。所有对外 USB 包装函数均通过该函数表分发调用，并在指针为空时返回 `EFEX_ERR_NOT_SUPPORT`：
+The dispatcher in `src/usb/usb_layer.c` maintains a static variable `current_backend` (initialized to `USB_BACKEND_AUTO`). On non-Windows platforms, `get_backend_ops()` always returns `&usb_libusb_ops`. On Windows, it returns the `libusb` backend only when `USB_BACKEND_LIBUSB` is explicitly selected, and defaults to `&usb_winusb_ops` otherwise. All public USB wrapper functions dispatch through this operations table and return `EFEX_ERR_NOT_SUPPORT` if the corresponding function pointer is null:
 
 ```c
 static enum usb_backend_type current_backend = USB_BACKEND_AUTO;
@@ -119,11 +119,11 @@ int sunxi_efex_set_usb_backend(enum usb_backend_type backend) {
 }
 ```
 
-## 2. `libusb` 后端实现分析
+## 2. `libusb` Backend Implementation
 
-### 2.1 批量传输分块收发
+### 2.1 Chunked Bulk Send and Receive
 
-在 `src/usb/usb_layer_libusb.c:16-60` 中，批量发送函数 `libusb_bulk_send` 以 128 KB（`max_chunk`）为单次传输上限循环调用 `libusb_bulk_transfer`，直至全部字节发送完毕；批量接收函数 `libusb_bulk_recv` 则循环读取直至满足目标长度，并在每次传输前后通过 `sunxi_usb_hex_dump` 输出可选的十六进制调试转储：
+In `src/usb/usb_layer_libusb.c:16-60`, `libusb_bulk_send` transfers data in chunks of at most 128 KB (`max_chunk`) by invoking `libusb_bulk_transfer` in a loop until all bytes are sent. Conversely, `libusb_bulk_recv` loops until the requested length is read, emitting optional hexadecimal debug dumps via `sunxi_usb_hex_dump` around each transfer:
 
 ```c
 static int libusb_bulk_send(void *handle, int ep,
@@ -176,11 +176,11 @@ static int libusb_bulk_recv(void *handle, int ep,
 }
 ```
 
-### 2.2 设备枚举、接口声明与端点发现
+### 2.2 Device Enumeration, Interface Claiming, and Endpoint Discovery
 
-设备扫描函数 `libusb_scan_device`（`src/usb/usb_layer_libusb.c:72-105`）初始化 `libusb_context` 并遍历总线设备列表，匹配厂商标识 `SUNXI_USB_VENDOR`（`0x1f3a`）与产品标识 `SUNXI_USB_PRODUCT`（`0xefe8`），打开首个匹配设备并将句柄存入上下文 `ctx->hdl`。
+The `libusb_scan_device` function (`src/usb/usb_layer_libusb.c:72-105`) initializes a `libusb_context` and iterates over the USB device list to match vendor ID `SUNXI_USB_VENDOR` (`0x1f3a`) and product ID `SUNXI_USB_PRODUCT` (`0xefe8`), opening the first matching device and storing its handle in `ctx->hdl`.
 
-随后的 `libusb_backend_init`（`src/usb/usb_layer_libusb.c:299-350`）负责分离可能占用的内核驱动、声明 0 号接口，并遍历当前活动配置描述符下的全部端点，筛选出 `LIBUSB_TRANSFER_TYPE_BULK` 类型的 IN/OUT 端点地址分别记录至 `ctx->epin` 与 `ctx->epout`；退出阶段由 `libusb_backend_exit` 释放接口、关闭设备并销毁上下文：
+Subsequently, `libusb_backend_init` (`src/usb/usb_layer_libusb.c:299-350`) detaches any active kernel driver, claims interface 0, and inspects all endpoints in the active configuration descriptor to record the `LIBUSB_TRANSFER_TYPE_BULK` IN and OUT endpoint addresses in `ctx->epin` and `ctx->epout`. During teardown, `libusb_backend_exit` releases the interface, closes the device, and destroys the context:
 
 ```c
 static int libusb_scan_device(struct sunxi_efex_ctx_t *ctx) {
@@ -276,9 +276,9 @@ const struct usb_backend_ops usb_libusb_ops = {
 };
 ```
 
-### 2.3 热插拔快照与设备路径规范
+### 2.3 Hotplug Snapshots and Device Path Convention
 
-为支持上层交互界面的设备列表实时刷新，`libusb_hotplug_snapshot`（`src/usb/usb_layer_libusb.c:179-258`）在临时上下文中扫描所有匹配 VID/PID 的设备，提取总线号（`bus_id`）、设备地址（`usb_device_id`）及端口号（`port`），并按 `"libusb:<bus>:<port>"` 格式生成唯一设备路径字符串：
+To support real-time device list refreshing in upper-level interactive interfaces, `libusb_hotplug_snapshot` (`src/usb/usb_layer_libusb.c:179-258`) scans all devices matching the target VID/PID within a temporary context, extracts the bus number (`bus_id`), device address (`usb_device_id`), and port number (`port`), and formats a unique device path string as `"libusb:<bus>:<port>"`:
 
 ```c
 char buf[32];
@@ -288,23 +288,23 @@ snprintf(buf, sizeof(buf), "libusb:%u:%u",
 result[idx].device_path = strdup(buf);
 ```
 
-## 3. 操作系统平台差异
+## 3. Operating System Platform Differences
 
-各平台在设备权限、枚举接口与路径表示上存在如下差异：
+The supported platforms differ in device permissions, enumeration interfaces, and path representations as follows:
 
-| 平台    | 枚举与驱动机制                                       | 设备路径格式示例                | 权限与配置要求                             |
-| ------- | ---------------------------------------------------- | ------------------------------- | ------------------------------------------ |
-| Linux   | `libusb` 直接访问 `/dev/bus/usb`，必要时分离内核驱动 | `1:2`（或 `libusb:1:2`）        | 需配置 udev 规则授予普通用户读写权限       |
-| macOS   | `libusb` 底层依托 IOKit 框架                         | `1:2`（或 `libusb:1:2`）        | 受系统权限与代码签名策略约束               |
-| Windows | 默认 SetupAPI + WinUSB，可选 `libusb`                | `\\?\USB#VID_1f3a&PID_efe8#...` | 需为目标设备绑定 WinUSB 或 libusb 兼容驱动 |
+| Platform | Enumeration and Driver Mechanism                                                   | Example Device Path Format      | Permission and Configuration Requirements                                  |
+| -------- | ---------------------------------------------------------------------------------- | ------------------------------- | -------------------------------------------------------------------------- |
+| Linux    | `libusb` accesses `/dev/bus/usb` directly, detaching kernel drivers when necessary | `1:2` (or `libusb:1:2`)         | Requires udev rules to grant read/write access to non-root users           |
+| macOS    | `libusb` backed by the IOKit framework                                             | `1:2` (or `libusb:1:2`)         | Subject to system permission and code-signing policies                     |
+| Windows  | SetupAPI + WinUSB by default, optional `libusb`                                    | `\\?\USB#VID_1f3a&PID_efe8#...` | Requires binding WinUSB or a libusb-compatible driver to the target device |
 
-在 Linux 环境下，通常在 `/etc/udev/rules.d/99-sunxi.rules` 中添加如下规则以避免每次操作均需特权身份：
+On Linux, a rule such as the following is typically added to `/etc/udev/rules.d/99-sunxi.rules` to avoid requiring root privileges for every operation:
 
 ```bash
 SUBSYSTEM=="usb", ATTR{idVendor}=="1f3a", ATTR{idProduct}=="efe8", MODE="0666"
 ```
 
-## 4. 后端选择与热插拔快照示例
+## 4. Backend Selection and Hotplug Snapshot Example
 
 ```c
 #include <libefex.h>

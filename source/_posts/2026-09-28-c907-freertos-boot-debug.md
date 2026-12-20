@@ -1,48 +1,48 @@
 ---
-title: 记一次 T-Head C907 上 FreeRTOS "上电即崩" 的排查
+title: 'Debugging an Immediate Boot Crash of FreeRTOS on T-Head C907'
 date: 2026-09-28 00:00:00
 tags: [Allwinner, RISC-V, FreeRTOS, Debug]
 ---
 
-## 背景
+## Background
 
-一块 YuzukiNeko 板(SoC 是 Allwinner F101,核是 T-Head C907,RV32),跑 FreeRTOS。开发时不用 boot0/SPL 从 flash 启动,而是直接用 **xfel(FES)** 和 **GDB + CKLink** 把镜像怼进内存运行。
+The target hardware is a YuzukiNeko board (Allwinner F101 SoC with a T-Head C907 RV32 core) running FreeRTOS. During development, instead of booting from flash via boot0/SPL, the image is loaded directly into memory via **xfel (FES)** and **GDB + CKLink**.
 
-现象:**上电即崩,串口一行输出都没有。**
+Symptom: **Immediate crash upon execution, with zero output on the UART console.**
 
-排查过程比较曲折,最后定位到两个独立的问题,都挺有代表性,记一下。
+Tracing the failure revealed two independent issues, both representative of direct-memory boot pitfalls.
 
-## 环境
+## Environment
 
-| 项 | 版本 |
-|---|---|
-| 板子 | YuzukiNeko(`f101s3/yuzukineko`) |
-| SoC | Allwinner F101(`AWUSBFEX ID=0x00193700`) |
-| 核 | T-Head C907,RV32ACDFIMSUVX |
-| 工具链 | XTGccElfNewlib V3.2.0 |
-| 调试器 | CKLink-Lite(固件 App_ver 3.5)+ XT-DebugServer V5.18.5 |
-| 加载工具 | xfel v1.3.6 |
+| Item      | Version                                                     |
+| --------- | ----------------------------------------------------------- |
+| Board     | YuzukiNeko (`f101s3/yuzukineko`)                            |
+| SoC       | Allwinner F101 (`AWUSBFEX ID=0x00193700`)                   |
+| Core      | T-Head C907, RV32ACDFIMSUVX                                 |
+| Toolchain | XTGccElfNewlib V3.2.0                                       |
+| Debugger  | CKLink-Lite (Firmware App_ver 3.5) + XT-DebugServer V5.18.5 |
+| Loader    | xfel v1.3.6                                                 |
 
 ---
 
-## 问题一:PMP 把代码段锁成了不可执行
+## Issue 1: PMP Locked the Code Section as Non-Executable
 
-### 现象
+### Symptom
 
-GDB 挂上去,PC 停在 `mtvec` 的第一条指令上:
+Attaching GDB showed the PC halted on the very first instruction of `mtvec`:
 
 ```
-pc      = 0x40000100        ← 等于 mtvec,trap handler 入口
+pc      = 0x40000100        ← equals mtvec, the trap handler entry
 mcause  = 0x1               ← Instruction access fault
 mepc    = 0x40000100
 mtval   = 0x40000100
 ```
 
-`mepc == mtval == mtvec`,说明**连异常入口都取不到指**,已经陷入二次 fault 死循环。
+Having `mepc == mtval == mtvec` indicates that **even the exception handler entry cannot be fetched**, trapping the core in an infinite double-fault loop.
 
-### 定位
+### Diagnosis
 
-读 `pmpcfg0`,一眼就看出问题:
+Inspecting `pmpcfg0` immediately revealed the cause:
 
 ```
 pmpcfg0   = 0x00898b88
@@ -51,36 +51,36 @@ pmpaddr1  = 0x10000000    → 0x40000000
 pmpaddr2  = 0x10004000    → 0x40010000
 ```
 
-把 `pmpcfg0` 按 8 位拆开:
+Breaking `pmpcfg0` down byte by byte:
 
-| entry | cfg | 含义 |
-|---|---|---|
-| 0 | `0x88` | L=1, A=TOR, 无权限 |
-| 1 | `0x8b` | L=1, A=TOR, R+X |
-| 2 | `0x89` | L=1, A=TOR, **R only** |
+| entry | cfg    | Meaning                    |
+| ----- | ------ | -------------------------- |
+| 0     | `0x88` | L=1, A=TOR, no permissions |
+| 1     | `0x8b` | L=1, A=TOR, R+X            |
+| 2     | `0x89` | L=1, A=TOR, **R only**     |
 
-`CONFIG_PMP_USE_TOR_MODE=y`,TOR 模式下 region 是**连续**的,所以实际布局是:
+With `CONFIG_PMP_USE_TOR_MODE=y`, TOR regions are **contiguous**, resulting in the following physical layout:
 
-| region | 范围 | 权限 |
-|---|---|---|
-| 0 | `[0x00000000, 0x00020000)` | 无 |
-| 1 | `[0x00020000, 0x40000000)` | R+X |
-| 2 | **`[0x40000000, 0x40010000)`** | **R only,且 L=1 锁定** |
+| region | Range                          | Permissions                 |
+| ------ | ------------------------------ | --------------------------- |
+| 0      | `[0x00000000, 0x00020000)`     | None                        |
+| 1      | `[0x00020000, 0x40000000)`     | R+X                         |
+| 2      | **`[0x40000000, 0x40010000)`** | **R only, locked with L=1** |
 
-而 `_start`、trap handler(`0x40000100`)、`pmp_enable()`(`0x400031c4`)—— **全都在这 64KB 里**。
+However, `_start`, the trap handler (`0x40000100`), and `pmp_enable()` (`0x400031c4`) **all reside within this 64 KB range**.
 
-`pmp_enable()` 逐条写 PMP entry 并加 `PMP_L` 锁定。执行到 `i=2`、把 `pmpcfg2` 写成 `0x89` 的那一刻,自己所在的这段内存变成"只读、不可执行、已锁定",**下一条指令取指立刻 fault**;跳去 `mtvec` 取指又 fault(handler 也在同一段);而且 `L=1` 复位前无法解除。
+`pmp_enable()` writes each PMP entry sequentially with `PMP_L` set. The moment entry `i=2` writes `0x89` into `pmpcfg2`, the memory region containing `pmp_enable()` itself becomes read-only, non-executable, and locked. **The very next instruction fetch faults immediately**; jumping to `mtvec` faults again because the handler lies in the same region, and with `L=1` the entry cannot be cleared before a reset.
 
-### 根因
+### Root Cause
 
-`CONFIG_ARCH_START_ADDRESS` 被本地改成了 `0x40000000`,和 `CONFIG_SYS_CONFIG_PACK_ADDRESS=0x40000000` 撞在一起:
+`CONFIG_ARCH_START_ADDRESS` had been modified locally to `0x40000000`, colliding with `CONFIG_SYS_CONFIG_PACK_ADDRESS=0x40000000`:
 
 ```c
 /* arch/risc-v/sun252iw2/sun252i.c */
 #ifdef CONFIG_SYS_CONFIG_PACK
     /*sys_config: 0x40000000~0x40010000, 64K size*/
     pmp_add_region(CONFIG_SYS_CONFIG_PACK_ADDRESS,
-        CONFIG_SYS_CONFIG_PACK_ADDRESS + CONFIG_SYS_CONFIG_PACK_DATA_SIZE, PMP_R);   // 只读
+        CONFIG_SYS_CONFIG_PACK_ADDRESS + CONFIG_SYS_CONFIG_PACK_DATA_SIZE, PMP_R);   // Read-only
 #endif
 
     /* code region */
@@ -88,54 +88,54 @@ pmpaddr2  = 0x10004000    → 0x40010000
                     (unsigned long)__etext, PMP_R | PMP_X);                          // R|X
 ```
 
-sys_config 区先注册,code 区后注册,两者**完全重叠**。`mem_region_add()` 合并/切分之后,重叠部分保留了先注册的"只读",**code 区的 X 被吃掉了**。
+The `sys_config` region is registered first, followed by the code region, and the two **completely overlap**. When `mem_region_add()` merges or splits regions, the overlapping area retains the earlier read-only attribute, **stripping the `X` permission from the code section**.
 
-对比其他板子的配置,一目了然:
+Comparing against other board configurations makes this clear:
 
-| board | `CONFIG_ARCH_START_ADDRESS` | 结果 |
-|---|---|---|
-| f101s3/evb1、f101s3/pro、f101s3/evb1_hal_v2、f101s2/evb1 | `0x40010000` | ✅ 不重叠 |
-| **f101s3/yuzukineko** | **`0x40000000`**(本地未提交改动) | ❌ 完全重叠 |
+| board                                                    | `CONFIG_ARCH_START_ADDRESS`                 | Result              |
+| -------------------------------------------------------- | ------------------------------------------- | ------------------- |
+| f101s3/evb1, f101s3/pro, f101s3/evb1_hal_v2, f101s2/evb1 | `0x40010000`                                | ✅ No overlap       |
+| **f101s3/yuzukineko**                                    | **`0x40000000`** (uncommitted local change) | ❌ Complete overlap |
 
-而建板提交 `add yuzukineko board` 里,这个值**本来是 `0x40010000`**。
+In the original `add yuzukineko board` commit, this value was **`0x40010000`**.
 
-### 修复
+### Fix
 
-改回 `0x40010000`,重新编译。改完后实测新 PMP 表:
+Restored `CONFIG_ARCH_START_ADDRESS` to `0x40010000` and rebuilt. The resulting PMP table entry was verified on hardware:
 
 ```
 PMP 4: TOR L [0x40010000 - 0x4014A000) : R X : pmpaddr:0x10052800 prot:0x8d
 ```
 
-**代码区重新有了 X,`pmp_enable()` 顺利通过。**
+**The code region regained `X` permission, and `pmp_enable()` completed cleanly.**
 
 ---
 
-## 问题二:sys_config pack 缺失
+## Issue 2: Missing sys_config Pack
 
-PMP 修好后不再死循环了,但串口依然没有任何输出。用 GDB 单步追:
+After fixing the PMP overlap, the infinite fault loop disappeared, yet the UART still produced no output. Single-stepping with GDB traced execution to:
 
 ```
 _start  →  start_kernel  →  prvSetupHardware  →  pmp_init ✅  →  hal_cfg_init ❌
 ```
 
-崩在 `hal_cfg_init()`:
+It crashed inside `hal_cfg_init()`:
 
 ```
 EXC_LOAD_ACCESS
 mcause = 0x5            ← Load access fault
 mepc   = 0x400173ac
-mtval  = 0x6d82d820     ← 一个荒唐的越界地址
+mtval  = 0x6d82d820     ← Out-of-bounds address
 ```
 
-出错指令:
+The faulting instruction:
 
 ```asm
 400173a8:  mul     a4,a1,a3        # a4 = (a1-1) * 40
-400173ac:  th.lrw  a4,s0,a4,0      # 读 *(s0 + a4) → fault
+400173ac:  th.lrw  a4,s0,a4,0      # Load *(s0 + a4) → fault
 ```
 
-backtrace:
+Backtrace:
 
 ```
 #1  script_parser_init (script_buf=0x40000030, @entry=0x40000000)
@@ -147,40 +147,40 @@ backtrace:
 #7  _start
 ```
 
-直接读 `0x40000000`:
+Inspecting `0x40000000` directly showed:
 
 ```
 0x40000000:  0x01234567  0x01234568  0x01234569  0x0123456a
 0x40000010:  0x0123456b  0x0123456c  0x0123456d  0x0123456e
 ```
 
-**递增的测试图样** —— 这是 PSRAM 上电后的残留,不是 sys_config pack。
+**An incrementing test pattern** — residual data from PSRAM power-on initialization, not a valid `sys_config` pack.
 
-### 根因
+### Root Cause
 
-`hal_cfg_init()` 会去 `CONFIG_SYS_CONFIG_PACK_ADDRESS`(`0x40000000`)读 sys_config pack 并解析。正常启动流程里,**这一步由 boot0/SPL 完成**:它从 flash 的 sys_config 分区把 pack 读到 `0x40000000`,然后才跳 RTOS。
+`hal_cfg_init()` reads and parses the `sys_config` pack from `CONFIG_SYS_CONFIG_PACK_ADDRESS` (`0x40000000`). In a normal boot flow, **boot0/SPL performs this step**: it loads the pack from the `sys_config` flash partition to `0x40000000` before jumping to the RTOS.
 
-而用 xfel/GDB 直接怼 RTOS,这一步没人做。解析器拿到一片垃圾,从里面读出一个荒唐的偏移量,于是 `s0 + a4 = 0x6d82d820` → 越界 → load access fault。
+When loading the RTOS directly via xfel/GDB, nothing populates `0x40000000`. The parser interprets uninitialized PSRAM garbage as a header, extracts an invalid offset, computes `s0 + a4 = 0x6d82d820`, and triggers a load access fault.
 
-### 修复
+### Fix
 
-把打包好的 sys_config pack 也写进去:
+Write the packaged `sys_config` binary to `0x40000000` before starting the RTOS:
 
 ```
 xfel write 0x40000000 out/f101s3/yuzukineko/image/config.fex
 ```
 
-`config.fex` 是 `sys_config.fex` 打包后的二进制形式(`image.cfg` 里 subtype 为 `SYS_CONFIG_BIN00`),头部特征很明显:
+`config.fex` is the compiled binary form of `sys_config.fex` (subtype `SYS_CONFIG_BIN00` in `image.cfg`), with a distinctive header:
 
 ```
-000000: 31 00 00 00   ← 49,条目数
-        00 58 00 00   ← 0x5800 = 22528,正好是文件自身大小
+000000: 31 00 00 00   ← 49 entries
+        00 58 00 00   ← 0x5800 = 22528 bytes, matching the file size
         01 00 00 00
         02 00 00 00
-000010: "product"     ← 第一个 section 名
+000010: "product"     ← first section name
 ```
 
-### 结果
+### Result
 
 ```
 ** Welcome to F101_C907 FreeRTOS V1.6.0 **
@@ -190,43 +190,43 @@ free run success!
 
 ---
 
-## 过程中踩到的几个坑
+## Operational Pitfalls Encountered
 
-这几点比具体 bug 更值得记,因为不知道的话会在错误的方向上浪费很多时间。
+These behaviors are worth documenting because overlooking them easily leads debugging in the wrong direction.
 
-### 1. xfel(FES)和 JTAG 调试器是互斥的
+### 1. xfel (FES) and the JTAG Debugger Are Mutually Exclusive
 
-两者都要控制同一个核,必须**严格分先后**:
+Both tools control the same CPU core and must be used in **strict sequence**:
 
-| 板子状态 | xfel 可用? | GDB 可用? |
-|---|---|---|
-| 刚上电,停在 BROM/FES | ✅ | 部分 |
-| DebugServer 持有核(halt) | ❌ 报 `No FEL device found` | ✅ |
-| RTOS 已经跑起来 | ❌ | ✅ |
+| Board State                            | xfel Available?                  | GDB Available? |
+| -------------------------------------- | -------------------------------- | -------------- |
+| Freshly powered on, halted in BROM/FES | ✅                               | Partial        |
+| DebugServer holding the core (halt)    | ❌ Reports `No FEL device found` | ✅             |
+| RTOS already running                   | ❌                               | ✅             |
 
-正确的顺序是:**先全程用 xfel 把内存准备好,再让调试器接管**。不要交叉操作。
+The correct workflow is: **complete all memory preparation with xfel first, then hand control over to the debugger**. Do not interleave them.
 
-### 2. PMP 一旦锁定,调试器也写不进去
+### 2. Once Locked, PMP Also Blocks Debugger Writes
 
-PMP entry 带上 `L=1` 后无法修改。而 RISC-V 调试器的 abstract command 做内存访问时,是**代替 hart 执行 load/store,同样受 PMP 约束**。
+A PMP entry with `L=1` cannot be modified. When a RISC-V debugger performs memory access via abstract commands, it **executes loads/stores on behalf of the hart, which remain subject to PMP enforcement**.
 
-当时的现象很有迷惑性:
+This produced a misleading symptom during debugging:
 
 ```
 (gdb) restore C:/Users/gloom/config.fex binary 0x40000000
 Restoring binary file ... into memory (0x40000000 to 0x40005800)
 
 (gdb) x/4xw 0x40000000
-0x40000000: 0x01234567 0x01234568 ...     ← 还是旧值!
+0x40000000: 0x01234567 0x01234568 ...     ← still the old values
 ```
 
-`restore` 报成功、读回来却没变 —— 因为 `[0x40000000, 0x40010000)` 是 **R-only + L**,**读得到、写不进**。
+`restore` reported success, yet reading back showed unchanged memory — because `[0x40000000, 0x40010000)` was configured as **R-only + L**, **readable but non-writable**.
 
-**结论:sys_config pack 必须在 RTOS 跑起来(PMP 配置)之前写入。**
+**Conclusion: the `sys_config` pack must be written before the RTOS boots and configures PMP.**
 
-### 3. 读未初始化的 DRAM 会把 DebugServer 搞挂
+### 3. Reading Uninitialized DRAM Hangs DebugServer
 
-PSRAM 未初始化时读 `0x40000000`,会看到:
+Reading `0x40000000` before PSRAM initialization yields:
 
 ```
 ERROR: After reading memory region with start_addr 0x40000000,
@@ -234,42 +234,42 @@ ERROR: After reading memory region with start_addr 0x40000000,
 Connection to CPU 0 is lost
 ```
 
-`ABSTRACTCS.busy` 卡死、连接直接断开。**校验内存请用 `xfel hexdump`(走 FES,不碰调试器),不要用 GDB 读 DRAM。**
+`ABSTRACTCS.busy` stalls and drops the debug connection. **Use `xfel hexdump` (which runs over FES without touching the debugger) to verify memory instead of reading uninitialized DRAM from GDB.**
 
 ---
 
-## 附:sys_config 能不能和 bin 打在一起?
+## Appendix: Can `sys_config` Be Bundled into the Binary?
 
-**当前布局下不能,但可以手工拼。**
+**Not in the current layout, though it can be concatenated manually.**
 
 ```
 0x40000000 ┌──────────────────────┐
            │ sys_config pack 64K  │  ← CONFIG_SYS_CONFIG_PACK_ADDRESS
 0x40010000 ├──────────────────────┤
-           │ rt_system.bin (1.3MB)│  ← CONFIG_ARCH_START_ADDRESS / 入口
+           │ rt_system.bin (1.3MB)│  ← CONFIG_ARCH_START_ADDRESS / entry
 0x4015BBF8 └──────────────────────┘
 ```
 
-`rt_system.bin` 是 flat binary,**只能从自己的链接地址开始连续排布**。它从 `0x40010000` 起,物理上无法包含 `0x40000000` 的内容。正常流程里这本来就是两个独立固件项,由 boot0/SPL 分别加载。
+`rt_system.bin` is a flat binary and **must be laid out contiguously starting from its link address**. Because it begins at `0x40010000`, it cannot contain data at `0x40000000`. In a standard boot flow, these are two separate firmware artifacts loaded independently by boot0/SPL.
 
-想合成一个镜像,按"pack 在前、RTOS 在后"拼即可:
+To combine them into a single image, pad `config.fex` to 64 KiB and append `rt_system.bin`:
 
 ```
-config.fex 补齐到 65536 字节  ||  rt_system.bin   →  combined.bin
+config.fex padded to 65536 bytes  ||  rt_system.bin   →  combined.bin
 
 xfel write 0x40000000 combined.bin
-xfel exec  0x40010000          ← 注意入口是 0x40010000,不是 0x40000000
+xfel exec  0x40010000          ← Note: entry is 0x40010000, not 0x40000000
 ```
 
-这样一次 `write` 就够。本质上就是把 boot0 做的事情搬到主机侧。
+This reduces loading to a single `write` command, effectively replicating on the host what boot0 does on the target.
 
-> 也正因如此,**最初那个 `ARCH_START=0x40000000` 的改动才那么致命** —— 它等于让 RTOS 镜像直接压进了 sys_config pack 的槽位,然后被 PMP 锁死。
+> This also explains why **the initial `ARCH_START=0x40000000` change was fatal** — it placed the RTOS image directly inside the `sys_config` pack slot, where PMP then locked it down.
 
 ---
 
-## 附:SPI NOR 的报错不是问题
+## Appendix: SPI NOR Errors Are Expected
 
-启动日志里还有一段看着吓人的报错:
+The boot log also prints alarming-looking SPI NOR errors:
 
 ```
 spinor: spinor info magic err!, magic: ծʪ꺪@
@@ -280,17 +280,17 @@ spinor: write lock all failed
 spinor: init nor flash failed
 ```
 
-这个是**预期行为** —— 这条加载路径下本来就没有 boot_param 分区,读不到 magic 是正常的。不是 bug。
+This is **expected behavior** — there is no `boot_param` partition in this direct-load setup, so failing to read the magic value is normal and not a bug.
 
-（顺带一提,`init nor flash failed` 之后确实还跟着一次空指针崩溃:`mcause=0x5, mtval=0x2c`,是读 `NULL->field_0x2C`,说明调用方没判 `spinor` 初始化失败的返回值。这个和本次的两个根因无关,是独立的小问题。）
+(Side note: `init nor flash failed` is actually followed by a null-pointer dereference crash: `mcause=0x5, mtval=0x2c`, caused by reading `NULL->field_0x2C`, indicating that the caller failed to check the `spinor` initialization return value. This is a minor independent bug unrelated to the two root causes above.)
 
 ---
 
-## 小结
+## Summary
 
-| 问题 | 根因 | 修复 |
-|---|---|---|
-| 上电即崩、无输出 | `ARCH_START` 与 `SYS_CONFIG_PACK_ADDRESS` 撞车,PMP 把 `.text` 锁成不可执行 | `ARCH_START` 改回 `0x40010000` |
-| 修好后仍无输出 | xfel/GDB 直载镜像时,没人把 sys_config pack 放到 `0x40000000` | 加载前 `xfel write 0x40000000 config.fex` |
+| Issue                         | Root Cause                                                                                 | Fix                                                   |
+| ----------------------------- | ------------------------------------------------------------------------------------------ | ----------------------------------------------------- |
+| Immediate crash, no output    | `ARCH_START` collided with `SYS_CONFIG_PACK_ADDRESS`; PMP locked `.text` as non-executable | Restore `ARCH_START` to `0x40010000`                  |
+| Still no output after PMP fix | Direct loading via xfel/GDB left `0x40000000` without a `sys_config` pack                  | Run `xfel write 0x40000000 config.fex` before loading |
 
-两个问题都出在**"绕过了正常启动流程"**这件事上:一旦不用 boot0/SPL,它默默做的两件事(建立正确的 PMP 地址布局、加载 sys_config pack)就都得自己补上。
+Both failures stemmed from **bypassing the standard boot flow**: skipping boot0/SPL meant manually fulfilling the two prerequisites it normally handles silently — maintaining the expected PMP region layout and loading the `sys_config` pack.

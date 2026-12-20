@@ -1,30 +1,30 @@
 ---
-title: 'TinyVision 移植 AIC8800D80 WIFI 蓝牙驱动'
+title: 'Porting the AIC8800D80 Wi-Fi and Bluetooth Driver to TinyVision'
 tags: [Linux, Allwinner, Arm, WiFi]
 date: 2024-01-12 00:00:00
 ---
 
-TinyVision 使用GPIO引出WIFI模块，配套的WIFI模块主控芯片为 AIC8800D80
+TinyVision exposes the Wi-Fi module over GPIO, and the companion Wi-Fi module uses the AIC8800D80 as its main controller chip.
 
-文章中的资源下下载地址：https://github.com/YuzukiHD/YuzukiHD.github.io/releases/tag/20240112
+Resource download link for this article: https://github.com/YuzukiHD/YuzukiHD.github.io/releases/tag/20240112
 
-## Linux 4.9 内核驱动移植
+## Porting the Driver to Linux 4.9
 
-### Linux 4.9 BSP 内核驱动
+### Linux 4.9 BSP Kernel Driver
 
-下载驱动后获得驱动的 `tar.gz` 压缩包
+After downloading the driver, you will obtain a `tar.gz` archive.
 
 ![image-20240115145222134](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115145222134.png)
 
-解压后找到如下驱动与文件夹
+Extract the archive to find the following driver files and directories.
 
 ![image-20240115145406939](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115145406939.png)
 
-进入内核，找到 `linux-4.9/drivers/net/wireless` 文件夹中，新建文件夹`aic8800` 并且把上面的驱动与文件夹放入刚刚创建好的 `aic8800` 中。
+Navigate to `linux-4.9/drivers/net/wireless` in the kernel source tree, create a new directory named `aic8800`, and place the extracted driver files and directories into `aic8800`.
 
 ![image-20240115145530599](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115145530599.png)
 
-修改 `linux-4.9/drivers/net/wireless/Kconfig` ，增加一行
+Modify `linux-4.9/drivers/net/wireless/Kconfig` and add the following line:
 
 ```c
 source "drivers/net/wireless/aic8800/Kconfig"
@@ -32,7 +32,7 @@ source "drivers/net/wireless/aic8800/Kconfig"
 
 ![image-20240115145601334](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115145601334.png)
 
-修改 `linux-4.9/drivers/net/wireless/Makefile` ，增加一行
+Modify `linux-4.9/drivers/net/wireless/Makefile` and add the following line:
 
 ```c
 obj-$(CONFIG_AIC_WLAN_SUPPORT) += aic8800/
@@ -40,7 +40,7 @@ obj-$(CONFIG_AIC_WLAN_SUPPORT) += aic8800/
 
 ![image-20240115145650592](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115145650592.png)
 
-进入内核配置页，找到并勾选如下选项。
+Open the kernel configuration menu (`menuconfig`) and enable the following options:
 
 ```
 Device Drivers  --->
@@ -54,11 +54,11 @@ Device Drivers  --->
 
 ![image-20240115150856511](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115150856511.png)
 
-编译后可以找到对应的驱动程序
+After compilation, the corresponding kernel driver modules will be generated.
 
 ![image-20240115150831849](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115150831849.png)
 
-其加载顺序是
+They should be loaded in the following order:
 
 ```
 insmod aic8800_bsp.ko
@@ -66,9 +66,9 @@ insmod aic8800_fdrv.ko
 insmod aic8800_btlpm.ko
 ```
 
-### Linux 4.9 BSP 内核设备树
+### Linux 4.9 BSP Device Tree
 
-设备树配置如下，参考电路原理图，REG_ON 为 PE6，HOSTWAKE 为 PE7
+The device tree configuration is shown below. According to the schematic, `REG_ON` is connected to `PE6` and `HOSTWAKE` is connected to `PE7`:
 
 ```dts
 wlan: wlan@0 {
@@ -88,21 +88,21 @@ wlan: wlan@0 {
 
 ![image-20240115151211548](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115151211548.png)
 
-### Tina SDK 移植
+### Tina SDK Porting
 
-Tina SDK 基于OpenWrt 提供了一些自动化方案，可以参考 OpenWrt 的方法来移植这些驱动。
+The Tina SDK provides OpenWrt-based automation mechanisms, so you can follow the OpenWrt approach to port these drivers and firmware.
 
-#### WIFI 固件移植
+#### Wi-Fi Firmware Porting
 
-下载得到 `aic8800-firmware.tar.gz` 这里面包含着 WIFI 使用的固件
+Download `aic8800-firmware.tar.gz`, which contains the firmware used by the Wi-Fi module.
 
 ![image-20240115151604351](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115151604351.png)
 
-解压后拷贝到 `package/firmware/linux-firmware/aic8800` 即可
+Extract it and copy the contents to `package/firmware/linux-firmware/aic8800`.
 
 ![image-20240115151709361](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115151709361.png)
 
-然后找到 `target/allwinner/v851se-common/modules.mk` 文件，在末尾添加如下内容
+Next, open `target/allwinner/v851se-common/modules.mk` and append the following content at the end of the file:
 
 ```makefile
 define KernelPackage/net-aic8800
@@ -131,13 +131,13 @@ endef
 $(eval $(call KernelPackage,net-aic8800))
 ```
 
-通过这些内容可以使 Tina 自动去内核文件夹将 ko 打包进文件系统。
+This configuration allows Tina to automatically collect the `.ko` kernel modules from the kernel build directory and package them into the root filesystem.
 
 ![image-20240115151917530](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115151917530.png)
 
-#### 配置自动装载模块
+#### Configuring Automatic Module Loading
 
-修改文件：`target/allwinner/v851se-tinyvision/busybox-init-base-files/etc/init.d/rc.modules` 增加如下内容，每次开机的时候就会自动装载模块
+Modify `target/allwinner/v851se-tinyvision/busybox-init-base-files/etc/init.d/rc.modules` and add the following lines so the modules are loaded automatically at boot:
 
 ```c
 #!/bin/sh
@@ -146,9 +146,9 @@ insmod /lib/modules/4.9.191/aic8800_fdrv.ko
 insmod /lib/modules/4.9.191/aic8800_btlpm.ko
 ```
 
-#### 配置网络进程
+#### Configuring the Wi-Fi Daemon
 
-新建文件 `target/allwinner/v851se-tinyvision/busybox-init-base-files/etc/init.d/S50wifidaemon` 写入如下内容，每次开机装载模块后便初始化WIFI和配置WIFI模式
+Create a new file `target/allwinner/v851se-tinyvision/busybox-init-base-files/etc/init.d/S50wifidaemon` with the following content to initialize Wi-Fi and set its mode after the modules are loaded at boot:
 
 ```
 #!/bin/sh
@@ -186,9 +186,9 @@ esac
 exit $?
 ```
 
-#### 配置 WIFI 固件
+#### Configuring Wi-Fi Firmware in Tina
 
-进入 Tina 配置页面，打开如下功能
+Open the Tina configuration menu and enable the following options:
 
 ```
 Allwinner  --->
@@ -204,35 +204,35 @@ Kernel modules  --->
 		<*> kmod-net-aic8800............................... aic8800 support (staging)
 ```
 
-### 测试
+### Testing
 
-上电启动，可以看到 LOG 正常挂载 WIFI
+Power on and boot the board; the kernel log confirms that the Wi-Fi device mounts properly.
 
 ![image-20240115152521341](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115152521341.png)
 
-可以看到正常初始化进程
+The Wi-Fi initialization process starts as expected.
 
 ![image-20240115152554437](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115152554437.png)
 
-## Linux 5.15 内核驱动移植
+## Porting the Driver to Linux 5.15
 
-### Linux 5.15 内核驱动
+### Linux 5.15 Kernel Driver
 
-下载驱动后获得驱动的 `tar.gz` 压缩包
+After downloading the driver, you will obtain a `tar.gz` archive.
 
 ![image-20240115145222134](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115145222134.png)
 
-解压后找到如下驱动与文件夹
+Extract the archive to find the following driver files and directories.
 
 ![image-20240115145406939](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115145406939.png)
 
-由于 Linux 5.15 需要保证内核的主线化，不可将非主线的第三方驱动放置于内核文件夹中，所以将驱动放置于 `bsp` 文件夹中。
+Because Linux 5.15 keeps the core kernel tree close to mainline, out-of-tree third-party drivers should not be placed directly inside the kernel directory. Instead, place the driver inside the `bsp` directory.
 
-进入`bsp`，找到 `bsp/drivers/net/wireless` 文件夹中，新建文件夹`aic8800` 并且把上面的驱动与文件夹放入刚刚创建好的 `aic8800` 中。
+Navigate to `bsp/drivers/net/wireless`, create a new directory named `aic8800`, and place the extracted driver files and directories into `aic8800`.
 
 ![image-20240115161401833](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115161401833.png)
 
-修改 `bsp/drivers/net/wireless/Kconfig` ，增加一行
+Modify `bsp/drivers/net/wireless/Kconfig` and add the following line:
 
 ```c
 source "bsp/drivers/net/wireless/aic8800/Kconfig"
@@ -240,7 +240,7 @@ source "bsp/drivers/net/wireless/aic8800/Kconfig"
 
 ![image-20240115163522102](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115163522102.png)
 
-修改 `bsp/drivers/net/wireless/Makefile` ，增加一行
+Modify `bsp/drivers/net/wireless/Makefile` and add the following line:
 
 ```c
 obj-$(CONFIG_AIC_WLAN_SUPPORT) += aic8800/
@@ -248,7 +248,7 @@ obj-$(CONFIG_AIC_WLAN_SUPPORT) += aic8800/
 
 ![image-20240115145650592](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115145650592.png)
 
-修改 `bsp/drivers/net/wireless/aic8800/Kconfig`，修改为 `bsp` 的索引
+Update `bsp/drivers/net/wireless/aic8800/Kconfig` so its paths reference the `bsp` directory:
 
 ![image-20240115163428151](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115163428151.png)
 
@@ -263,7 +263,7 @@ source "bsp/drivers/net/wireless/aic8800/aic8800_btusb/Kconfig"
 endif
 ```
 
-进入内核配置页，找到并勾选如下选项。
+Open the kernel configuration menu (`menuconfig`) and enable the following options:
 
 ```
 [*] Networking support  --->
@@ -302,7 +302,7 @@ Device Drivers  --->
 		<*> Allwinner Network MAC Addess Manager
 ```
 
-### Linux 5.15 内核设备树
+### Linux 5.15 Device Tree
 
 ```
 &rfkill {
@@ -347,12 +347,12 @@ Device Drivers  --->
 };
 ```
 
-编译时可以看到生成的对应的 ko 模块
+During compilation, you can observe the corresponding `.ko` modules being built.
 
 ![image-20240115164630796](../images/post/2024-01-12-tinyvision-aic8800d80-driver/image-20240115164630796.png)
 
-### 测试
+### Testing
 
-由于 Linux 5.15 不绑定 Tina，所以这里直接使用现成的 `debian rootfs` 来做测试。
+Because Linux 5.15 is not coupled to Tina, a prebuilt `debian rootfs` is used directly for testing here.
 
-使用上面编译出来的内核与ko驱动，并且将固件放置于 rootfs 对应的 `/lib/firmware/` 文件夹中
+Deploy the compiled kernel and `.ko` driver modules above, and place the firmware files into the `/lib/firmware/` directory inside the rootfs.

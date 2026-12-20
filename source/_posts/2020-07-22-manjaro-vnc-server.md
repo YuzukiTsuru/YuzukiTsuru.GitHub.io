@@ -1,29 +1,29 @@
 ---
-title: 'Manjaro VNC服务器搭建'
+title: 'Setting Up a VNC Server on Manjaro'
 tags: [Linux, DevOps]
 date: 2020-07-22 00:00:00
 ---
 
-1. 下载vnc服务器
+1. Install the VNC server
 
 ```bash
 [yuzuki@YuzukiTsuru ~]$ sudo pacman -S tigervnc
 ```
 
-2. 初始化vnc服务器，开机自启
+2. Initialize the VNC server and enable it on boot
 
 ```bash
 [yuzuki@YuzukiTsuru ~]$ vncserver
 [yuzuki@YuzukiTsuru ~]$ sudo systemctl enable vncserver
 ```
 
-3. 修改配置文件
+3. Edit the configuration file
 
 ```bash
 [yuzuki@YuzukiTsuru ~]$ nano /home/yuzuki/.vnc/xstartup
 ```
 
-将以下内容修改为：
+Modify the contents as follows:
 
 ```
 #!/bin/sh
@@ -69,7 +69,7 @@ if [ $OS = 'Linux' ]; then
       ;;
   esac
 fi
-# 这里选择你的桌面环境，其他版本桌面不通用
+# Select your desktop environment here; configurations are not interchangeable across desktop environments
 # xfce:
 startxfce4 &
 # gnome

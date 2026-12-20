@@ -1,1176 +1,1175 @@
 ---
-title: '高考生物笔记'
+title: 'Gaokao Biology Notes'
 tags: [Biology]
 mathjax: true
 fullTable: true
 date: 2020-07-07 00:00:00
 ---
 
-# 分子与细胞
+# Molecules and Cells
 
-## 组成细胞的分子
+## Molecules Composing Cells
 
-### 细胞中的元素和化合物
+### Elements and Compounds in Cells
 
-#### 水
+#### Water
 
-1. 存在形式：
+1. Forms of existence:
 
-- 结合水
-  - 与其他化合物相结合
-  - 细胞结构的重要组成部分
-  - 细胞一旦失去结合水就死亡
-- 自由水
-  - 游离的形式存在，可以自由流动
-  - 良好的溶剂 $\to$ 许多物质都可以溶解在自由水中
-  - 作为反应物参与反应
-    - 光合作用
-    - 呼吸作用
-    - 水解 等
-  - 有利于物质运输
-  - 提供了细胞生活的液体环境
+- Bound water
+  - Combined with other compounds
+  - An important structural component of cells
+  - A cell dies once it loses its bound water
+- Free water
+  - Exists in a free form and can flow freely
+  - A good solvent $\to$ many substances can dissolve in free water
+  - Participates in reactions as a reactant
+    - Photosynthesis
+    - Cellular respiration
+    - Hydrolysis, etc.
+  - Facilitates the transport of substances
+  - Provides a liquid environment for cellular life
 
-2. 相互转化
-   自由水$\to$结合水 : 温度降低 $\to$ 代谢 $\downarrow$
-   结合水$\to$自由水 : 温度升高 $\to$ 代谢 $\uparrow$
+2. Interconversion
+   Free water $\to$ Bound water : Temperature decreases $\to$ Metabolism $\downarrow$
+   Bound water $\to$ Free water : Temperature increases $\to$ Metabolism $\uparrow$
 
-- 同一生物，不同时期体内的含水量不同 : $\frac{自由水}{结合水}$ 的比例不同
-- 不同生物，体内的含水量不同
-- 晒干 $\to$ 自由水
-- 烘干 $\to$ 结合水
+- Within the same organism, water content varies across different developmental stages: the ratio $\frac{\text{Free water}}{\text{Bound water}}$ differs
+- Different organisms have different water content
+- Sun-drying $\to$ removes free water
+- Oven-drying $\to$ removes bound water
 
-3. 考点
-   1. 细胞的衰老
-      - 呼吸减少
-      - 水分减少
-      - 酶活性降低
-      - 色素积累
-      - 物质匀速效率增大
-      - 细胞核体积增大，核膜内折，染色质加深
-   2. 利用水，生成水的生理作用：
-      - 呼吸作用
-      - 光合作用
+3. Key exam points
+   1. Cellular senescence
+      - Decreased respiration
+      - Reduced water content
+      - Decreased enzyme activity
+      - Pigment accumulation
+      - Altered substance transport efficiency (reduced permeability / altered transport)
+      - Enlarged nucleus, infolded nuclear membrane, condensed/darker chromatin
+   2. Physiological processes that consume and produce water:
+      - Cellular respiration
+      - Photosynthesis
 
-#### 无机盐
+#### Inorganic Salts
 
-- 大量元素：$C、H、O、N、P、S、K、Ca、Mg$
-- 微量元素：$Fe、Mn、B、Zn、Mo、Cu$
+- Macroelements: $C, H, O, N, P, S, K, Ca, Mg$
+- Trace elements: $Fe, Mn, B, Zn, Mo, Cu$
 
-1. 在细胞呢主要以离子的形式存在，少数以化合物的形式存在
+1. Exist in cells primarily as ions, and to a lesser extent as compounds
 
-   > 血红蛋白：$C、H、O、N、Fe^{2+}$
+   > Hemoglobin: $C, H, O, N, Fe^{2+}$
    >
-   > 叶绿素：$C、H、O、N、Mg^{2+}$
+   > Chlorophyll: $C, H, O, N, Mg^{2+}$
    >
-   > 甲状腺激素：$C、H、O、I$
-   - 维持细胞和生物的生命活动
-     1. $P$：磷脂，$DNA\ /\ RNA $， $ATP$
+   > Thyroxine: $C, H, O, I$
+   - Maintain vital activities of cells and organisms
+     1. $P$: phospholipids, $DNA\ /\ RNA$, $ATP$
      2. $K^+$
-        - 维持细胞内液压
-        - 维持人的正常心率
+        - Maintains intracellular fluid pressure
+        - Maintains normal heart rate in humans
      3. $Ca$
-        - 缺钙
-          - 青年：抽搐
-          - 老年：骨质疏松
-     4. $Mg$：合成叶绿素
-     5. $Fe$：血红蛋白
-     6. $B$：促成果实生长
-     7. $Zn$：
-        - 促进蛋白质合成
-        - 骨骼生长发育
+        - Calcium deficiency
+          - Youth: muscle spasms (tetany)
+          - Elderly: osteoporosis
+     4. $Mg$: synthesis of chlorophyll
+     5. $Fe$: hemoglobin
+     6. $B$: promotes fruit growth
+     7. $Zn$:
+        - Promotes protein synthesis
+        - Skeletal growth and development
 
-   - 维持细胞的渗透压（$770kPa$）
-     - 细胞外液：$Na^+、Cl^-$
-     - 细胞内液：$K^+$
-       - 生理盐水$0.9\%$
+   - Maintain cellular osmotic pressure ($770kPa$)
+     - Extracellular fluid: $Na^+, Cl^-$
+     - Intracellular fluid: $K^+$
+       - Physiological saline: $0.9\%$
 
-     - 维持酸碱平衡
-       - $HCO_3^{-}、PO_4^{2-}$
+     - Maintain acid-base balance
+       - $HCO_3^{-}, PO_4^{2-}$
 
-   - 影响酶的活性
-     - $Zn^{2+}、Mg^{2-}、Cl^-\ \to$ 酶的活化剂
-     - $Hg、Pb\ \to$ 酶的抑制剂
+   - Affect enzyme activity
+     - $Zn^{2+}, Mg^{2+}, Cl^-\ \to$ enzyme activators
+     - $Hg, Pb\ \to$ enzyme inhibitors
 
-### 化合物的鉴定
+### Identification of Compounds
 
-#### 还原糖的鉴定
+#### Identification of Reducing Sugars
 
-1. 原理：还原糖 + 斐林试剂（50度~65度）水浴加热 $\to$ 砖红色沉淀
+1. Principle: Reducing sugar + Fehling's reagent ($50^\circ\text{C}\sim 65^\circ\text{C}$) water bath heating $\to$ brick-red precipitate
 
-   大多数**单糖**，**二糖**都具有还原性 $\to$ **蔗糖**，**多糖**不具有还原性
+   Most **monosaccharides** and **disaccharides** are reducing $\to$ **sucrose** and **polysaccharides** are non-reducing
 
-2. 斐林试剂：
-   - 使用方法
-   - 混合使用，现配现用
-   - 甲：$0.1g/ml\ NaOH$
-     乙：$0.05g/ml\ CuSO_4$
-   - 反应过程：
+2. Fehling's reagent:
+   - Usage
+   - Mix before use; prepare fresh when needed
+   - Solution A: $0.1g/ml\ NaOH$
+     Solution B: $0.05g/ml\ CuSO_4$
+   - Reaction process:
 
-     > $-OHO + Cu(OH)_2 \to Cu_2O$（砖红色）
+     > $-CHO + Cu(OH)_2 \to Cu_2O$ (brick-red)
 
-#### 蛋白质的鉴定
+#### Identification of Proteins
 
-1. 原理：蛋白质+双缩脲试剂 $\to$ 紫色络合物
-2. 双缩脲试剂：
-   - 使用方法
-   - 先加A液再**滴加**B液
-   - A：$0.1g/ml\ NaOH$
-     B：$0.01g/ml \ CuSO_4$
-   - 检测肽键，**变性仍然能检测**
+1. Principle: Protein + Biuret reagent $\to$ purple complex
+2. Biuret reagent:
+   - Usage
+   - Add Solution A first, then **add Solution B dropwise**
+   - A: $0.1g/ml\ NaOH$
+     B: $0.01g/ml\ CuSO_4$
+   - Detects peptide bonds; **still works after denaturation**
 
-     > $-CO-NH- \ + Cu^{2+} \to $ 紫色
+     > $-CO-NH- \ + Cu^{2+} \to $ purple
 
-     > 碱性环境：
+     > Alkaline environment:
      >
-     > 1. 染液碱性：染色染色体：
-     >    - 龙胆紫溶液
-     >    - 醋酸洋红溶液
-     >    - 改良的苯酚溶液
-     > 2. 双缩脲试剂：检测蛋白质
+     > 1. Alkaline stains for staining chromosomes:
+     >    - Gentian violet solution
+     >    - Acetocarmine solution
+     >    - Modified carbol fuchsin solution
+     > 2. Biuret reagent: detects proteins
 
-#### 脂肪的镜检
+#### Microscopic Examination of Lipids
 
-1. 使用试剂：
-   - 苏丹$3$：橘黄色
-   - 苏丹$4$：红色
+1. Reagents used:
+   - Sudan III: orange-yellow
+   - Sudan IV: red
 
-2. 使用方法：
-   - 显微镜下检验，使用$50\%$的酒精洗去浮色
+2. Usage:
+   - Examine under a microscope; wash away excess dye using $50\%$ alcohol
 
-     > 酒精的使用：
+     > Uses of alcohol:
      >
-     > - $75\%$的酒精（医用酒精）$\to$ 消毒
-     > - 无水乙醇 $\to$ 提取色素
-     >   - 代替：$95\%$ 的酒精$+$除水剂
-     > - $95\%$的酒精$+15\%$的盐酸 $1:1$ 混合 $\to$ 解离液
+     > - $75\%$ alcohol (medical alcohol) $\to$ disinfection
+     > - Anhydrous ethanol $\to$ pigment extraction
+     >   - Substitute: $95\%$ alcohol $+$ dehydrating agent
+     > - $95\%$ alcohol $+ 15\%$ hydrochloric acid mixed at $1:1$ $\to$ maceration (dissociation) solution
 
-   - 无显微镜：用大量染液和样本染色观察
+   - Without a microscope: stain the sample with a large volume of dye and observe directly
 
-### 蛋白质
+### Proteins
 
-#### 组成元素
+#### Constituent Elements
 
-- 都有：$C、H、O$
-- 部分有：$P、S$
-- 不含**金属元素**
+- Always present: $C, H, O, N$
+- Sometimes present: $P, S$
+- Do not contain **metallic elements** (in the amino acid backbone itself)
 
-#### 基本单体：氨基酸
+#### Basic Monomer: Amino Acids
 
-- $R$ 基决定了氨基酸的种类
-- 组成蛋白质的氨基酸有 $20$ 种
-- 根据人体是否可以合成氨基酸分为：
-  - 能合成：非必需氨基酸（$\complement{必须氨基酸}$）
-  - 不能合成：必需氨基酸（8种，婴儿9种）
-- 化学结构：
-  ![化学式](/images/post/2020-07-07-biology-notes-for-exam/化学式.png)
+- The $R$ group determines the type of amino acid
+- There are $20$ types of amino acids that make up proteins
+- Classified according to whether the human body can synthesize them:
+  - Can synthesize: non-essential amino acids ($\complement{\text{essential amino acids}}$)
+  - Cannot synthesize: essential amino acids ($8$ types; $9$ in infants)
+- Chemical structure:
+  ![Chemical formula](/images/post/2020-07-07-biology-notes-for-exam/化学式.png)
 
-#### 合成方法
+#### Synthesis Method
 
-- 脱水缩合：生成$H_2O$
-  - $H$：一部分来自氨基，一部分来自羧基
-  - $O$：来自羧基
-- 结果肽：$-CO-NH-$
-  1. 肽键
-  2. 脱去水分子数 $=$ 肽键数
-  3. 作用：连接肽键中氨基酸与氨基酸
-  4. 双缩脲试剂可以检验
+- Dehydration condensation: produces $H_2O$
+  - $H$: part comes from the amino group, part from the carboxyl group
+  - $O$: comes from the carboxyl group
+- Resulting peptide bond: $-CO-NH-$
+  1. Peptide bond
+  2. Number of water molecules removed $=$ number of peptide bonds
+  3. Function: links amino acids together in a polypeptide chain
+  4. Can be detected by Biuret reagent
 
-#### 相关计算
+#### Related Calculations
 
-- 肽键数 $=$ 脱去的水分子数 $=$ 氨基酸数目 $-$ 肽键数
-- 每条肽链上至少有一个氨基和一个羧基
-- 蛋白质分子由 $M$ 个氨基酸构成，氨基酸的平均相对分子质量为$A$，生成 $N$ 条肽链，蛋白质的相对分子质量：$MA-(M-N)\times 18 $
-  - 若形成环状肽链，脱去的水分子数 $=$ 肽键数
-    > 蛋白质是由两条或两条以上多肽链组成的:
+- Number of peptide bonds $=$ number of water molecules removed $=$ number of amino acids $-$ number of peptide chains
+- Each peptide chain has at least one free amino group and one free carboxyl group
+- For a protein composed of $M$ amino acids with an average relative molecular mass of $A$, forming $N$ peptide chains, the relative molecular mass of the protein is: $MA-(M-N)\times 18$
+  - If a cyclic peptide chain is formed, number of water molecules removed $=$ number of peptide bonds
+    > Proteins are composed of two or more polypeptide chains:
     >
-    > _一条多肽链也可以构成蛋白质。_
+    > _A single polypeptide chain can also constitute a protein._
 
-#### 蛋白质多样性的原因
+#### Reasons for Protein Diversity
 
-- 直接原因
-  1. 组成蛋白质的氨基酸的种类、数目、排列顺序不同
-  2. 空间结构不同
-- 根本原因
-  1. $DNA$ 的碱基序列不同
+- Direct causes
+  1. Differences in the type, number, and sequence of amino acids composing the protein
+  2. Differences in spatial (three-dimensional) structure
+- Fundamental cause
+  1. Differences in the base sequence of $DNA$
 
-- $DNA \to$ 蛋白质多样性 $\to$ 生态系统多样性
-  1. 基因的多样性
-  2. 物种的多样性
-  3. 生态系统的多样性
+- $DNA \to$ Protein diversity $\to$ Ecosystem diversity
+  1. Genetic diversity
+  2. Species diversity
+  3. Ecosystem diversity
 
-#### 蛋白质功能多样性
+#### Functional Diversity of Proteins
 
-1. 构成细胞混合生物体的重要成分：
+1. Important components forming cells and organisms:
 
-- 结构蛋白
-  - 膜蛋白
-  - 血红蛋白
+- Structural proteins
+  - Membrane proteins
+  - Hemoglobin
 
-2. 催化作用，参与生物体各种化学反应的大多数酶（胃蛋白酶）
+2. Catalytic function: most enzymes participating in chemical reactions in organisms (pepsin)
 
-   > 绝大多数酶是蛋白质，少数是$RNA$
+   > The vast majority of enzymes are proteins; a few are $RNA$
 
-3. 信息传递及调节作用（受体，激素类）
+3. Signal transduction and regulation (receptors, peptide hormones)
 
-4. 运输作用
+4. Transport function
 
-- 不是蛋白质：
-  - $tRNA$ 在在细胞质中将氨基酸运送到核糖体
-  - 囊泡
-- 蛋白质：
-  - 血红蛋白
-  - 载体蛋白
+- Not proteins:
+  - $tRNA$ transports amino acids to ribosomes in the cytoplasm
+  - Vesicles
+- Proteins:
+  - Hemoglobin
+  - Carrier proteins
 
-5. 免疫作用
+5. Immune function
 
-- 所有的抗体都是蛋白质
+- All antibodies are proteins
 
-- 淋巴因子
+- Lymphokines
 
-- 溶菌酶
+- Lysozyme
 
-- 变性：_高中阶段_ 指蛋白质的空间结构遭到破坏
-  1. 重金属会使蛋白质瞬间失活
-  2. 高温破坏蛋白质的空间结构，使其发生不可逆性失活
-  3. 过酸、过碱使蛋白质失活
-  4. > 低温不会导致蛋白质变性失活
-  5. > 盐析不会导致蛋白质变性失活
+- Denaturation: _At the high school level_, refers to the disruption of a protein's spatial structure
+  1. Heavy metals instantaneously inactivate proteins
+  2. High temperature disrupts the spatial structure of proteins, causing irreversible inactivation
+  3. Excessive acidity or alkalinity inactivates proteins
+  4. > Low temperature does not cause protein denaturation or inactivation
+  5. > Salting-out does not cause protein denaturation or inactivation
 
-- 水解：让蛋白质水解为其单体 $:\to$ 作用点：肽键
+- Hydrolysis: breaks proteins down into their monomers $\to$ site of action: peptide bonds
 
-### 核酸-遗传信息的携带者
+### Nucleic Acids — Carriers of Genetic Information
 
-#### 基本组成单位：核苷酸
+#### Basic Building Block: Nucleotide
 
-![核苷酸](/images/post/2020-07-07-biology-notes-for-exam/核苷酸.jpg)
+![Nucleotide](/images/post/2020-07-07-biology-notes-for-exam/核苷酸.jpg)
 
-- 组成元素：$C、H、O、N、P$
-- 分类：
-  - 脱氧核糖核苷酸
-    ![脱氧核糖核苷酸](/images/post/2020-07-07-biology-notes-for-exam/脱氧核苷酸.jpg)
-    - 含氮碱基：
-      - $A$：$\text{Adenine}$ 腺嘌呤
-      - $G$：$\text{Guanine}$ 鸟嘌呤
-      - $C$：$\text{Cytosine}$ 胞嘧啶
-      - $T$：$\text{Thymine}$ 胸腺嘧啶
+- Constituent elements: $C, H, O, N, P$
+- Classification:
+  - Deoxyribonucleotides
+    ![Deoxyribonucleotide](/images/post/2020-07-07-biology-notes-for-exam/脱氧核苷酸.jpg)
+    - Nitrogenous bases:
+      - $A$: $\text{Adenine}$
+      - $G$: $\text{Guanine}$
+      - $C$: $\text{Cytosine}$
+      - $T$: $\text{Thymine}$
 
-  - 核糖核苷酸
-    ![核苷酸](/images/post/2020-07-07-biology-notes-for-exam/核苷酸.jpg)
-    - 含氮碱基：
-      - $A$：$\text{Adenine}$ 腺嘌呤
-      - $G$：$\text{Guanine}$ 鸟嘌呤
-      - $C$：$\text{Cytosine}$ 胞嘧啶
-      - $U$：$\text{Uracil}$ 尿嘧啶
+  - Ribonucleotides
+    ![Nucleotide](/images/post/2020-07-07-biology-notes-for-exam/核苷酸.jpg)
+    - Nitrogenous bases:
+      - $A$: $\text{Adenine}$
+      - $G$: $\text{Guanine}$
+      - $C$: $\text{Cytosine}$
+      - $U$: $\text{Uracil}$
 
-- 数量关系
-  - 核苷酸数 $=$ 五碳糖数 $=$ 含$\text{N}$碱基数 $=$ 磷酸分子数 $=$ $\text{P}$原子数
+- Quantitative relationships
+  - Number of nucleotides $=$ number of pentoses $=$ number of nitrogenous bases ($\text{N}$) $=$ number of phosphate molecules $=$ number of $\text{P}$ atoms
 
-- $DNA、RNA$ 单链
-  - 使用$DNA$聚合酶进行催化
-  - 使用 _磷酸二酯键_ 连接
+- Single-stranded $DNA$ / $RNA$
+  - Catalyzed by $DNA$ polymerase (or $RNA$ polymerase for $RNA$)
+  - Linked by _phosphodiester bonds_
 
-- $DNA$ 双链
-  - $A = T$ （$\text{H}$键）
-  - $C \equiv G$ （$\text{H}$键）
-  - 磷酸基团和五碳糖排列在外侧构成了$DNA$的基本骨架
+- Double-stranded $DNA$
+  - $A = T$ ($\text{H}$ bonds)
+  - $C \equiv G$ ($\text{H}$ bonds)
+  - Phosphate groups and pentoses are arranged on the outside, forming the basic backbone of $DNA$
 
-- 相关酶
-  - $DNA$ 聚合酶：合成磷酸二酯键
-  - $DNA$ 解旋酶：破坏含$N$碱基中的$H$键
-  - $DNA、RNA$ 的区别
+- Related enzymes
+  - $DNA$ polymerase: synthesizes phosphodiester bonds
+  - $DNA$ helicase: breaks $\text{H}$ bonds between nitrogenous bases
+  - Differences between $DNA$ and $RNA$
 
-- 含有的核糖种类不同
-  - 含氮碱基不同
-  - $DNA$ 双链，$RNA$ 单链
+- Different types of pentose sugar
+  - Different nitrogenous bases
+  - $DNA$ is double-stranded; $RNA$ is single-stranded
 
-- 磷酸的水解
-  - 核酸 $\leftrightarrow$ 核苷酸 $\leftrightarrow$ 磷脂、碱基、五碳糖
-  - $RNA$ $\leftrightarrow$ 核糖核苷酸 $\leftrightarrow$ 磷酸、$A、G、C、U$、核糖
-  - $DNA$ $\leftrightarrow$ 脱氧核糖核苷酸 $\leftrightarrow$ 磷酸、$A、 G、C、T$、核糖
+- Hydrolysis of nucleic acids
+  - Nucleic acid $\leftrightarrow$ Nucleotide $\leftrightarrow$ Phosphate, nitrogenous base, pentose
+  - $RNA$ $\leftrightarrow$ Ribonucleotide $\leftrightarrow$ Phosphate, $A, G, C, U$, ribose
+  - $DNA$ $\leftrightarrow$ Deoxyribonucleotide $\leftrightarrow$ Phosphate, $A, G, C, T$, deoxyribose
 
-- 不同生物中的核酸，核苷酸和碱基种类数量
+- Types and counts of nucleic acids, nucleotides, and bases in different organisms
 
-| 生物种类               | 五碳糖 | 含氮碱基 | 核苷酸 | 核酸 | 遗传物质 | 实例                                     |
-| ---------------------- | ------ | -------- | ------ | ---- | -------- | ---------------------------------------- |
-| 细胞生物（真核、原核） | 2      | 5        | 8      | 2    | $DNA$    | 人、植物、真菌                           |
-| $DNA$ 病毒             | 1      | 4        | 4      | 1    | $DNA$    | 肝炎病毒<br/>$T_2$噬菌体                 |
-| $RNA$ 病毒             | 1      | 4        | 4      | 1    | $RNA$    | $HIV、SARS$ $nCoV-2019$<br/>烟草花叶病毒 |
+| Organism Type                   | Pentoses | Nitrogenous Bases | Nucleotides | Nucleic Acids | Genetic Material | Examples                                         |
+| ------------------------------- | -------- | ----------------- | ----------- | ------------- | ---------------- | ------------------------------------------------ |
+| Cellular organisms (euk./prok.) | 2        | 5                 | 8           | 2             | $DNA$            | Humans, plants, fungi                            |
+| $DNA$ viruses                   | 1        | 4                 | 4           | 1             | $DNA$            | Hepatitis virus<br/>$T_2$ bacteriophage          |
+| $RNA$ viruses                   | 1        | 4                 | 4           | 1             | $RNA$            | $HIV, SARS$ $nCoV-2019$<br/>Tobacco mosaic virus |
 
-### 脂质
+### Lipids
 
-#### 磷脂
+#### Phospholipids
 
-- $C、H、O、N、P$
-- 构成生物膜 $\to$ 形成磷脂双分子层，形成细胞膜的基本支架
+- $C, H, O, N, P$
+- Constitute biological membranes $\to$ form the phospholipid bilayer, the basic scaffold of the cell membrane
 
-#### 脂肪
+#### Fats (Triglycerides)
 
-- 构成单体：甘油、脂肪酸
-- 作用
-  - 良好的储能物质
-  - 保温、减压
+- Constituent monomers: glycerol, fatty acids
+- Functions
+  - Good energy-storage molecules
+  - Thermal insulation and cushioning
 
-#### 类固醇
+#### Steroids
 
-- 胆固醇
-  - 构成动物细胞膜的成分
-  - 参与血液中脂质的运输
-- 性激素
-  - 促进生殖器官发育
-  - 促进生殖细胞的形成
-- 维生素$\text{D}$ （$Vitamin\ D$）
-  - 促进肠道对 $P、Ca$ 的吸收
+- Cholesterol
+  - Component of animal cell membranes
+  - Participates in lipid transport in blood
+- Sex hormones
+  - Promote development of reproductive organs
+  - Promote formation of reproductive cells
+- Vitamin $\text{D}$ ($Vitamin\ D$)
+  - Promotes intestinal absorption of $P$ and $Ca$
 
-### 观察$DNA$和$RNA$在细胞中的分布
+### Observing the Distribution of $DNA$ and $RNA$ in Cells
 
-#### 染色剂
+#### Stains
 
-- $DNA\ + $ 甲基绿 $\to$ 绿色 $\to$ **主要**分布在细胞核
-- $RNA\ + $ 吡罗红 $\to$ 红色 $\to$ **主要**分布在细胞质
+- $DNA\ + $ methyl green $\to$ green $\to$ **mainly** distributed in the nucleus
+- $RNA\ + $ pyronin $\to$ red $\to$ **mainly** distributed in the cytoplasm
 
-#### 材料
+#### Materials
 
-- 人的口腔上皮细胞 / 洋葱内表皮细胞
-- $8\%$的盐酸
-  - 改变细胞膜的通透性，加速染色剂进入细胞
-  - 使染色质中的$DNA$和蛋白质分开，有利于$DNA$染色
-    > $15\%$的盐酸与$95\%$的酒精混合作为解离液
-    > 用到盐酸后的细胞都是死细胞，后续不会发生动态变化
+- Human oral epithelial cells / onion inner epidermal cells
+- $8\%$ hydrochloric acid
+  - Alters cell membrane permeability, accelerating stain entry into cells
+  - Separates $DNA$ from proteins in chromatin, facilitating $DNA$ staining
+    > $15\%$ hydrochloric acid mixed with $95\%$ alcohol serves as a maceration solution
+    > Cells treated with hydrochloric acid are dead cells; no dynamic changes occur afterwards
 
-#### 方法步骤
+#### Procedure
 
-1. 制片：取样（动物细胞使用$0.9\%$的$NaCl$溶液）
-2. 水解
-3. 冲洗：缓水冲洗
-4. 染色：甲基绿、吡罗红混合使用，现配现用。
+1. Slide preparation: sampling (use $0.9\%\ NaCl$ solution for animal cells)
+2. Hydrolysis
+3. Rinsing: rinse gently with slow-running water
+4. Staining: methyl green and pyronin are mixed and prepared fresh before use.
 
-## 细胞的基本结构
+## Basic Structure of the Cell
 
 ![See the source image](/images/post/2020-07-07-biology-notes-for-exam/动植物细胞.png)
 
-### 细胞膜
+### Cell Membrane
 
-![细胞膜](/images/post/2020-07-07-biology-notes-for-exam/细胞膜.jpg)
+![Cell membrane](/images/post/2020-07-07-biology-notes-for-exam/细胞膜.jpg)
 
-- 组成元素：$C、H、O、N、P$
+- Constituent elements: $C, H, O, N, P$
 
-- 成分
-  1. 脂质（$\approx 50\%$）：
-     - 磷脂：$a、c$
-       - 组成磷脂双分子层 $\to$ 细胞膜的基本支架
-       - $a$：疏水尾
-       - $c$：亲水头
-     - 胆固醇：
-       - 动物细胞特有，参与脂质运输
-  2. 蛋白质（$\approx 40\%$）：$b、d、e$
-     - 形式：
-       - 贯穿，潜入内部，镶在表面
-     - 蛋白质种类和数量决定了细胞膜的复杂度
-     - 蛋白质的种类和数量越多，细胞膜功能就越复杂
-  3. 糖类（$\approx 10\%$）
-     - 单糖（葡萄糖）
-     - 与蛋白质（脂质）形成糖蛋白参与细胞间识别作用（糖蛋白：单糖）
+- Components
+  1. Lipids ($\approx 50\%$):
+     - Phospholipids: $a, c$
+       - Form the phospholipid bilayer $\to$ basic scaffold of the cell membrane
+       - $a$: hydrophobic tail
+       - $c$: hydrophilic head
+     - Cholesterol:
+       - Unique to animal cells; participates in lipid transport
+  2. Proteins ($\approx 40\%$): $b, d, e$
+     - Forms:
+       - Spanning across, embedded inside, or attached to the surface
+     - The variety and abundance of proteins determine the complexity of cell membrane function
+     - The more diverse and abundant the proteins, the more complex the membrane functions
+  3. Carbohydrates ($\approx 10\%$)
+     - Monosaccharides (glucose)
+     - Combine with proteins (or lipids) to form glycoproteins involved in cell-to-cell recognition (glycoproteins: monosaccharides)
 
-- 细胞膜的特点：
-  - 结构特点：具有一定的流动性
-    - 原因：构成细胞膜的磷脂分子和绝大多数蛋白质可以运动的
+- Characteristics of the cell membrane:
+  - Structural characteristic: exhibits fluidity
+    - Reason: phospholipid molecules and most proteins composing the membrane can move
 
-  - 证明实验：
-    - 名字：人鼠细胞膜融合实验
-    - 方法：荧光素标记法
-    - 结论：细胞膜具有一定的流动性
-    - 如何制备细胞膜
-      - 哺乳动物成熟的红细胞
-        - 哺乳动物成熟的红细胞没有细胞核与细胞器
-        - 操作方法：差速离心
-  - 生理特点
-    - 具有选择透过性
-    - 根本原因：基因的选择性表达
-    - 直接原因：蛋白质的种类和数量
-  - 功能
-    1. 边界，为细胞的生命活动提供相对稳定的内部环境
-    2. 控制物质进出细胞：物质的跨膜运输
-    3. 生物功能：激素作用、酶促反应、细胞识别、电子传递等
-    4. 细胞间的信息交流
-    - 糖蛋白
-  5. 物质转运功能：细胞与周围环境之间的物质交换，是通过细胞膜的转运功能实现的
+  - Supporting experiment:
+    - Name: Human-mouse cell membrane fusion experiment
+    - Method: Fluorescent dye labeling
+    - Conclusion: The cell membrane exhibits fluidity
+    - How to prepare cell membranes
+      - Mature mammalian red blood cells
+        - Mature mammalian red blood cells lack a nucleus and organelles
+        - Method: differential centrifugation
+  - Physiological characteristic
+    - Selective permeability
+    - Fundamental cause: selective gene expression
+    - Direct cause: types and abundance of membrane proteins
+  - Functions
+    1. Boundary: provides a relatively stable internal environment for cellular life activities
+    2. Controls entry and exit of substances: transmembrane transport
+    3. Biological functions: hormone action, enzymatic reactions, cell recognition, electron transport, etc.
+    4. Intercellular information exchange
+    - Glycoproteins
+  5. Substance transport function: exchange of materials between the cell and its surrounding environment is achieved through membrane transport
 
-- 细胞间信息传递的方式：
-  - 通过化学物质传递（激素，神经递质，$\ce{CO2}$）等物质通过血液识别作用到靶细胞
-  - 通过直接接触传递信息
-    - 精子与卵细胞的结合
-    - 效应$T$细胞与靶细胞结合
-  - 高等植物之间的胞间连丝
+- Modes of intercellular information transfer:
+  - Via chemical messengers (hormones, neurotransmitters, $\ce{CO2}$) transported through blood to act on target cells
+  - Via direct cell-to-cell contact
+    - Fusion of sperm and egg cell
+    - Binding of effector $T$ cells to target cells
+  - Plasmodesmata between higher plant cells
 
-    > 胞间连丝传递信息
+    > Plasmodesmata transmit signals
 
-### 细胞壁
+### Cell Wall
 
-- 动物细胞没有细胞壁
-- 高等植物细胞 $\to$ 纤维素和果胶组成（用纤维素酶和果胶酶去除 _酶解法_）
-  - 对细胞有保护作用
-  - 生理特性：全透性
-- 原核生物：
-  - 成分：肽聚糖
-  - 支原体没有细胞壁
-- 真菌：
-  - 成分：几丁质
+- Animal cells lack a cell wall
+- Higher plant cells $\to$ composed of cellulose and pectin (removed using cellulase and pectinase — _enzymatic digestion_)
+  - Protects and supports the cell
+  - Physiological property: fully permeable
+- Prokaryotes:
+  - Component: peptidoglycan
+  - Mycoplasma lacks a cell wall
+- Fungi:
+  - Component: chitin
 
-### 细胞器
+### Organelles
 
-- 分离细胞器：
-  - 差速离心法
+- Separation of organelles:
+  - Differential centrifugation
 
-#### 线粒体
+#### Mitochondria
 
 <img src="/images/post/2020-07-07-biology-notes-for-exam/线粒体.png" alt="See the source image" style="zoom:13%;" />
 
-- 双层膜结构 $\to$ 内膜存在有关**有氧呼吸**的酶
-- 内膜有脊 $\to$ 增大膜面积
-- 功能：有氧呼吸的主要场所
-- 成分：呼吸酶，少量的$DNA、RNA$
-- 有氧呼吸的过程：
-  1. 第一阶段：细胞质基质：
-     $\ce{C6H12O6}\to 丙酮酸 + [H] + 少量能量$
-  2. 第二阶段：线粒体基质
-     $\ce{丙酮酸+H2O}\to \ce{CO2} + [H] + 少量能量$
-  3. 第三阶段：线粒体内膜
-     $[H] + \ce{O2} \to \ce{H2O} + 大量能量$
+- Double-membrane structure $\to$ inner membrane contains enzymes for **aerobic respiration**
+- Inner membrane folds into cristae $\to$ increases membrane surface area
+- Function: primary site of aerobic respiration
+- Components: respiratory enzymes, small amounts of $DNA$ and $RNA$
+- Process of aerobic respiration:
+  1. Stage 1 (cytoplasmic matrix / cytosol):
+     $\ce{C6H12O6}\to \text{pyruvate} + [H] + \text{small amount of energy}$
+  2. Stage 2 (mitochondrial matrix):
+     $\text{pyruvate} + \ce{H2O} \to \ce{CO2} + [H] + \text{small amount of energy}$
+  3. Stage 3 (inner mitochondrial membrane):
+     $[H] + \ce{O2} \to \ce{H2O} + \text{large amount of energy}$
 
-#### 叶绿体
+#### Chloroplasts
 
 <img src="/images/post/2020-07-07-biology-notes-for-exam/叶绿体.png" alt="See the source image" style="zoom:13%;" />
 
-- 双层膜结构：
-  - 基粒（类囊体堆叠而成）
-  - 基质
-- 功能：**绿色植物**光合作用进行的场所
+- Double-membrane structure:
+  - Grana (formed by stacked thylakoids)
+  - Stroma
+- Function: site of photosynthesis in **green plants**
 
-- 成分：光合色素，光合酶，少量$DNA、RNA \to$ ($DNA$相关复制和表达)
+- Components: photosynthetic pigments, photosynthetic enzymes, small amounts of $DNA$ and $RNA$ $\to$ ($DNA$-related replication and expression)
 
-- 增大膜面积，堆积基粒
+- Increases membrane surface area by stacking grana
 
-- 光合作用：
+- Photosynthesis:
 
-  ![光合作用](/images/post/2020-07-07-biology-notes-for-exam/光合作用.png)
-  - 光反应：叶绿体内囊体薄膜
-  - 暗反应：叶绿体基质
+  ![Photosynthesis](/images/post/2020-07-07-biology-notes-for-exam/光合作用.png)
+  - Light reactions: thylakoid membrane of chloroplasts
+  - Dark reactions (Calvin cycle): chloroplast stroma
 
-#### 内质网
+#### Endoplasmic Reticulum (ER)
 
 <img src="/images/post/2020-07-07-biology-notes-for-exam/内质网.png" alt="Credit: Encyclopaedia Britannica/UIG/Getty Images" style="zoom:53%;" />
 
-- 由膜构成的网状结构 $\to$ 单层膜
-- 分类：
-  - 粗面内质网
-    - 分布着许多核糖体，主要合成蛋白质
-  - 光面内质网
-    - 主要合成脂质
-- 增大膜面积：脊
+- Network structure composed of membranes $\to$ single membrane
+- Classification:
+  - Rough endoplasmic reticulum
+    - Studded with many ribosomes; primarily synthesizes proteins
+  - Smooth endoplasmic reticulum
+    - Primarily synthesizes lipids
+- Increases membrane surface area through folded membranes
 
-#### 高尔基体
+#### Golgi Apparatus
 
 <img src="/images/post/2020-07-07-biology-notes-for-exam/高尔基体.png" alt="See the source image" style="zoom:33%;" />
 
-- 由**蛋白质**构成的囊状结构 $\to$ 单层膜
+- Sac-like membrane structure $\to$ single membrane
 
-- 主要是对来自内质网的蛋白质进行加工，分类，包装，修饰（**没有合成**）
-- 对于植物细胞，在有丝分裂末期与细胞壁形成有关
+- Primarily processes, sorts, packages, and modifies proteins from the endoplasmic reticulum (**does not synthesize them**)
+- In plant cells, involved in cell wall formation during telophase of mitosis
 
-#### 溶酶体
+#### Lysosomes
 
 <img src="/images/post/2020-07-07-biology-notes-for-exam/溶酶体.png" alt="See the source image" style="zoom:33%;" />
 
-- 细胞的“酶仓库”和“消化车间”
-- 结构：单层膜 $\to$ 来源于高尔基体，内质网形成的囊泡
-- 成分：许多水解酶（蛋白酶，溶菌酶等）
-- 功能：
-  - 消化作用：
-    - 消化细胞的营养物质，病毒，细菌
-  - 自体吞噬：
-    - 能够分解细胞内衰老，损伤等细胞器
-  - 细胞自溶：
-    - 溶酶体膜破裂，整个细胞被溶酶体释放的水解酶消化
-- 细胞中的溶酶体与细胞凋亡有直接关系
-- 动物细胞中的溶酶体在免疫调节中发挥作用
-- 硅肺病也跟溶酶体有关
+- The "enzyme warehouse" and "digestive workshop" of the cell
+- Structure: single membrane $\to$ derived from vesicles budded off the Golgi apparatus and endoplasmic reticulum
+- Components: numerous hydrolytic enzymes (proteases, lysozyme, etc.)
+- Functions:
+  - Digestion:
+    - Digests nutrients, viruses, and bacteria engulfed by the cell
+  - Autophagy:
+    - Breaks down aged or damaged organelles within the cell
+  - Autolysis:
+    - Lysosomal membrane ruptures and hydrolytic enzymes digest the entire cell
+- Lysosomes are directly involved in apoptosis
+- Lysosomes in animal cells play a role in immune regulation
+- Silicosis is also associated with lysosomes
 
-#### 液泡
+#### Vacuoles
 
 <img src="/images/post/2020-07-07-biology-notes-for-exam/液泡.png" alt="See the source image" style="zoom:33%;" />
 
-- 液泡：植物细胞中的“水源”和“营养库”
-- 结构
-  - 单层膜结构
-  - 水分，无机盐，糖类，色素，蛋白质
-- 功能
-  - 调节细胞内的环境，保持渗透压和膨胀状态
-  - 提高了植物抗寒和抗旱的能力
-- > 注：根尖分生区细胞没有液泡
+- Vacuole: the "water reservoir" and "nutrient storehouse" in plant cells
+- Structure
+  - Single-membrane structure
+  - Contains water, inorganic salts, sugars, pigments, and proteins
+- Functions
+  - Regulates the intracellular environment, maintaining osmotic pressure and turgor
+  - Enhances cold and drought resistance in plants
+- > Note: Root tip meristematic cells lack central vacuoles
 
-  | 色素   | 溶解性 | 提取方法 | 类型         |
-  | ------ | ------ | -------- | ------------ |
-  | 叶绿体 | 脂溶性 | 无水乙醇 | 光合色素     |
-  | 液泡   | 水溶性 | 水溶     | 主要是花青素 |
+  | Pigment Location | Solubility    | Extraction Method  | Type                    |
+  | ---------------- | ------------- | ------------------ | ----------------------- |
+  | Chloroplast      | Lipid-soluble | Anhydrous ethanol  | Photosynthetic pigments |
+  | Vacuole          | Water-soluble | Aqueous extraction | Mainly anthocyanins     |
 
-#### 核糖体
+#### Ribosomes
 
 <img src="/images/post/2020-07-07-biology-notes-for-exam/核糖体.png" alt="See the source image" style="zoom:23%;" />
 
-- 功能：生产蛋白质的机器
-- 细胞合成蛋白质的场所
-- 组成
-  - 蛋白质
+- Function: machinery for producing proteins
+- Site of protein synthesis in the cell
+- Composition
+  - Proteins
   - $rRNA$
-- 分类：
-  - 固着的核糖体 $\to$ 附着在内质网
-  - 游离的核糖体 $\to$ 游离在细胞质基质
-- 分布：
-  - 分布在细胞质基质内，内质网，线粒体，叶绿体
+- Classification:
+  - Bound ribosomes $\to$ attached to the endoplasmic reticulum
+  - Free ribosomes $\to$ free in the cytoplasmic matrix
+- Distribution:
+  - Cytoplasmic matrix, endoplasmic reticulum, mitochondria, chloroplasts
 
-#### 中心体
+#### Centrosome
 
 <img src="/images/post/2020-07-07-biology-notes-for-exam/中心体.png" alt="See the source image" style="zoom:23%;" />
 
-- 无膜结构
-- 结构：有两个互相垂直的圆柱形物质组成
-- 存在：动物细胞和某些低等植物细胞
-- 功能：在有丝分裂过程中发射星射线形成纺锤体
+- Non-membranous structure
+- Structure: composed of two mutually perpendicular cylindrical centrioles
+- Presence: animal cells and certain lower plant cells
+- Function: radiates astral rays to form the mitotic spindle during mitosis
 
-| 功能                   | 细胞器                                   |
-| ---------------------- | ---------------------------------------- |
-| 含色素                 | 叶绿体，液泡                             |
-| 能进行能量转换         | 叶绿体，线粒体                           |
-| 含有遗传物质           | 叶绿体，线粒体                           |
-| 含有$RNA$              | 叶绿体，线粒体，核糖体                   |
-| 能进行碱基配对（翻译） | 叶绿体，线粒体，核糖体                   |
-| 能够复制（转录）       | 叶绿体，线粒体，中心体                   |
-| 能够产生水             | 叶绿体，线粒体，核糖体，内质网，高尔基体 |
-| 能利用水               | 线粒体，溶酶体                           |
+| Function                            | Organelles                                                 |
+| ----------------------------------- | ---------------------------------------------------------- |
+| Contains pigments                   | Chloroplasts, vacuoles                                     |
+| Performs energy conversion          | Chloroplasts, mitochondria                                 |
+| Contains genetic material           | Chloroplasts, mitochondria                                 |
+| Contains $RNA$                      | Chloroplasts, mitochondria, ribosomes                      |
+| Performs base pairing (translation) | Chloroplasts, mitochondria, ribosomes                      |
+| Capable of replication              | Chloroplasts, mitochondria, centrosomes                    |
+| Produces water                      | Chloroplasts, mitochondria, ribosomes, ER, Golgi apparatus |
+| Consumes water                      | Mitochondria, lysosomes                                    |
 
-### 细胞器之间的协调合作：分泌蛋白的分工合作
+### Coordination Among Organelles: Division of Labor in Secretory Proteins
 
-![image-20200228082801570](/images/post/2020-07-07-biology-notes-for-exam/细胞器之间的合作.png)
+![Organelle cooperation](/images/post/2020-07-07-biology-notes-for-exam/细胞器之间的合作.png)
 
-- 分泌蛋白的种类
-  - 消化酶，溶酶体，抗体，淋巴因子
+- Types of secretory proteins
+  - Digestive enzymes, antibodies, protein hormones, lymphokines
 
-- 分泌蛋白产生经过
-  - 细胞结构
-    1. 核糖体
-    2. 内质网
-    3. 高尔基体
-  - 细胞器 4. 细胞器
+- Pathway of secretory protein production
+  - Cellular structures
+    1. Ribosome
+    2. Endoplasmic reticulum
+    3. Golgi apparatus
+    4. Cell membrane
 
-- 含量的变化：
-  - 内质网：面积有所减少
-  - 高尔基体（先增加后减少），基本保持不变
-  - 细胞膜：面积有所增加
+- Changes in membrane surface area:
+  - Endoplasmic reticulum: surface area decreases
+  - Golgi apparatus: increases first and then decreases, remaining roughly unchanged overall
+  - Cell membrane: surface area increases
 
-- 分泌蛋白的分泌：
-  - 胞吐
-    - 体现了细胞膜的流动性
+- Secretion of secretory proteins:
+  - Exocytosis
+    - Demonstrates the fluidity of the cell membrane
 
-  - 实验方法：
-    - 同位素标记法
-  - 扩展：内质网上合成的蛋白质
-    - 溶酶体酶
-    - 分泌蛋白
-    - 膜蛋白
+  - Experimental method:
+    - Isotope labeling
+  - Extension: proteins synthesized on ER-bound ribosomes
+    - Lysosomal enzymes
+    - Secretory proteins
+    - Membrane proteins
 
-### 生物膜
+### Biological Membranes
 
-- 细胞中的各种膜统称生物膜
-  - 细胞膜
-  - 细胞器膜
-  - 核膜
-- 生物膜系统
-  - 细胞中的生物膜共同构成生物膜系统，生物膜系统为**真核细胞**特有
-  - 线粒体脊膜，囊泡膜，内囊体膜都是生物膜
-  - 真核细胞的核糖体，中心体没有生物膜结构
-  - 人体黏膜不是生物膜
-- 生物膜的化学成分：
-  - 各种生物膜的化学成分相似
-    - 脂质
-    - 蛋白质
-    - 糖类
-  - 不同的生物膜，组成成分的**含量**有差异
-  - 蛋白质在细胞膜上的含量少于细胞器膜
-- 生物膜在结构上的联系
-  - 直接联系
-    ![截屏2020-02-28上午9.01.53](/images/post/2020-07-07-biology-notes-for-exam/生物膜直接联系.png)
-  - 间接联系
-    ![image-20200228090041834](/images/post/2020-07-07-biology-notes-for-exam/生物膜间接作用.png)
-- 生物膜系统的作用
-  - 细胞膜作用：屏障作用，物质运输，能量交换
-  - 附着大量的酶，是许多生化反应的重要场所
-  - 具有分割作用
+- All membranes within a cell are collectively called biological membranes
+  - Cell membrane
+  - Organelle membranes
+  - Nuclear membrane
+- Biomembrane system
+  - All biological membranes in a cell together form the biomembrane system, which is unique to **eukaryotic cells**
+  - Mitochondrial cristae membrane, vesicle membranes, and thylakoid membranes are all biological membranes
+  - Ribosomes and centrosomes in eukaryotic cells lack biological membrane structures
+  - Human mucous membranes are not biological membranes
+- Chemical composition of biological membranes:
+  - Different biological membranes share similar chemical components
+    - Lipids
+    - Proteins
+    - Carbohydrates
+  - The **proportions** of these components vary among different biological membranes
+  - Protein content in the cell membrane is lower than in certain organelle membranes (e.g., inner mitochondrial membrane)
+- Structural connections among biological membranes
+  - Direct connection
+    ![Direct connection of biological membranes](/images/post/2020-07-07-biology-notes-for-exam/生物膜直接联系.png)
+  - Indirect connection
+    ![Indirect connection of biological membranes](/images/post/2020-07-07-biology-notes-for-exam/生物膜间接作用.png)
+- Functions of the biomembrane system
+  - Cell membrane role: barrier function, substance transport, energy exchange
+  - Provides attachment sites for numerous enzymes, serving as important sites for biochemical reactions
+  - Compartmentalization
 
-### 细胞核：系统的控制中心
+### Nucleus: Control Center of the Cell
 
 <img src="/images/post/2020-07-07-biology-notes-for-exam/细胞核.png" alt="See the source image" style="zoom:23%;" />
 
-- 结构：
-  - 核膜（$Nuclear\ Envelop$）
-    - 核膜存在于细胞间期，细胞有丝分裂过程中会周期性消失和重建
-    - 双层膜
-      - 外膜与内质网相连，附着有核糖体
-    - 上面有核孔
-  - 核孔($Nuclear\ Pore$)：
-    - 核 - 质之间的大分子交换
-    - 选择透过性
-  - 核仁（$Nucleolus$）
-    - 核仁存在于细胞间期，细胞有丝分裂过程中会周期性消失和重建
-    - 与$rRNA$的合成以及核糖体的形成有关
-  - 染色质（$Chromatin$）
-    - 成分：$DNA$ 蛋白质构成
-    - 遇到碱性染料容易染成深色
-    - 是$DNA$的主要载体
-- 细胞新陈代谢越旺盛
-  - 核体积增大
-  - 核孔增多
+- Structure:
+  - Nuclear envelope ($Nuclear\ Envelop$)
+    - Present during interphase; periodically disappears and reforms during mitosis
+    - Double membrane
+      - Outer membrane is continuous with the endoplasmic reticulum and studded with ribosomes
+    - Contains nuclear pores
+  - Nuclear pore ($Nuclear\ Pore$):
+    - Exchange of macromolecules between nucleus and cytoplasm
+    - Selective permeability
+  - Nucleolus ($Nucleolus$)
+    - Present during interphase; periodically disappears and reforms during mitosis
+    - Involved in $rRNA$ synthesis and ribosome formation
+  - Chromatin ($Chromatin$)
+    - Composition: $DNA$ and proteins
+    - Easily stained dark by alkaline dyes
+    - Main carrier of $DNA$
+- The more vigorous the cellular metabolism:
+  - Nuclear volume increases
+  - Number of nuclear pores increases
 
-## 细胞的物质输入和输出
+## Transport of Substances Into and Out of Cells
 
-- 渗透作用
-  - 具有半透膜
-    - 生物性半透膜
-    - 物理性半透膜
-  - 膜两侧具有浓度差
-- 动物细胞的失水和吸水
-  - 发生在：细胞质基质
-    - $C_外 > C_内$ ；细胞失水
-    - $C_外 < C_内$ ；细胞吸水
-    - $C_外 = C_内$ ；细胞吸水失水动态平衡
-- 植物细胞的失水和吸水
-  - 发生在：液泡
-    - $C_外 > C_内$ ；细胞失水
-    - $C_外 < C_内$ ；细胞吸水
-    - $C_外 = C_内$ ；细胞吸水失水动态平衡
-  - 植物细胞特点：
-    - 细胞壁：全透性
-    - 原生质层：相当于一层半透膜
-      - 细胞膜
-      - 细胞质
-      - 液泡膜
-    - 植物细胞发生质壁分离的条件：具有成熟的大液泡
-- 低渗溶液：
-  - 外界溶液浓度 $<$ 细胞质浓度
-  - 细胞吸水
-  - 动物细胞吸水胀破
-- 高渗溶液：
-  - 外界溶液浓度 $>$ 细胞质浓度
-  - 细胞失水
-  - $1.8\%$ 的 $\ce{NaCl}$ 溶液治疗水中毒
-- 质壁分离及其复原的条件
-  - 成熟的植物细胞，具有中央液泡
-  - 原生质层的伸缩性大于细胞壁的伸缩性
-  - 外界溶液与细胞液之间存在浓度差
+- Osmosis
+  - Requires a semipermeable membrane
+    - Biological semipermeable membrane
+    - Physical semipermeable membrane
+  - Concentration difference across the membrane
+- Water loss and uptake in animal cells
+  - Occurs across the cell membrane with the cytoplasmic matrix
+    - $C_{\text{out}} > C_{\text{in}}$: cell loses water
+    - $C_{\text{out}} < C_{\text{in}}$: cell absorbs water
+    - $C_{\text{out}} = C_{\text{in}}$: dynamic equilibrium of water uptake and loss
+- Water loss and uptake in plant cells
+  - Involves the central vacuole
+    - $C_{\text{out}} > C_{\text{in}}$: cell loses water
+    - $C_{\text{out}} < C_{\text{in}}$: cell absorbs water
+    - $C_{\text{out}} = C_{\text{in}}$: dynamic equilibrium of water uptake and loss
+  - Characteristics of plant cells:
+    - Cell wall: fully permeable
+    - Protoplast layer (protoplasmic layer): acts as a semipermeable membrane
+      - Cell membrane
+      - Cytoplasm
+      - Tonoplast (vacuolar membrane)
+    - Condition for plasmolysis in plant cells: possession of a mature large central vacuole
+- Hypotonic solution:
+  - External solution concentration $<$ cytoplasmic concentration
+  - Cell absorbs water
+  - Animal cells swell and burst
+- Hypertonic solution:
+  - External solution concentration $>$ cytoplasmic concentration
+  - Cell loses water
+  - $1.8\%\ \ce{NaCl}$ solution is used to treat water intoxication
+- Conditions for plasmolysis and deplasmolysis
+  - Mature plant cell with a central vacuole
+  - Elasticity (stretchability) of the protoplasmic layer is greater than that of the cell wall
+  - Concentration difference between external solution and cell sap
 
-### 观察植物质壁分离及复原
+### Observing Plasmolysis and Deplasmolysis in Plant Cells
 
-- 实验原理：
-  - $C_外 > C_内$ ；细胞失水，发生质壁分离，$C_外 < C_内$ ；细胞吸水，发生质壁分离复原
-  - 原生质层的伸缩性大于细胞壁的伸缩性
-- 实验步骤
-  1. 取洋葱外表皮细胞，制作临时装片
-     - 放入清水中
-  2. 用低倍镜观察
-     - 原生质层紧贴细胞壁
-     - 细胞中有一个紫色中央大液泡
-  3. 滴加蔗糖溶液
-     ![滴加蔗糖溶液](/images/post/2020-07-07-biology-notes-for-exam/滴加蔗糖溶液.png)
-  4. 低倍镜观察
-     - 逐渐发生质壁分离
-     - 液泡缩小，颜色变深
-  5. 滴加清水
-     ![滴加清水](/images/post/2020-07-07-biology-notes-for-exam/滴加清水.png)
-  6. 低倍镜观察
-- 提示：
-  - 实验不需要设置对照组
-  - 若使用浓度过高的蔗糖溶液，质壁分离明显，但不能复原，因为细胞过度失水死亡
-  - 使用$1mol·L^{-1}$的$\ce{KNO3}$溶液，$\ce{K+}$和$\ce{NO3-}$会被细胞吸收，细胞先质壁分离后复原
-  - 使用$1mol·L^{-1}$的$\ce{CH3COOH}$溶液，$\ce{CH3COOH}$会杀死细胞，细胞不会发生质壁分离和复原
-  - 活植物细胞能发生质壁分离，死细胞不会
-    - 动物细胞使用台盼蓝，死的动物细胞会被染成蓝色，活细胞不会
+- Experimental principle:
+  - $C_{\text{out}} > C_{\text{in}}$: cell loses water and undergoes plasmolysis; $C_{\text{out}} < C_{\text{in}}$: cell absorbs water and undergoes deplasmolysis
+  - The protoplasmic layer has greater elasticity than the cell wall
+- Procedure
+  1. Take onion outer epidermal cells and prepare a temporary wet mount
+     - Place in clean water
+  2. Observe under a low-power microscope
+     - Protoplasmic layer adheres tightly to the cell wall
+     - Cell contains a large purple central vacuole
+  3. Add sucrose solution dropwise
+     ![Adding sucrose solution](/images/post/2020-07-07-biology-notes-for-exam/滴加蔗糖溶液.png)
+  4. Observe under a low-power microscope
+     - Plasmolysis occurs gradually
+     - Vacuole shrinks and its color deepens
+  5. Add clean water dropwise
+     ![Adding clean water](/images/post/2020-07-07-biology-notes-for-exam/滴加清水.png)
+  6. Observe under a low-power microscope
+- Notes:
+  - No separate control group is needed (self-control before and after treatment)
+  - If the sucrose concentration is too high, plasmolysis is pronounced but cannot reverse because the cell dies from excessive water loss
+  - Using $1mol·L^{-1}\ \ce{KNO3}$ solution, $\ce{K+}$ and $\ce{NO3-}$ are absorbed by the cell, so the cell undergoes plasmolysis first and then automatically recovers (deplasmolysis)
+  - Using $1mol·L^{-1}\ \ce{CH3COOH}$ solution, $\ce{CH3COOH}$ kills the cell, so neither plasmolysis nor deplasmolysis occurs
+  - Live plant cells can undergo plasmolysis; dead cells cannot
+    - For animal cells, trypan blue is used: dead animal cells stain blue, whereas live cells do not
 
-### 扩散作用与渗透作用
+### Diffusion and Osmosis
 
-- 扩散作用
-  - 指**物质**从浓度高的一侧通过细胞膜向低浓度的一侧转运
+- Diffusion
+  - Transport of **substances** across a membrane from a region of higher concentration to a region of lower concentration
 
-- 渗透作用
-  - 指**水分子**通过半透膜从浓度低的一侧向高浓度溶液的扩散
+- Osmosis
+  - Diffusion of **water molecules** across a semipermeable membrane from a region of lower solute concentration to a higher solute concentration solution
 
-### 物质的跨膜运输
+### Transmembrane Transport of Substances
 
-- 物质的跨膜运输
-  - 主动运输
-    - 顺浓度梯度：高 $\to$ 低
-    - 自由扩散
-      - 不需要载体，也不需要能量
-      - $\ce{CO2、O2、}$甘油
-  - 被动运输
-    - 顺浓度梯度：低 $\to$ 高
-    - 需要载体，需要能量
-      - 小肠上皮细胞吸收葡萄糖
-      - 离子泵
-      - 植物生长素的极性运输
-  - 协助扩散
-    - 需要载体，不需要能量
-    - 神经纤维上的$\ce{Na+ K+}$交换
-    - ······通道 $\to$ 协助扩散
-- 胞吞，胞吐
-  - 细胞膜的流动性
+- Transmembrane transport
+  - Passive transport
+    - Down the concentration gradient: high $\to$ low
+    - Simple diffusion
+      - Requires neither carrier proteins nor energy
+      - $\ce{CO2, O2}$, glycerol
+  - Active transport
+    - Against the concentration gradient: low $\to$ high (requires carriers and energy)
+      - Glucose absorption by small intestinal epithelial cells
+      - Ion pumps
+      - Polar transport of auxin in plants
+  - Facilitated diffusion
+    - Requires carrier/channel proteins, no energy
+    - $\ce{Na^+/K^+}$ passive flux across nerve fiber membranes
+    - Channels $\to$ facilitated diffusion
+- Endocytosis and exocytosis
+  - Depend on membrane fluidity
 
-- 通道运输
-  - 水通道蛋白
-  - 离子通道
-- 核孔运输
-  - 大分子的通道
-  - 蛋白质和$RNA$进出核孔
-- 图像
-  - 物质浓度 自由扩散
-    ![物质浓度](/images/post/2020-07-07-biology-notes-for-exam/物质浓度.png)
-  - 物质浓度 协助扩散 / 主动运输
-    ![物质浓度-主动](/images/post/2020-07-07-biology-notes-for-exam/物质浓度-主动.png)
-  - $O_2$浓度影响 自由扩散 / 协助扩散
-    ![O2浓度](/images/post/2020-07-07-biology-notes-for-exam/O2浓度.png)
-  - $O_2$浓度影响 主动运输
-    ![O2浓度 (/images/post/2020-07-07-biology-notes-for-exam/O2浓度 (1).png)](/images/post/2020-07-07-biology-notes-for-exam/O2浓度 (1).png)
+- Channel-mediated transport
+  - Aquaporins (water channels)
+  - Ion channels
+- Nuclear pore transport
+  - Passage of macromolecules
+  - Entry and exit of proteins and $RNA$ through nuclear pores
+- Graphs
+  - Substance concentration — simple diffusion
+    ![Substance concentration](/images/post/2020-07-07-biology-notes-for-exam/物质浓度.png)
+  - Substance concentration — facilitated diffusion / active transport
+    ![Substance concentration - active](/images/post/2020-07-07-biology-notes-for-exam/物质浓度-主动.png)
+  - Effect of $O_2$ concentration — simple diffusion / facilitated diffusion
+    ![O2 concentration](/images/post/2020-07-07-biology-notes-for-exam/O2浓度.png)
+  - Effect of $O_2$ concentration — active transport
+    ![O2 concentration](/images/post/2020-07-07-biology-notes-for-exam/O2浓度 (1).png)
 
-#### 影响细胞膜的透过性的环境因素
+#### Environmental Factors Affecting Cell Membrane Permeability
 
-1. 温度
-   - 影响细胞膜的流动性，载体，酶的活性
-2. 高温，过酸，过碱，过度失水
-   - 膜蛋白失活，失去选择透过性
-3. 激素，神经递质
-   - 作用于细胞上的受体
+1. Temperature
+   - Affects membrane fluidity, carrier proteins, and enzyme activity
+2. High temperature, extreme acidity/alkalinity, excessive dehydration
+   - Denatures membrane proteins, causing loss of selective permeability
+3. Hormones and neurotransmitters
+   - Act on receptors on the cell surface
 
-## 细胞的能量供应和利用
+## Energy Supply and Utilization in Cells
 
-### 酶——活细胞产生的具有催化作用的有机物
+### Enzymes — Organic Catalysts Produced by Living Cells
 
-- 绝大多数是蛋白质，少数$RNA$
-  - 蛋白质：核糖体
-  - $RNA$：细胞核
+- Mostly proteins; a few are $RNA$
+  - Proteins: synthesized on ribosomes
+  - $RNA$: synthesized in the nucleus
 
-- 作用部位
-  - 细胞内：呼吸酶
-  - 细胞外：胃蛋白酶等
-- 酶的特性
-  - 高效性
-    - 比无机催化剂高效
-  - 专一性
-    - 每一种酶只能催化一种或一类反应
-  - 作用条件温和
-    - 在温和的条件下反应
+- Site of action
+  - Intracellular: respiratory enzymes
+  - Extracellular: pepsin, etc.
+- Characteristics of enzymes
+  - High efficiency
+    - Much more efficient than inorganic catalysts
+  - Specificity
+    - Each enzyme catalyzes only one reaction or one class of reactions
+  - Mild operating conditions
+    - Function under mild physiological conditions
 
-#### 酶与一般催化剂的共性
+#### Common Features of Enzymes and General Catalysts
 
-- 反应前后数量与性质不变
-- 只能催化允许进行的化学反应
-- 降低化学反应的活化能，提高反应速率
-- 不改变化学反应的平衡点
+- Quantity and chemical properties remain unchanged before and after the reaction
+- Only catalyze thermodynamically feasible chemical reactions
+- Lower activation energy to increase reaction rate
+- Do not shift the equilibrium point of a chemical reaction
   <img src="/images/post/2020-07-07-biology-notes-for-exam/不改变化学反应平衡点.png" alt="image-20200309095234066" style="zoom:50%;" />
 
-#### 酶在代谢中的作用
+#### Role of Enzymes in Metabolism
 
-##### 细胞代谢
+##### Cellular Metabolism
 
-1. 概念：细胞代谢是细胞中进行各种化学反应的统称，是细胞最基本的结构，只有在活细胞才能进行
-2. 内容：
-3. 同化作用：合成有机物，储存能量
-4. 异化作用：分解有机物，释放能量
+1. Concept: Cellular metabolism encompasses all chemical reactions occurring within a cell; it is the fundamental basis of cellular life and occurs only in living cells
+2. Components:
+3. Anabolism (assimilation): synthesizes organic matter and stores energy
+4. Catabolism (dissimilation): breaks down organic matter and releases energy
 
-##### 酶的作用机理
+##### Mechanism of Enzyme Action
 
-- 降低化学反应的活化能
+- Lowers the activation energy of chemical reactions
 
-#### 影响酶反应速率的因素
+#### Factors Affecting Enzyme Reaction Rate
 
-- 温度
-  - 在一定温度范围内，酶反应速率随温度升高而加快，超过一定的温度则失活
-    - 低温（$a$）：酶活性降低，酶不会失活
-    - 高温（$c$）：使酶活性降低，使酶的空间结构发生改变，使酶失活
+- Temperature
+  - Within a certain temperature range, reaction rate increases with temperature; beyond a threshold, the enzyme becomes inactivated
+    - Low temperature ($a$): enzyme activity decreases, but the enzyme is not denatured/inactivated
+    - High temperature ($c$): disrupts the spatial structure of the enzyme, causing irreversible inactivation
 
 <img src="/images/post/2020-07-07-biology-notes-for-exam/温度.png" alt="image-20200309095734345" style="zoom:50%;" />
 
 - $pH$
-  - 过酸过碱都会使酶发生不可逆转的失活
-  - 人体适宜$pH$值：7.35～7.45（血浆）
-  - 每种酶只能在一定的$pH$范围内才能表现活性，超出这个范围立即失活
+  - Both excessive acidity and excessive alkalinity cause irreversible enzyme inactivation
+  - Optimal human physiological $pH$: 7.35–7.45 (blood plasma)
+  - Each enzyme exhibits activity only within a specific $pH$ range and loses activity outside that range
     <img src="/images/post/2020-07-07-biology-notes-for-exam/image-20200311141008426.png" alt="image-20200311141008426" style="zoom:40%;" />
 
-- 实验：探究影响酶活性的条件
+- Experiment: Investigating factors affecting enzyme activity
 
-  |          | 温度对酶活性的影响                                                     | $pH$对酶活性的影响                                                                       |
-  | -------- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-  | 反应原理 | 淀粉 + 碘液 $\to$ 变蓝色<br />麦芽糖 + 碘液 $\to$ 变蓝色               | $\ce{2H2O2 ->[过氧化][氢酶] 2H2O + O2 }$                                                 |
-  | 鉴定原理 | 温度影响酶的活性，从而影响淀粉的水解，滴加碘液，根据蓝色的深浅来判断。 | $pH$影响酶的活性，从而影响$\ce{O2}$的生成量，可以用带有火星的木条检验生产的$\ce{O2}$的量 |
-  - 温度对酶活性的影响
+  |                     | Effect of temperature on enzyme activity                                                                 | Effect of $pH$ on enzyme activity                                                                                              |
+  | ------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+  | Reaction principle  | Starch + Iodine $\to$ turns blue<br />Maltose + Iodine $\to$ no blue color (remains brownish-yellow)     | $\ce{2H2O2 ->[\text{catalase}] 2H2O + O2}$                                                                                     |
+  | Detection principle | Temperature affects enzyme activity and thus starch hydrolysis; iodine is added and judged by blue depth | $pH$ affects enzyme activity and thus $\ce{O2}$ production; a glowing wooden splint can test the amount of $\ce{O2}$ generated |
+  - Effect of temperature on enzyme activity
 
-    | 实验操作                 | 试管1、A | 试管2、B | 试管3、C |
-    | ------------------------ | -------- | -------- | -------- |
-    | 加等量可溶性淀粉溶液     | 1: $2ml$ | 2: $2ml$ | 3: $2ml$ |
-    | 加等量淀粉酶             | A: $1ml$ | B: $1ml$ | C: $1ml$ |
-    | 控制不同温度条件         | 0度      | 60度     | 100度    |
-    | 淀粉酶溶液与淀粉溶液混合 | 5分钟    | 5分钟    | 5分钟    |
-    | 加入等量碘液             | 1滴      | 1滴      | 1滴      |
-    | 观察                     | 变蓝     | 不变蓝   | 变蓝     |
+    | Experimental step                  | Tube 1, A         | Tube 2, B          | Tube 3, C           |
+    | ---------------------------------- | ----------------- | ------------------ | ------------------- |
+    | Add equal soluble starch solution  | 1: $2ml$          | 2: $2ml$           | 3: $2ml$            |
+    | Add equal amylase solution         | A: $1ml$          | B: $1ml$           | C: $1ml$            |
+    | Maintain at different temperatures | $0^\circ\text{C}$ | $60^\circ\text{C}$ | $100^\circ\text{C}$ |
+    | Mix amylase and starch solutions   | 5 min             | 5 min              | 5 min               |
+    | Add equal iodine solution          | 1 drop            | 1 drop             | 1 drop              |
+    | Observation                        | Turns blue        | Does not turn blue | Turns blue          |
 
-  - $pH$对酶活性的影响
+  - Effect of $pH$ on enzyme activity
 
-    | 实验操作                | 试管1         | 试管2                | 试管3                 |
-    | ----------------------- | ------------- | -------------------- | --------------------- |
-    | 加等量$\ce{H2O2}$酶溶液 | 2滴           | 2滴                  | 2滴                   |
-    | 加入不同$pH$值的溶液    | $1ml $ 蒸馏水 | $1ml$ $\ce{HCl}$溶液 | $1ml$ $\ce{NaOH}$溶液 |
-    | 注入等量的$\ce{H2O2}$   | $2ml$         | $2ml$                | $2ml$                 |
-    | 观察现象                | 大量气泡产生  | 无气泡产生           | 无气泡产生            |
+    | Experimental step                       | Tube 1                | Tube 2                   | Tube 3                    |
+    | --------------------------------------- | --------------------- | ------------------------ | ------------------------- |
+    | Add equal $\ce{H2O2}$ catalase solution | 2 drops               | 2 drops                  | 2 drops                   |
+    | Add solutions of different $pH$         | $1ml$ distilled water | $1ml\ \ce{HCl}$ solution | $1ml\ \ce{NaOH}$ solution |
+    | Inject equal amounts of $\ce{H2O2}$     | $2ml$                 | $2ml$                    | $2ml$                     |
+    | Observation                             | Abundant bubbles      | No bubbles               | No bubbles                |
 
-### $ATP$——细胞能量的通货
+### $ATP$ — The Energy Currency of Cells
 
-#### $ATP$的结构简式
+#### Structural Formula of $ATP$
 
-（$A - P \sim P \sim P$）
+($A - P \sim P \sim P$)
 
-- $A\to$ 腺苷
-- $T\to$ 三
-- $P \to$ 磷酸腺苷
+- $A \to$ Adenosine
+- $T \to$ Tri- (three)
+- $P \to$ Phosphate group
 
 <img src="/images/post/2020-07-07-biology-notes-for-exam/image-20200311152103790.png" alt="image-20200311152103790" style="zoom:50%;" />
 
-#### $ATP$的基本性质
+#### Basic Properties of $ATP$
 
-1. $ATP$是细胞内的一种**高能磷酸化合物**，分子中具有储存大量化学能的高能磷酸键（～）
-2. $ATP$的水解指$ATP$分子中的高能磷酸键的水解，释放能量$30.54kJ/mol$
-3. $ATP$分子远离$A$的那个高能磷酸键所含能量最多，极为不稳定，容易水解和重新形成。所以$ATP$是生物体内的能量货币和直接能源
-4. $ATP$的碱基是腺嘌呤，五碳糖是核酸
-5. $ATP$含有3个磷酸基，但是只有2个高能磷酸键
+1. $ATP$ is a **high-energy phosphate compound** in cells containing high-energy phosphate bonds ($\sim$) that store substantial chemical energy
+2. Hydrolysis of $ATP$ refers to hydrolysis of the high-energy phosphate bond, releasing $30.54kJ/mol$ of energy
+3. The terminal high-energy phosphate bond farthest from $A$ holds the most energy, is highly unstable, and readily undergoes hydrolysis and resynthesis, making $ATP$ the energy currency and direct energy source of organisms
+4. The nitrogenous base in $ATP$ is adenine, and the pentose sugar is ribose
+5. $ATP$ contains 3 phosphate groups, but only 2 high-energy phosphate bonds
 
-#### $ATP$与$ADP$的相互转化
+#### Interconversion Between $ATP$ and $ADP$
 
-- 反应式
-  $\ce{ATP <=>[ATP水解酶][ATP合成酶]ADP + Pi + 能量}$
-- 细胞中的$ATP$与$ADP$在不停**互相转化**，并处于**动态平衡**
-- 在细胞中$ATP$与$ADP$的**含量很少**，但转换**速率很快**
-- $ATP$与$ADP$相互转换的能量供应机制是细胞的共性
+- Reaction equation
+  $\ce{ATP <=>[ATP\text{ hydrolase}][ATP\text{ synthase}]ADP + Pi + \text{energy}}$
+- Intracellular $ATP$ and $ADP$ continuously **interconvert** and remain in **dynamic equilibrium**
+- Intracellular concentrations of $ATP$ and $ADP$ are **very low**, yet their turnover **rate is very fast**
+- The energy-supply mechanism of $ATP$-$ADP$ interconversion is universal across cells
 
-#### $ATP$的合成与水解
+#### Synthesis and Hydrolysis of $ATP$
 
-- $ATP$的合成需要能量
-- $ATP$的水解释放能量
+- $ATP$ synthesis requires energy
+- $ATP$ hydrolysis releases energy
 
-#### $ATP$的产生与能量转变
+#### Generation and Energy Transformation of $ATP$
 
-- 植物：细胞呼吸&光合作用
-  - 场所：叶绿体内囊体薄膜
-  - 过程：光反应
-- 动物：细胞呼吸
+- Plants: cellular respiration & photosynthesis
+  - Site: chloroplast thylakoid membrane
+  - Process: light reactions
+- Animals: cellular respiration
 
-#### 人体$ATP$的释放
+#### Energy-Consuming Processes Driven by $ATP$ in Humans
 
-- 主动运输
-- 胞吞、胞吐
-- 各种吸能反应
-- 物质合成
-- 神经传导
-- 生物电和生物光
-- 大脑思考
+- Active transport
+- Endocytosis and exocytosis
+- Various endergonic reactions
+- Synthesis of substances
+- Nerve impulse conduction
+- Bioelectricity and bioluminescence
+- Brain activity
 
-#### $ATP$形成的场所以及相关的生理过程
+#### Sites and Physiological Processes of $ATP$ Formation
 
-| 生物                                | 场所             | 生理过程                                   |
-| ----------------------------------- | ---------------- | ------------------------------------------ |
-| 绿色植物                            | 叶绿体的内囊体膜 | 光反应                                     |
-| 酵母菌、植物、动物<br /> > 真核生物 | 细胞质基质       | 有氧呼吸的第一阶段<br />无氧呼吸的第一阶段 |
-|                                     | 线粒体基质       | 有氧呼吸的第二阶段                         |
-|                                     | 线粒体内膜       | 有氧呼吸的第三阶段                         |
-| 蓝细菌<br /> > 原核生物             | 细胞质基质       | 有氧呼吸的第一阶段<br />有氧呼吸的第二阶段 |
-|                                     | 细胞膜           | 有氧呼吸的第三阶段                         |
-|                                     | 光合片层薄膜     | 光反应                                     |
+| Organism                                  | Site                         | Physiological Process                                                |
+| ----------------------------------------- | ---------------------------- | -------------------------------------------------------------------- |
+| Green plants                              | Thylakoid membrane           | Light reactions                                                      |
+| Yeast, plants, animals<br /> > Eukaryotes | Cytoplasmic matrix           | Stage 1 of aerobic respiration<br />Stage 1 of anaerobic respiration |
+|                                           | Mitochondrial matrix         | Stage 2 of aerobic respiration                                       |
+|                                           | Inner mitochondrial membrane | Stage 3 of aerobic respiration                                       |
+| Cyanobacteria<br /> > Prokaryotes         | Cytoplasmic matrix           | Stage 1 of aerobic respiration<br />Stage 2 of aerobic respiration   |
+|                                           | Cell membrane                | Stage 3 of aerobic respiration                                       |
+|                                           | Photosynthetic lamellae      | Light reactions                                                      |
 
-### 细胞呼吸
+### Cellular Respiration
 
-$\ce{外环境 <=>[O2][CO2] 内环境 <=>[O2][CO2] 组织细胞}$
+$\ce{\text{External environment} <=>[O2][CO2] \text{Internal environment} <=>[O2][CO2] \text{Tissue cells}}$
 
-- 细胞呼吸
-  - 有机物氧化分解，产生$CO_2$或其他产物，释放能量并生成$ATP$的过程
+- Cellular respiration
+  - The process by which organic compounds are oxidized and broken down to produce $\ce{CO2}$ or other products, releasing energy and generating $ATP$
 
-  - 有氧呼吸
-    - 细胞在氧气参与下，通过多种酶的催化作用将葡萄糖彻底氧化分解产生$CO_2$和$H_2O$并释放能量，生成大量$ATP$的过程
+  - Aerobic respiration
+    - Under the participation of oxygen and catalysis of multiple enzymes, glucose is completely oxidized and broken down into $\ce{CO2}$ and $\ce{H2O}$, releasing energy and producing large amounts of $ATP$
 
-    - $\ce{C6H12O6 + 6H2O + 6O2 ->[酶] 6CO2 + 12H2O + 能量}$
+    - $\ce{C6H12O6 + 6H2O + 6O2 ->[\text{enzymes}] 6CO2 + 12H2O + \text{energy}}$
 
-      $H:$ 还原氢
-      1. $\ce{C6H12O6 ->[酶] 2C3H4O3 +4[H] + 少量能量}$
-         - 细胞质基质
-      2. $\ce{2C3H4O3 + 6H2O ->[酶] 6CO2 + 20[H] + 少量能量}$
-         - 线粒体基质
-      3. $\ce{6O2 + 24[H] ->[酶] 12H2O + 大量能量}$
-         - 线粒体内膜
+      $[H]$: reducing hydrogen ($\text{NADH} / \text{FADH}_2$)
+      1. $\ce{C6H12O6 ->[\text{enzymes}] 2C3H4O3 + 4[H] + \text{small amount of energy}}$
+         - Cytoplasmic matrix
+      2. $\ce{2C3H4O3 + 6H2O ->[\text{enzymes}] 6CO2 + 20[H] + \text{small amount of energy}}$
+         - Mitochondrial matrix
+      3. $\ce{6O2 + 24[H] ->[\text{enzymes}] 12H2O + \text{large amount of energy}}$
+         - Inner mitochondrial membrane
 
-    - 有氧呼吸的第一阶段和第二阶段释放出少量能量，第三阶段释放大量能量
+    - Stages 1 and 2 of aerobic respiration release small amounts of energy; Stage 3 releases a large amount of energy
 
-  - 无氧呼吸
-    - 细胞在无氧条件下，通过酶的催化作用，把葡萄糖等有机物分解，成为不彻底的氧化产物，释放能量，生成少量$ATP$的过程
-    - $\ce{C6H12O6 ->[酶] 2C2H5OH +2CO2 + 能量}$
-      1. $\ce{C6H12O6 ->[酶] 2C3H4O3 + 4[H] + 少量能量}$
-      2. $\ce{2C3H4O3 + 4[H] ->[酶] 2C2H5OH + 2CO2}$
-    - $\ce{C6H12O6 ->[酶] 2C3H6O3 + 少量能量}$
-      1. $\ce{C6H12O6 ->[酶] 2C3H4O3 + 4[H] + 少量能量}$
-      2. $\ce{2C3H4O3 + 4[H] ->[酶] 2C3H6O3}$
-    - 无氧呼吸第一阶段产生少量能量，第二阶段不产生能量
+  - Anaerobic respiration
+    - Under anaerobic conditions and enzyme catalysis, glucose and other organic substances are incompletely oxidized, releasing energy and producing a small amount of $ATP$
+    - $\ce{C6H12O6 ->[\text{enzymes}] 2C2H5OH + 2CO2 + \text{energy}}$
+      1. $\ce{C6H12O6 ->[\text{enzymes}] 2C3H4O3 + 4[H] + \text{small amount of energy}}$
+      2. $\ce{2C3H4O3 + 4[H] ->[\text{enzymes}] 2C2H5OH + 2CO2}$
+    - $\ce{C6H12O6 ->[\text{enzymes}] 2C3H6O3 + \text{small amount of energy}}$
+      1. $\ce{C6H12O6 ->[\text{enzymes}] 2C3H4O3 + 4[H] + \text{small amount of energy}}$
+      2. $\ce{2C3H4O3 + 4[H] ->[\text{enzymes}] 2C3H6O3}$
+    - Stage 1 of anaerobic respiration produces a small amount of energy; Stage 2 produces no energy
 
-- 有氧呼吸与无氧呼吸的能量
+- Energy comparison between aerobic and anaerobic respiration
 
-  |              | 无氧呼吸 | 有氧呼吸 |
-  | ------------ | -------- | -------- |
-  | 能量利用率   | 低       | 高       |
-  | 能量大小     | 少量     | 大量     |
-  | 能量产生速率 | 高       | 低       |
+  |                        | Anaerobic Respiration | Aerobic Respiration |
+  | ---------------------- | --------------------- | ------------------- |
+  | Energy efficiency      | Low                   | High                |
+  | Total energy released  | Small                 | Large               |
+  | Rate of energy release | High                  | Low                 |
 
-- 无氧呼吸与有氧呼吸的物质变化
+- Material changes in anaerobic vs. aerobic respiration
 
-  |            | 无氧呼吸                                                        | 有氧呼吸                                                 |
-  | ---------- | --------------------------------------------------------------- | -------------------------------------------------------- |
-  | $[H]$      | 1. 第一阶段产生$[H]$<br />2. 第二阶段用于还原丙酮酸             | 1. 第一、第二阶段产生$[H]$<br />2. 第三阶段用于还原$O_2$ |
-  | $[H]$来源  | 葡萄糖                                                          | $\ce{H2O}$、葡萄糖、丙酮酸                               |
-  | $\ce{H2O}$ | 1. $\ce{H2O}$不作为反应物<br />2. $\ce{H2O}$是生成物（合成ATP） | 1. $\ce{H2O}$作为反应物<br />2. $\ce{H2O}$作为生成物     |
-  | $\ce{CO2}$ | 1. 乳酸菌、动物、人体不产生$\ce{CO2}$                           | 第二阶段产生$\ce{CO2}$                                   |
-  |            | 2. 酵母菌、植物、第一阶段产生$\ce{CO2}$                         |                                                          |
+  |                 | Anaerobic Respiration                                                                    | Aerobic Respiration                                                      |
+  | --------------- | ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+  | $[H]$           | 1. Generated in Stage 1<br />2. Used in Stage 2 to reduce pyruvate                       | 1. Generated in Stages 1 & 2<br />2. Used in Stage 3 to reduce $\ce{O2}$ |
+  | Source of $[H]$ | Glucose                                                                                  | $\ce{H2O}$, glucose, pyruvate                                            |
+  | $\ce{H2O}$      | 1. $\ce{H2O}$ is not a reactant<br />2. $\ce{H2O}$ is a product (during $ATP$ synthesis) | 1. $\ce{H2O}$ is a reactant<br />2. $\ce{H2O}$ is a product              |
+  | $\ce{CO2}$      | 1. Lactic acid bacteria, animals, and humans produce no $\ce{CO2}$                       | Produced in Stage 2                                                      |
+  |                 | 2. Yeast and plants produce $\ce{CO2}$ in Stage 2                                        |                                                                          |
 
-- 特殊微生物的细胞呼吸
+- Cellular respiration in special microorganisms
 
-  | 生物     |                                | 线粒体 | 细胞呼吸 |
-  | -------- | ------------------------------ | ------ | -------- |
-  | 原核生物 | 蓝细菌、醋酸菌、硝化细菌       | 无     | 有氧呼吸 |
-  |          | 大肠杆菌                       | 无     | 兼氧呼吸 |
-  |          | 乳酸菌、破伤风杆菌             | 无     | 无氧呼吸 |
-  | 真核生物 | 蛔虫细胞、哺乳动物成熟的红细胞 | 无     | 无氧呼吸 |
-  |          | 酵母菌                         | 有     | 兼氧呼吸 |
+  | Organism Type | Examples                                                 | Mitochondria | Cellular Respiration  |
+  | ------------- | -------------------------------------------------------- | ------------ | --------------------- |
+  | Prokaryotes   | Cyanobacteria, acetic acid bacteria, nitrifying bacteria | Absent       | Aerobic respiration   |
+  |               | _E. coli_                                                | Absent       | Facultative anaerobic |
+  |               | Lactic acid bacteria, _Clostridium tetani_               | Absent       | Anaerobic respiration |
+  | Eukaryotes    | _Ascaris_ cells, mature mammalian RBCs                   | Absent       | Anaerobic respiration |
+  |               | Yeast                                                    | Present      | Facultative anaerobic |
 
-#### 细胞呼吸的图像问题
+#### Graph Problems on Cellular Respiration
 
 <img src="/images/post/2020-07-07-biology-notes-for-exam/image-20200316081207778.png" alt="image-20200316081207778" style="zoom:33%;" />
 
-1. $CO_2$释放量和$O_2$吸收量的变化与呼吸作用的关系
-   - 有氧呼吸：$\ce{C6H12O6 -> 6O2 -> 6CO2}$
+1. Relationship between changes in $\ce{CO2}$ release / $\ce{O2}$ uptake and respiration
+   - Aerobic respiration: $\ce{C6H12O6 -> 6O2 -> 6CO2}$
 
-   - 无氧呼吸：$\ce{C6H12O6 -> 2CO2 -> 2C2H5OH}$
-   1. 释放$CO_2=$ 吸收$O_2 \to$ 有氧呼吸
-   2. 只生成$CO_2$ $\to$ 无氧呼吸（生成$CO_2$量 $=$ 生成的酒精量 $\to$ 无氧呼吸）
-   3. $CO_2$释放量 $> O_2$消耗量 $\to$ 进行有氧呼吸和无氧呼吸
-   4. $CO_2$释放量 $: O_2$消耗量 $=2:1$ $\to$ 无氧呼吸和有氧呼吸释放的$CO_2$相等，无氧呼吸消耗的葡萄糖是有氧呼吸的3倍
-   5. $CO_2$释放量 $: O_2$消耗量 $=4:3$ $\to$ 无氧呼吸和有氧呼吸消耗的葡萄糖相等，无氧呼吸释放的$CO_2$是有氧呼吸的3倍
+   - Anaerobic respiration: $\ce{C6H12O6 -> 2CO2 -> 2C2H5OH}$
+   1. $\ce{CO2}$ released $=$ $\ce{O2}$ absorbed $\to$ aerobic respiration only
+   2. Only $\ce{CO2}$ produced (no $\ce{O2}$ absorbed) $\to$ anaerobic respiration ($\ce{CO2}$ produced $=$ ethanol produced $\to$ alcoholic anaerobic respiration)
+   3. $\ce{CO2}$ released $> \ce{O2}$ consumed $\to$ both aerobic and anaerobic respiration occur
+   4. $\ce{CO2}$ released $: \ce{O2}$ consumed $= 2:1$ $\to$ $\ce{CO2}$ released by anaerobic respiration equals that by aerobic respiration; glucose consumed by anaerobic respiration is 3 times that of aerobic respiration
+   5. $\ce{CO2}$ released $: \ce{O2}$ consumed $= 4:3$ $\to$ glucose consumed by anaerobic and aerobic respiration is equal; $\ce{CO2}$ released by aerobic respiration is 3 times that of anaerobic respiration
 
-### 光合作用
+### Photosynthesis
 
-- 叶绿体的种类以及作用
+- Types and functions of chloroplast pigments
 
   ![See the source image](/images/post/2020-07-07-biology-notes-for-exam/figure1.png)
-  - 叶绿素$\frac{3}{4}$：主要吸收红光，蓝紫光
-    - 叶绿素$a$ 蓝绿色
-    - 叶绿素$b$ 黄绿色
-    - $C、H、O、N、Mg$
-  - 类胡萝卜素$\frac{1}{4}$：主要吸收蓝紫光
-    - 胡萝卜素：橙黄色，$C、H$
-    - 叶黄素：黄色，$C、H、O$
-  - 作用：吸收，传递，转化光能
-  - 分布：分布在叶绿体的类囊体膜上
-  - 光合色素只能吸收可见光
+  - Chlorophylls ($\frac{3}{4}$): mainly absorb red and blue-violet light
+    - Chlorophyll $a$: blue-green
+    - Chlorophyll $b$: yellow-green
+    - Elements: $C, H, O, N, Mg$
+  - Carotenoids ($\frac{1}{4}$): mainly absorb blue-violet light
+    - Carotene: orange-yellow, $C, H$
+    - Xanthophyll: yellow, $C, H, O$
+  - Function: absorb, transfer, and convert light energy
+  - Distribution: located on the thylakoid membranes of chloroplasts
+  - Photosynthetic pigments can only absorb visible light
 
-- 色素的提取和分离
+- Extraction and separation of pigments
 
-  ![截屏2020-03-16上午8.53.00](/images/post/2020-07-07-biology-notes-for-exam/光合作用色素提取.png)
-  1. 提取色素：
-     - 原理 $\to$ 叶绿素能溶解在有机溶剂中，可以用无水乙醇来提取色素
-       - 代替：$95\%$的乙醇 $+$ $\ce{NaCO3}$
-     1. 称重并剪碎，称取$5g$的**新鲜绿叶**，剪碎后放入研体
-     2. 研磨：加入少量的$\ce{SiO2、CaCO3}$和$10ml$无水乙醇，进行快速充分**研磨**
-        - $\ce{SiO2}$：充分**研磨**
-        - $\ce{CaCO3}$：**保护色素**，防止色素被破坏
-     3. 过滤
+  ![Chloroplast pigment extraction](/images/post/2020-07-07-biology-notes-for-exam/光合作用色素提取.png)
+  1. Pigment extraction:
+     - Principle $\to$ chlorophyll dissolves in organic solvents, so anhydrous ethanol can be used to extract pigments
+       - Substitute: $95\%$ ethanol $+$ $\ce{Na2CO3}$
+     1. Weigh and shred: weigh $5g$ of **fresh green leaves**, cut into pieces, and place in a mortar
+     2. Grinding: add small amounts of $\ce{SiO2}$, $\ce{CaCO3}$, and $10ml$ anhydrous ethanol, and **grind** rapidly and thoroughly
+        - $\ce{SiO2}$: aids thorough **grinding**
+        - $\ce{CaCO3}$: **protects pigments** from degradation
+     3. Filtration
 
-  2. 制备滤纸条
-     1. 将干燥的滤纸剪成略小于试管**长度**与**直径**的滤纸条，一端**剪去两角**
-        - 剪去两角：防止边缘效应
-     2. 在距剪两角一端$1cm$处用**铅笔**画一条细直线
+  2. Preparing filter paper strips
+     1. Cut dry filter paper into strips slightly smaller than the test tube **length** and **diameter**, and **cut off two corners** at one end
+        - Cutting off corners: prevents edge effects
+     2. Draw a fine straight line with a **pencil** $1cm$ from the trimmed end
 
-  3. 画滤液细线
-     1. 用**毛细吸管**吸取**少量的滤液**，沿铅笔画线处均匀地画一条直的滤液细线
-     2. 干燥后重复$1 \sim 2$次
+  3. Drawing the filtrate line
+     1. Use a **capillary pipette** to draw a **small amount of filtrate** and apply an even, straight thin line along the pencil mark
+     2. Allow to dry and repeat $1 \sim 2$ times
 
-  4. 分离色素
-     - 原理：层析液可以溶解色素，溶解度高的色素随层析液在滤纸上扩散的快，溶解度低的在滤纸上扩散的慢。
-     - 方法：纸层析法
-     1. 将适量的**层析液**倒入试管中
-     2. 将滤纸**有细线**一端插入层析液中
+  4. Pigment separation
+     - Principle: chromatography solvent dissolves pigments; pigments with higher solubility diffuse faster up the filter paper with the solvent, while those with lower solubility diffuse more slowly
+     - Method: paper chromatography
+     1. Pour an appropriate amount of **chromatography solvent** into a test tube
+     2. Insert the **filtrate-lined** end of the filter paper into the solvent (without submerging the filtrate line)
 
-- 光合作用的过程
-  - 光合作用的化学反应
+- Process of photosynthesis
+  - Overall chemical equations of photosynthesis
 
-    $\ce{CO2 + H2O ->[光能、叶绿体] (CH2O) + O2}$
+    $\ce{CO2 + H2O ->[\text{light energy, chloroplast}] (CH2O) + O2}$
 
-    $\ce{CO2 + 2H2O ->[光能、叶绿体] (CH2O) + H2O +O2}$
+    $\ce{CO2 + 2H2O ->[\text{light energy, chloroplast}] (CH2O) + H2O + O2}$
 
-    $\ce{6CO2 + 12H2O ->[光能、叶绿体] C6H12O6 + 6H2O + 6O2}$
+    $\ce{6CO2 + 12H2O ->[\text{light energy, chloroplast}] C6H12O6 + 6H2O + 6O2}$
 
-  - 光合作用形成的产物$(CH_2O)$中的$C、O$都来自$CO_2$
+  - Both $C$ and $O$ in the photosynthetic product $(CH_2O)$ originate from $\ce{CO2}$
 
-- 光合作用中，$H_2O$既是产物又是原料，总体来看光合作用消耗$H_2O$
-  - 光反应
+- In photosynthesis, $\ce{H2O}$ is both a product and a reactant; overall, photosynthesis consumes $\ce{H2O}$
+  - Light reactions
 
   ![image-20200316102620401](/images/post/2020-07-07-biology-notes-for-exam/image-20200316102620401.png)
-  - 暗反应
+  - Dark reactions
 
-  ![截屏2020-03-18下午2.22.18](/images/post/2020-07-07-biology-notes-for-exam/anfanying.png)
+  ![Dark reactions](/images/post/2020-07-07-biology-notes-for-exam/anfanying.png)
 
-  |          | 光反应                                                   | 暗反应                                                                           |
-  | -------- | -------------------------------------------------------- | -------------------------------------------------------------------------------- |
-  | 概念     | 有光才能进行                                             | 黑暗中进行                                                                       |
-  | 场所     | 类囊体膜                                                 | 叶绿体基质                                                                       |
-  | 条件     | 光、色素、酶、$ADP$、$Pi$                                | 酶、$[H]$、$ATP、CO_2$                                                           |
-  | 能量变化 | 光能 $\to$ $APT$ 中活跃的化学能 $\to$                    | $\to$ $CH_2O$中的化学能                                                          |
-  | 物质变化 | 1. 水光解释放氧气<br />2. 还原氢还原<br />3. $ATP$的合成 | 1. $CO_2$的固定<br />2. $C_3$的还原<br />3. $C_5$的再生<br />4. 糖类等有机物生成 |
-  | 联系     | 光反应为暗反应提供$ATP、NADPH$                           | 暗反应为光反应提供$ADP、Pi、NADP^+$                                              |
+  |                 | Light Reactions                                                                                            | Dark Reactions                                                                                                                 |
+  | --------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+  | Concept         | Requires light to proceed                                                                                  | Can proceed in the dark                                                                                                        |
+  | Site            | Thylakoid membrane                                                                                         | Chloroplast stroma                                                                                                             |
+  | Requirements    | Light, pigments, enzymes, $ADP$, $Pi$                                                                      | Enzymes, $[H]$, $ATP$, $\ce{CO2}$                                                                                              |
+  | Energy change   | Light energy $\to$ active chemical energy in $ATP$ $\to$                                                   | $\to$ stable chemical energy in $(CH_2O)$                                                                                      |
+  | Material change | 1. Photolysis of water releasing $\ce{O2}$<br />2. Reduction of $\text{NADP}^+$<br />3. Synthesis of $ATP$ | 1. $\ce{CO2}$ fixation<br />2. Reduction of $C_3$<br />3. Regeneration of $C_5$<br />4. Formation of sugars and other organics |
+  | Coupling        | Light reactions supply $ATP$ and $NADPH$ to dark reactions                                                 | Dark reactions supply $ADP$, $Pi$, and $NADP^+$ to light reactions                                                             |
 
-- 影响光合作用速率的因素
-  - 影响因素
-    1. 内因：色素含量、$C_3$含量、酶的含量与活性
-    2. 外因：光照、$CO_2$浓度、温度、水分、矿物质
+- Factors affecting photosynthetic rate
+  - Factors
+    1. Internal factors: pigment content, $C_3$/$C_5$ content, enzyme content and activity
+    2. External factors: light, $\ce{CO2}$ concentration, temperature, water, minerals
 
-  - 光照强度
+  - Light intensity
 
     ![image-20200318144151323](/images/post/2020-07-07-biology-notes-for-exam/image-20200318144151323.png)
-    - 光补偿点：$b$，植物的光合作用所吸收的$CO_2$和细胞呼吸所释放出的$CO_2$相等时的光照强度
-    - 光饱和点：$c$，植物光合速率达到最大值的最小光照强度
-    - $oa$段的绝对值表示植物的呼吸强度
-    - 农业上使用延长光照时间，合理密植，间作套作来合理利用光能
+    - Light compensation point: $b$, the light intensity at which $\ce{CO2}$ absorbed by photosynthesis equals $\ce{CO2}$ released by cellular respiration
+    - Light saturation point: $c$, the minimum light intensity at which photosynthetic rate reaches its maximum
+    - The absolute value of segment $oa$ represents the plant's respiration rate
+    - Agricultural practices: extending light duration, rational close planting, and intercropping to utilize light energy efficiently
 
-  - 叶面积指数
+  - Leaf Area Index (LAI)
 
     ![image-20200318144842412](/images/post/2020-07-07-biology-notes-for-exam/image-20200318144842412.png)
-    - $a$：光合作用的实际量
-      - $oa$表示随着叶面积指数增大光合作用增强
-    - $b$：呼吸作用的消耗量
-      - $ob$表示呼吸作用随面积的增大而增强
-    - $c$：植物干重变化
+    - $a$: gross photosynthetic production
+      - $oa$ indicates that photosynthesis increases as leaf area index increases
+    - $b$: respiratory consumption
+      - $ob$ indicates that respiration increases as leaf area increases
+    - $c$: net dry matter accumulation of the plant
 
-    - 农业上使用修剪枝条，筛检叶片的方式保证一定的叶面积
+    - Agricultural practice: pruning branches and thinning leaves to maintain an optimal leaf area index
 
-  - $CO_2$的浓度
+  - $\ce{CO2}$ concentration
 
     ![image-20200318150416926](/images/post/2020-07-07-biology-notes-for-exam/image-20200318145554481.png)
-    - $oa$段的绝对值表示植物的呼吸强度
-    - $b$点是$CO_2$的补偿点：植物的光合作用所吸收的$CO_2$的量等于细胞呼吸所释放出的$CO_2$量时的**外界$CO_2$浓度**
-    - $c$点是$CO_2$的饱和点，植物的**光合速率**达到最大时的**外界环境**的$CO_2$的最低浓度
-    - 限制因素：光照，温度
-    - 低于$CO_2$补偿点时，植物**不能**正常发育
-    - 农业上：**正其行，通其风**，增施农家肥增加$CO_2$的浓度，提高光合作用强度
+    - The absolute value of segment $oa$ represents the plant's respiration rate
+    - Point $b$ is the $\ce{CO2}$ compensation point: the **ambient $\ce{CO2}$ concentration** at which $\ce{CO2}$ absorbed by photosynthesis equals $\ce{CO2}$ released by cellular respiration
+    - Point $c$ is the $\ce{CO2}$ saturation point: the minimum **ambient $\ce{CO2}$ concentration** at which the plant's **photosynthetic rate** reaches its maximum
+    - Limiting factors: light, temperature
+    - Below the $\ce{CO2}$ compensation point, the plant **cannot** grow normally
+    - Agriculture: **align rows properly for ventilation** and apply organic farmyard manure to increase $\ce{CO2}$ concentration and boost photosynthesis
 
-  - 温度
-    - 主要是影响**暗反应中酶**的催化效率来影响光合速率
-    - 当**温度过高**或**光线不足**时，呼吸作用大于光合作用，**净光合作用**降低
-    - 农业：温室栽培，白天适当提高温度，晚上适当降低温度降低**呼吸作用**对有机物消耗
+  - Temperature
+    - Primarily affects photosynthetic rate by altering the catalytic efficiency of **enzymes in the dark reactions**
+    - When **temperature is too high** or **light is insufficient**, respiration exceeds photosynthesis and **net photosynthesis** decreases
+    - Agriculture: in greenhouse cultivation, moderately raise daytime temperature and lower nighttime temperature to reduce organic matter consumption by **respiration**
 
-- 光合作用的强度（速率）
-  - 概念
-    - 光合强度（光合速率）：**单位时间**内**单位面积叶片**吸收$CO_2$或放出$O_2$（积累有机物）的量
-    - 净光合速率（表观光合速率）：光合作用减去细胞呼吸的差数，叫净光合速率
-    - 总光合速率（实际光合速率）：同时测定呼吸速率并加到净光合速率中，叫总光合速率
-    - 光合速率与呼吸速率的数量关系
-      1. 净光合速率 $=$ 总光合速率 $-$ 呼吸速率
-      2. 净光合量 $=$ 实际光合量 $-$ 呼吸量
-      3. $CO_2$的吸收量 $=$ 光合同化量 $-$ 呼吸产生量
-      4. $O_2$的释放量 $=$ 光合作用产生量 $-$ 很小消耗量
-      5. 有机物的积累量 $=$ 光合生成量 $-$ 呼吸消耗量
+- Intensity (rate) of photosynthesis
+  - Concepts
+    - Photosynthetic intensity (rate): amount of $\ce{CO2}$ absorbed or $\ce{O2}$ released (or organic matter accumulated) per **unit time** per **unit leaf area**
+    - Net photosynthetic rate (apparent photosynthetic rate): gross photosynthesis minus cellular respiration
+    - Gross photosynthetic rate (actual photosynthetic rate): measured respiration rate added to net photosynthetic rate
+    - Quantitative relationships between photosynthesis and respiration
+      1. Net photosynthetic rate $=$ Gross photosynthetic rate $-$ Respiration rate
+      2. Net photosynthetic amount $=$ Actual photosynthetic amount $-$ Respiratory amount
+      3. $\ce{CO2}$ uptake $=$ Photosynthetic assimilation $-$ Respiratory production
+      4. $\ce{O2}$ release $=$ Photosynthetic production $-$ Respiratory consumption
+      5. Organic matter accumulation $=$ Photosynthetic synthesis $-$ Respiratory consumption
 
-  - 叶绿体，叶肉细胞和支柱光合速率的关系
+  - Relationship among photosynthetic rates of chloroplasts, mesophyll cells, and whole plants
 
     ![image-20200318154802247](/images/post/2020-07-07-biology-notes-for-exam/image-20200318154802247.png)
-    - 叶肉细胞的光补偿点$C$ $<$ 植株的光补偿点$D$
-    - 叶绿体，叶肉细胞，植株的光饱和点$E$相同
-    - 叶肉细胞的呼吸速率$B$ $<$ 植株的呼吸速率$A$
-    - 叶肉细胞的净光合速率 $>$ 植株的净光合速率
-    - 植株的总光合速率 $=$ 叶肉细胞的总光合速率 $=$ 叶绿体的光合速率
+    - Light compensation point of mesophyll cells $C$ $<$ light compensation point of the whole plant $D$
+    - Light saturation point $E$ is the same for chloroplasts, mesophyll cells, and the whole plant
+    - Respiration rate of mesophyll cells $B$ $<$ respiration rate of the whole plant $A$
+    - Net photosynthetic rate of mesophyll cells $>$ net photosynthetic rate of the whole plant
+    - Gross photosynthetic rate of the whole plant $=$ gross photosynthetic rate of mesophyll cells $=$ photosynthetic rate of chloroplasts
 
-  - 植物吸收和释放$CO_2$速率的日变化
+  - Diurnal variation in plant $\ce{CO2}$ uptake and release rates
 
     ![image-20200318160206078](/images/post/2020-07-07-biology-notes-for-exam/image-20200318160206078.png)
-    1. 表示环境中的**各种生态因素**（温度，光照强度，$CO_2$浓度等）对植物光合作用和呼吸作用的**综合影响**。假设一天内光照时段为$6\sim18$点
-    2. 植物的呼吸强度在一昼夜中，处于不断变化的状态，$0\sim a$段的绝对值只表示$0$时刻的植物呼吸强度
-    3. $d$和$h$时刻不是光合作用的起点和终点，在其前后均有光合作用，但是**光合作用速率**小于**呼吸作用速率**，是光补偿点。如果呼吸强度相等，由于$h$时刻大气中$CO_2$浓度低于$d$时刻，那么**$h$时刻的光照强度 $> d$时刻** ，$d\sim h$段植物的光合速率大于呼吸速率，植物吸收$CO_2$释放$O_2$积累有机物。
-    4. $a\sim b$段由于**温度逐渐降低**，细胞的**呼吸速率**逐渐降低
-    5. $c\sim d$段由于**光合作用**，植物**释放**的$CO_2$逐渐减少
-    6. $e\sim f$段**温度过高**，**蒸腾作用**强烈，气孔关闭，$CO_2$的**吸收减少**，净光合速率降低
-    7. $g\sim h$段因为傍晚**光照强度减弱**，净光合速率降低
-    8. $d$点植物体内的**有机物质量**最少，$h$点最大
-    9. $Oabcd$与$hi$围成的面积表示有机物的消耗量，$defgh$围成的面积表示有机物的生成量，生成量 $-$ 消耗量 $> 0$ 表示植物正常生长发育。
+    1. Represents the **combined effect** of **environmental ecological factors** (temperature, light intensity, $\ce{CO2}$ concentration, etc.) on plant photosynthesis and respiration. Assume daylight hours are $6\sim 18$.
+    2. Plant respiration intensity varies continuously over 24 hours; the absolute value of segment $0\sim a$ only represents the respiration intensity at hour $0$.
+    3. Points $d$ and $h$ are not the start and end of photosynthesis; photosynthesis occurs before and after them, but at a **lower rate than respiration**. They are light compensation points. If respiration rates are equal, because atmospheric $\ce{CO2}$ concentration at $h$ is lower than at $d$, **light intensity at $h$ $>$ light intensity at $d$**. During $d\sim h$, photosynthetic rate exceeds respiration rate, so the plant absorbs $\ce{CO2}$, releases $\ce{O2}$, and accumulates organic matter.
+    4. During $a\sim b$, **temperature gradually drops**, so cellular **respiration rate** decreases.
+    5. During $c\sim d$, due to **photosynthesis**, net **$\ce{CO2}$ release** by the plant gradually decreases.
+    6. During $e\sim f$, **excessively high temperature** causes intense **transpiration**, stomata close, **$\ce{CO2}$ uptake decreases**, and net photosynthetic rate drops (midday depression).
+    7. During $g\sim h$, evening **light intensity weakens**, lowering the net photosynthetic rate.
+    8. Organic matter mass in the plant is lowest at point $d$ and highest at point $h$.
+    9. The area enclosed by $Oabcd$ and $hi$ represents organic matter consumed, while the area enclosed by $defgh$ represents organic matter produced; $\text{production} - \text{consumption} > 0$ indicates normal plant growth and development.
 
-  - 光合速率
+  - Photosynthetic rate
 
     ![image-20200318153850218](/images/post/2020-07-07-biology-notes-for-exam/image-20200318153850218.png)
-    1. 曲线含义：在一定光照强度范围内，光合作用强度随**光照强度**增加而增加，达到某**一光照强度**后光合作用不再随着光照强度增加而增加。
-    2. 在光照条件下测定的植物净光合速率
-       - 植物释放$CO_2\to$ 植物的净光合速率 $> 0$
-       - 植物不吸收也不释放$CO_2\to$ 植物净光合速率 $=$ 0
-       - 植物吸收$CO_2 \to$ 植物的净光合速率 $< 0$
-    3. 在黑暗条件下测定的是植物的**呼吸速率**
-       - 黑暗条件下植物释放$CO_2$的速率是植物的**呼吸速率**
-       - 光照条件下的植物释放$CO_2$的速率是植物的**净光合速率**（负值）
-       - 植物的呼吸速率是**定植**
-    4. 总光合速率**不能直接测出**，只能计算得出
-    5. 植物是否正常发育，看净光合速率
+    1. Meaning of the curve: within a certain range, photosynthetic rate increases with **light intensity**, and beyond a certain **light intensity**, photosynthesis no longer increases with light intensity.
+    2. Net photosynthetic rate measured under light
+       - Plant releases $\ce{CO2} \to$ net photosynthetic rate $< 0$
+       - Plant neither absorbs nor releases $\ce{CO2} \to$ net photosynthetic rate $= 0$
+       - Plant absorbs $\ce{CO2} \to$ net photosynthetic rate $> 0$
+    3. **Respiration rate** measured in the dark
+       - Rate of $\ce{CO2}$ release in the dark is the plant's **respiration rate**
+       - Rate of $\ce{CO2}$ absorption under light is the plant's **net photosynthetic rate** (release corresponds to a negative value)
+       - The plant's respiration rate is treated as a **constant**
+    4. Gross photosynthetic rate **cannot be measured directly** and can only be calculated
+    5. Whether a plant grows normally depends on its net photosynthetic rate
 
-## 细胞的生命历程
+## Life History of Cells
 
-### 细胞的增殖
+### Cell Proliferation
 
-- 模拟探究细胞表面积和体积的关系
-  - 原理：$NaOH$与酚酞相遇 $\to$ 紫色
-    - $NaOH$ 在琼脂块中的扩散速率相同
-    - 模拟细胞大小与物质运输的效率的关系
-  - 实验结论：
-    1. 琼脂块的表面积和体积之比随着琼脂块的增大而减小
-    2. $NaOH$的扩散体积和整个琼脂块的增大而减小
-  - 结论：细胞体积越大，其相对表面积越小，细胞的物质运输效率越低
+- Simulation experiment investigating the relationship between cell surface area and volume
+  - Principle: $\ce{NaOH}$ turns purple/pink upon reacting with phenolphthalein
+    - Diffusion rate of $\ce{NaOH}$ in agar blocks is constant
+    - Simulates the relationship between cell size and substance transport efficiency
+  - Experimental findings:
+    1. The surface-area-to-volume ratio of agar blocks decreases as block size increases
+    2. The ratio of $\ce{NaOH}$ diffusion volume to total agar block volume decreases as block size increases
+  - Conclusion: the larger the cell volume, the smaller its relative surface area, and the lower its substance transport efficiency
 
-- 细胞不能无限长大的原因
-  1. 细胞的**表面积**与**体积**的关系，**限制**了细胞的长大
-  2. 细胞核与细胞质的比例（细胞核的控制能力，限制了长大）
+- Reasons why cells cannot grow indefinitely
+  1. The relationship between cell **surface area** and **volume** **limits** cell growth
+  2. The nuclear-to-cytoplasmic ratio (the control capacity of the nucleus limits cell size)
 
-#### 细胞的增殖通过有丝分裂
+#### Cell Proliferation via Mitosis
 
-- 细胞增殖是重要的生命活动，是生物体生长发育繁殖的基础
-- 真核细胞
-  - 无丝分裂：蛙的红细胞，_其他真核细胞_
-  - 有丝分裂：受精卵，胚胎细胞，体细胞，干细胞，_精原细胞（有丝 / 减数）_，_卵原细胞（有丝 / 减数）_
-    - 特点：复制一次，分裂一次
-  - 减数分裂：动物的精（卵）原细胞，植物的孢子母细胞
-    - 特点：复制一次，连续分裂$2$次
-- 原核细胞
-  - 二分裂
+- Cell proliferation is a vital life activity and the basis for growth, development, and reproduction of organisms
+- Eukaryotic cells
+  - Amitosis: frog erythrocytes, _other specialized eukaryotic cells_
+  - Mitosis: zygotes, embryonic cells, somatic cells, stem cells, _spermatogonia (mitosis / meiosis)_, _oogonia (mitosis / meiosis)_
+    - Feature: replicates once, divides once
+  - Meiosis: animal spermatogonia/oogonia, plant spore mother cells
+    - Feature: replicates once, divides twice consecutively
+- Prokaryotic cells
+  - Binary fission
 
-#### 细胞周期
+#### Cell Cycle
 
-<img src="/images/post/2020-07-07-biology-notes-for-exam/2020-03-25.png" alt="截屏2020-03-25上午8.56.34" style="zoom:33%;" />
+<img src="/images/post/2020-07-07-biology-notes-for-exam/2020-03-25.png" alt="Cell cycle diagram" style="zoom:33%;" />
 
-- 分裂周期：一次分裂完成到下一次细胞分裂完成，为一个细胞周期。经过一个细胞周期完成了一次细胞的增殖。
-- 分裂间期：是细胞生长的阶段，为分裂期做物质准备
-- 在细胞生长阶段，分裂间期较长，分裂期较短
-- 神经细胞，浆细胞等高度分化的细胞不会分裂
+- Cell cycle: from the completion of one division to the completion of the next cell division constitutes one cell cycle. Completing one cell cycle accomplishes one round of cell proliferation.
+- Interphase: the cell growth phase that prepares materials for division
+- During cell proliferation, interphase is longer and the mitotic phase (M phase) is shorter
+- Highly differentiated cells such as nerve cells and plasma cells do not divide
 
-##### 分裂间期
+##### Interphase
 
-![截屏2020-03-25上午9.06.10](/images/post/2020-07-07-biology-notes-for-exam/截屏2020-03-25上午9.06.10.png)
+![Interphase diagram](/images/post/2020-07-07-biology-notes-for-exam/截屏2020-03-25上午9.06.10.png)
 
-- $G_1$期：主要进行$RNA$、蛋白质、酶的合成，为$S$期$DNA$的合成做准备
+- $G_1$ phase: primarily synthesizes $RNA$, proteins, and enzymes in preparation for $DNA$ synthesis in $S$ phase
 
-- $S$ 期：主要进行$DNA$的复制（合成），使$DNA$分子数目加倍
+- $S$ phase: primarily performs $DNA$ replication (synthesis), doubling the number of $DNA$ molecules
 
-- $G_2$期：主要是进行$RNA $、蛋白质的合成，为分裂期纺锤丝的形成做准
+- $G_2$ phase: primarily synthesizes $RNA$ and proteins in preparation for spindle fiber formation during division
 
-- 染色体数目根据着丝点决定
-- 染色体的复制实质是$DNA$分子的复制
+- Chromosome number is determined by the number of centromeres
+- Chromosome replication is fundamentally the replication of $DNA$ molecules

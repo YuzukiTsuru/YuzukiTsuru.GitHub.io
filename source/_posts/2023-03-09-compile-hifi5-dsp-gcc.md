@@ -1,60 +1,60 @@
 ---
-title: '自行编译 HIFI5 DSP 使用的 GCC 编译器'
+title: 'Building a GCC Toolchain for the HiFi 5 DSP'
 tags: [SoC, Toolchain]
 date: 2023-03-09 00:00:00
 ---
 
-## HIFI5 DSP
+## HiFi 5 DSP
 
-基于 Cadence Xtensa HIFI5 DSP 进行开发，该DSP 具有:
+Based on the Cadence Xtensa HiFi 5 DSP, this core provides:
 
-- 以 72 位元累加器支援每循环 8 个32x32 位元乘数累加器(multiplier-accumulators，MACs)
-- 在特定条件下，支援每循环 16 个 16x16 位元 MACs
-- 5 个超长指令集(VLIW) 插槽架构，能够每循环发出 2 个 128 位元负载
-- 备有向量浮点运算单元，提供高达每循环 16 个单精密度 IEEE 浮点运算 MAC
+- 8 32x32-bit multiplier-accumulators (MACs) per cycle with 72-bit accumulators
+- Up to 16 16x16-bit MACs per cycle under specific conditions
+- A 5-slot Very Long Instruction Word (VLIW) architecture capable of issuing two 128-bit loads per cycle
+- A vector floating-point unit delivering up to 16 single-precision IEEE floating-point MACs per cycle
 
-## 关于 XCC 与 Xtensa Xplorer
+## About XCC and Xtensa Xplorer
 
-《xtensa_xcc_compiler_ug.pdf》 中这样介绍：
+As described in `xtensa_xcc_compiler_ug.pdf`:
 
-> Xtensa C 和 C++编译器（XCC）是针对所有Xtensa处理器的高级优化编译器。XCC扩充了标准Xtensa GNU软件开发工具链、汇编器、链接器、调试器、库和二进制实用程序。虽然XCC的操作类似于标准GNUC和C++编译器（GCC），但XCC通过改进的优化和代码生成技术提供了对TIE（Tensilica指令扩展语言）的支持，以及卓越的执行性能和更小的编译代码大小。
+> The Xtensa C and C++ Compiler (XCC) is an advanced optimizing compiler for all Xtensa processors. XCC extends the standard Xtensa GNU software development toolchain, assembler, linker, debugger, libraries, and binary utilities. While XCC operates similarly to standard GNU C and C++ compilers (GCC), it provides support for TIE (Tensilica Instruction Extension language), superior execution performance, and smaller compiled code size through improved optimization and code generation techniques.
 
-而 Xtensa Xplorer IDE 是基于 Eclipse 的 IDE，方便调试。
+Meanwhile, Xtensa Xplorer is an Eclipse-based IDE designed for convenient debugging.
 
-既然 XCC 基于 GCC，那可不可以抛弃专有的 TIE，SIMD 加速指令，将HIFI5 作为一个单纯的 Xtensa LX7 来使用。
+Since XCC is based on GCC, it is possible to drop the proprietary TIE and SIMD acceleration instructions and use the HiFi 5 simply as a standard Xtensa LX7 core.
 
-## 自行编译 GCC for HIFI5
+## Building GCC for HiFi 5 from Source
 
-为了编译交叉编译工具链，我们需要两个工具：
+To build the cross-compilation toolchain, two components are required:
 
-- 目标核心的 `xtensa-config-overlay.tar.gz` 配置文件
+- The target core's `xtensa-config-overlay.tar.gz` configuration file
 - https://github.com/crosstool-ng/crosstool-ng
 
-`config-overlay` 是一个tar文件，其中包含各种工具链工具（如binutils、gcc和gdb）所需的处理器配置相关文件的修改版本。而 `crosstool-ng` 作为编译交叉编译工具链的脚本。
+`config-overlay` is a tar archive containing modified processor configuration files needed by toolchain components such as binutils, gcc, and gdb, while `crosstool-ng` serves as the build framework for compiling the cross-toolchain.
 
-由于 HIFI5 使用的是 Xtensa LX7，我们可以寻找相同的 [esp32-s3 的配置文件](https://github.com/espressif/xtensa-overlays/tree/master/xtensa_esp32s3)，也可以去奇妙的 FTP 上下载 HIFI5 使用的 `xtensa-config-overlay.tar.gz`，这里给一个下载的[链接](https://github.com/YuzukiHD/R128Module/blob/main/Misc/HIFI5DSP/xtensa-config-overlay.tar.gz)
+Because HiFi 5 uses an Xtensa LX7 base architecture, you can either look for a matching [ESP32-S3 configuration file](https://github.com/espressif/xtensa-overlays/tree/master/xtensa_esp32s3) or obtain the `xtensa-config-overlay.tar.gz` specific to HiFi 5 from an FTP mirror. A download link is provided here: [xtensa-config-overlay.tar.gz](https://github.com/YuzukiHD/R128Module/blob/main/Misc/HIFI5DSP/xtensa-config-overlay.tar.gz)
 
-### 转换 overlay
+### Converting the Overlay
 
-然后需要将这个overlay文件转换成对应的结构树，使用脚本 [make-overlay.sh](https://github.com/foss-xtensa/xtensa-config/blob/master/make-overlay.sh)
+Next, convert the overlay archive into the corresponding directory tree using the [make-overlay.sh](https://github.com/foss-xtensa/xtensa-config/blob/master/make-overlay.sh) script:
 
 ```
 wget https://raw.githubusercontent.com/foss-xtensa/xtensa-config/master/make-overlay.sh; chmod a+x make-overlay.sh
 ```
 
-运行脚本，参数：`./make-overlay.sh <core-name> <source-configuration-overlay> <result-directory>`
+Run the script with the arguments `./make-overlay.sh <core-name> <source-configuration-overlay> <result-directory>`:
 
 ```
 ./make-overlay.sh hifi5-dsp xtensa-config-overlay.tar.gz .
 ```
 
-然后就会生成转换好了的 `xtensa_hifi5-dsp.tar.gz`
+This generates the converted `xtensa_hifi5-dsp.tar.gz` file.
 
-### 编译交叉编译工具链
+### Building the Cross-Compilation Toolchain
 
-首先安装 crosstool-ng 工具，参考官方文档 https://crosstool-ng.github.io/docs/install/，并且把转换后的 `xtensa_hifi5-dsp.tar.gz` 放到 `/root/xtensa-hifi5-dsp` 文件夹下
+First, install `crosstool-ng` following the official documentation at https://crosstool-ng.github.io/docs/install/, and place the converted `xtensa_hifi5-dsp.tar.gz` inside the `/root/xtensa-hifi5-dsp` directory.
 
-然后配置 `ct-ng menuconfig` 选择下列选项，这里使用的是 esp 所提供的 newlib 作为 clib
+Then run `ct-ng menuconfig` and configure the following options. Here we use Espressif's `newlib` fork as the C library:
 
 ```
 Target options  --->
@@ -74,7 +74,7 @@ C-library  --->
 	(esp-4.1.0_20230208) Branch/tag to check out
 ```
 
-然后编译即可 `ct-ng build`
+Start the build with `ct-ng build`:
 
 ```
 ~# ct-ng build
@@ -116,4 +116,4 @@ C-library  --->
 [INFO ]  =================================================================
 ```
 
-等待编译完成即可
+Wait for the build to complete.

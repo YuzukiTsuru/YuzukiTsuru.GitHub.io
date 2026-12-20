@@ -1,31 +1,31 @@
 ---
-title: lessampler 开发日记 （二）
+title: lessampler Dev Diary (Part 2)
 tags: [C++, lessampler]
 date: 2022-07-21 00:00:00
 ---
 
-最近沉迷拂拂，来糊弄一下
+I've been hooked on FFXIV lately, so here is a quick post.
 
-## Linux Bash 导致的 `terminate called after throwing an instance of 'std::invalid_argument'`
+## `terminate called after throwing an instance of 'std::invalid_argument'` Caused by Linux Bash
 
 ![image-20220721232317584](/images/post/2022-07-21-lessampler-dev-diary-pt2/image-20220721232317584.png)
 
-心血来潮，在 Linux 里运行下 lessampler，结果报错了。
+On a whim, I tried running lessampler on Linux and hit an error.
 
-看上去是一个 `stoi` 转换的问题，唯一的调用在 `libUTAU` 里作为命令行解析器。把 `!120` 转换为 `120` 作为 tempo。
+It looks like a `stoi` conversion error. The only call site is in `libUTAU`'s command-line parser, which converts `!120` to `120` for the tempo.
 
 ![image-20220721232453060](/images/post/2022-07-21-lessampler-dev-diary-pt2/image-20220721232453060.png)
 
-那就启动调试器看看，这里给的数据是啥，结果离谱的事情来了，IDE 里启动没有任何问题。
+So I launched the debugger to inspect the input data—and strangely enough, running it inside the IDE worked without any issues.
 
 ![image-20220721232658909](/images/post/2022-07-21-lessampler-dev-diary-pt2/image-20220721232658909.png)
 
-看来问题还是出在 bash 里，由于 bash 的特殊功能，无法以 `!` 作为参数所以使用了一个转义符号，直接运行会显示 `event not found`
+The culprit turned out to be bash. Because of bash history expansion, `!` cannot be passed unescaped as an argument (running it directly produces `event not found`), so I had added an escape backslash.
 
 ![image-20220721232820098](/images/post/2022-07-21-lessampler-dev-diary-pt2/image-20220721232820098.png)
 
-估计是转义的锅，开 `strace` 看看
+Suspecting the escaping, I ran `strace` to check.
 
 ![image-20220721232941845](/images/post/2022-07-21-lessampler-dev-diary-pt2/image-20220721232941845.png)
 
-然后就发现居然加了2层转义。。。那行吧。
+And sure enough, two layers of escaping had been added. Well, that explains it.

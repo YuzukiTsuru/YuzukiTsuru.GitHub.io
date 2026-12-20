@@ -1,12 +1,12 @@
 ---
-title: 'Windows Server 2025 更换 NAS 存储池中的磁盘'
+title: 'Replacing a Disk in a Windows Server 2025 NAS Storage Pool'
 tags: [Windows, NAS]
 date: 2025-05-17 00:00:00
 ---
 
-最近 NAS 掉盘了，无法正常使用，需要更换一块磁盘。
+A disk in the NAS recently dropped offline and became unusable, requiring a replacement.
 
-先看一下坏的盘
+First, inspect the failed disk:
 
 ```powershell
 Get-PhysicalDisk | Where-Object –Property HealthStatus –ne Healthy
@@ -14,7 +14,7 @@ Get-PhysicalDisk | Where-Object –Property HealthStatus –ne Healthy
 
 ![image-20250517092336041](../images/post/2025-05-17-windows-server-2025-nas-storage-pool/image-20250517092336041.png)
 
-新盘插入之后加入存储池中，之后需要运行命令将坏的盘退休
+After inserting the new disk and adding it to the storage pool, run the following commands to retire the failed disk:
 
 ```powershell
 $FailedDisk = Get-PhysicalDisk | Where-Object –Property HealthStatus –ne Healthy
@@ -23,8 +23,8 @@ $FailedDisk | Set-PhysicalDisk –Usage Retired
 
 ![image-20250517092438671](../images/post/2025-05-17-windows-server-2025-nas-storage-pool/image-20250517092438671.png)
 
-然后需要重建磁盘库，点击修复磁盘库
+Next, rebuild the virtual disk by clicking Repair Virtual Disk:
 
 ![image-20250517092454435](../images/post/2025-05-17-windows-server-2025-nas-storage-pool/image-20250517092454435.png)
 
-等待修复完成，删除损坏的盘
+Wait for the repair to complete, then remove the damaged disk.

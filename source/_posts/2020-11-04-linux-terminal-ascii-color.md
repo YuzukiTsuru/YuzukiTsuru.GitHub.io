@@ -1,52 +1,52 @@
 ---
-title: Linux 终端模拟器ASCII操作码与颜色
+title: Linux Terminal Emulator ASCII Control Codes and Colors
 tags: [Linux]
 fullTable: true
 date: 2020-11-04 00:00:00
 ---
 
-| 命令 `echo -e ${cmd}` | 效果                   |
-| --------------------- | ---------------------- |
-| `\033[?25l`           | 隐藏光标               |
-| `\033[?25h`           | 显示光标               |
-| `\33[0m`              | 关闭所有属性           |
-| `\33[1m`              | 设置高亮度             |
-| `\33[4m`              | 下划线                 |
-| `\33[5m`              | 闪烁                   |
-| `\33[7m`              | 反显                   |
-| `\33[8m`              | 消隐                   |
-| `\33[30m -- \33[37m`  | 设置前景色             |
-| `\33[40m -- \33[47m`  | 设置背景色             |
-| `\33[nA`              | 光标上移n行            |
-| `\33[nB`              | 光标下移n行            |
-| `\33[nC`              | 光标右移n行            |
-| `\33[nD`              | 光标左移n行            |
-| `\33[y;xH`            | 设置光标位置           |
-| `\33[2J`              | 清屏                   |
-| `\33[K`               | 清除从光标到行尾的内容 |
-| `\33[s`               | 保存光标位置           |
-| `\33[u`               | 恢复光标位置           |
-| `\33[?25l`            | 隐藏光标               |
-| `\33[?25h`            | 显示光标               |
+| Command `echo -e ${cmd}` | Effect                           |
+| ------------------------ | -------------------------------- |
+| `\033[?25l`              | Hide cursor                      |
+| `\033[?25h`              | Show cursor                      |
+| `\33[0m`                 | Reset all attributes             |
+| `\33[1m`                 | Set high brightness              |
+| `\33[4m`                 | Underline                        |
+| `\33[5m`                 | Blink                            |
+| `\33[7m`                 | Reverse video                    |
+| `\33[8m`                 | Conceal                          |
+| `\33[30m -- \33[37m`     | Set foreground color             |
+| `\33[40m -- \33[47m`     | Set background color             |
+| `\33[nA`                 | Move cursor up n lines           |
+| `\33[nB`                 | Move cursor down n lines         |
+| `\33[nC`                 | Move cursor right n columns      |
+| `\33[nD`                 | Move cursor left n columns       |
+| `\33[y;xH`               | Set cursor position              |
+| `\33[2J`                 | Clear screen                     |
+| `\33[K`                  | Clear from cursor to end of line |
+| `\33[s`                  | Save cursor position             |
+| `\33[u`                  | Restore cursor position          |
+| `\33[?25l`               | Hide cursor                      |
+| `\33[?25h`               | Show cursor                      |
 
-| 字背景颜色范围 | 40----49 |
-| -------------- | -------- |
-| 40             | 黑       |
-| 41             | 深红     |
-| 42             | 绿       |
-| 43             | 黄色     |
-| 44             | 蓝色     |
-| 45             | 紫色     |
-| 46             | 深绿     |
-| 47             | 白色     |
+| Background Color Range | 40----49   |
+| ---------------------- | ---------- |
+| 40                     | Black      |
+| 41                     | Dark Red   |
+| 42                     | Green      |
+| 43                     | Yellow     |
+| 44                     | Blue       |
+| 45                     | Purple     |
+| 46                     | Dark Green |
+| 47                     | White      |
 
-| 字颜色 | 30----39 |
-| ------ | -------- |
-| 30     | 黑       |
-| 31     | 红       |
-| 32     | 绿       |
-| 33     | 黄       |
-| 34     | 蓝色     |
-| 35     | 紫色     |
-| 36     | 深绿     |
-| 37     | 白色     |
+| Foreground Color | 30----39   |
+| ---------------- | ---------- |
+| 30               | Black      |
+| 31               | Red        |
+| 32               | Green      |
+| 33               | Yellow     |
+| 34               | Blue       |
+| 35               | Purple     |
+| 36               | Dark Green |
+| 37               | White      |

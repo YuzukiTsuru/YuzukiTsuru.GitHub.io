@@ -1,10 +1,10 @@
 ---
-title: CMAKE与宏区分开发版本与发行版本
+title: Distinguishing Development and Release Builds with CMake and Macros
 tags: [C++, CMake]
 date: 2020-01-27 00:00:00
 ---
 
-例如我在一个函数中写出：
+For example, suppose a function contains:
 
 ```cpp
 #if DEBUG
@@ -14,8 +14,8 @@ date: 2020-01-27 00:00:00
 #endif
 ```
 
-我需要在 `DEBUG` 模式下通过使用 `DEBUGRUN()` 函数来获取输出，但是CMAKE不知道自己是不是在 `DEBUG` 的模式下。  
-要解决这个问题，只需要在 `CMakeLists.txt` 中定义即可：
+I want to obtain debug output in `DEBUG` mode by calling `DEBUGRUN()`, but CMake does not automatically know whether it is building in `DEBUG` mode.  
+To solve this, simply add the following definition in `CMakeLists.txt`:
 
 ```cmake
 if (CMAKE_BUILD_TYPE STREQUAL Debug)
@@ -23,9 +23,9 @@ if (CMAKE_BUILD_TYPE STREQUAL Debug)
 endif ()
 ```
 
-其中 `CMAKE_BUILD_TYPE` 是通过 `cmake -DCMAKE_BUILD_TYPE=Debug .` 来定义的，在CLion中已经通过 `Build -> CMake` 选项自动设置了。
+Here, `CMAKE_BUILD_TYPE` is defined via `cmake -DCMAKE_BUILD_TYPE=Debug .`, which in CLion is automatically configured under `Build -> CMake`.
 
-这样再运行可执行文件时就会执行 `DEBUGRUN` 函数了。如果不希望使用 `DEBUGRUN` 函数，只需将Debug改为Release即可：
+When running the executable, `DEBUGRUN` will now be executed. To disable `DEBUGRUN`, simply change `Debug` to `Release`:
 
 ```bash
 cmake -DCMAKE_BUILD_TYPE=Release .

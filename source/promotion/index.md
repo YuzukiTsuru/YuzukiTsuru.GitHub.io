@@ -1,4 +1,4 @@
 ---
-title: Promotion | 推广
+title: Promotion
 layout: promotion
 ---

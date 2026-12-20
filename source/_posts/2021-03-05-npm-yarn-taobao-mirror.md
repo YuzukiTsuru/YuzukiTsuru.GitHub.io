@@ -1,5 +1,5 @@
 ---
-title: npm yarn 设置淘宝镜像源
+title: Configuring Taobao Registry Mirrors for npm and Yarn
 tags: [JavaScript]
 date: 2021-03-05 00:00:00
 ---

@@ -1,23 +1,23 @@
 ---
-title: OpenixCLI utils 模块：统一错误类型与双模式日志架构
+title: 'OpenixCLI utils Module: Unified Error Types and Dual-Mode Logging Architecture'
 tags: [Embedded, Rust, OpenixCLI]
 date: 2026-04-26 00:00:00
 permalink: /posts/openixcli-utils-module/
 ---
 
-本文分析 OpenixCLI 公共基础设施模块 `utils`（`src/utils/`）的错误处理体系与双模式日志架构。该模块包含错误定义 `error.rs`、进度与日志门面 `logger.rs` 以及终端日志后端 `terminal.rs`，向上层全部业务模块提供统一的 `FlashError`/`FlashResult` 错误传播机制，并支持日志在 CLI 标准输出与 TUI 异步通道之间透明切换。
+This article analyzes the error handling system and dual-mode logging architecture of the shared infrastructure module `utils` (`src/utils/`) in OpenixCLI. Comprising error definitions (`error.rs`), the progress and logging facade (`logger.rs`), and the terminal logging backend (`terminal.rs`), this module provides a unified `FlashError`/`FlashResult` error propagation mechanism to all upper-level business modules and supports transparent switching of log output between CLI standard output and the TUI asynchronous channel.
 
-## 1. 统一错误体系（`FlashError`）
+## 1. Unified Error Hierarchy (`FlashError`)
 
-`error.rs` 基于 `thiserror` 派生宏定义 `FlashError` 枚举及类型别名 `pub type FlashResult<T> = Result<T, FlashError>`。通过 `#[error("...")]` 模板属性与 `#[from]` 自动转换标注，标准 I/O 错误（`std::io::Error`）、固件解析错误（`PackerError`）与底层 USB 库错误（`libefex::EfexError`）均可经由 `?` 操作符无摩擦地向上传播。错误变体的层次分类如下图所示。
+`error.rs` defines the `FlashError` enum and the type alias `pub type FlashResult<T> = Result<T, FlashError>` using `thiserror` derive macros. Through `#[error("...")]` format attributes and `#[from]` automatic conversions, standard I/O errors (`std::io::Error`), firmware parsing errors (`PackerError`), and underlying USB library errors (`libefex::EfexError`) propagate seamlessly via the `?` operator. The hierarchical categorization of error variants is shown below.
 
 ```mermaid
 graph TD
-    A[FlashError] --> B[固件错误]
-    A --> C[设备错误]
-    A --> D[刷写过程错误]
-    A --> E[组件缺失错误]
-    A --> F[外部错误]
+    A[FlashError] --> B[Firmware Errors]
+    A --> C[Device Errors]
+    A --> D[Flashing Process Errors]
+    A --> E[Missing Component Errors]
+    A --> F[External Errors]
 
     B --> B1[FirmwareNotFound]
     B --> B2[InvalidFirmwareFormat]
@@ -42,7 +42,7 @@ graph TD
     F --> F1[Io / Packer / Libefex / Unknown]
 ```
 
-关键定义片段如下：
+Key definitions are excerpted below:
 
 ```rust
 #[derive(Debug, Error)]
@@ -76,9 +76,9 @@ pub enum FlashError {
 pub type FlashResult<T> = Result<T, FlashError>;
 ```
 
-## 2. 双模式日志架构与 `log` 门面集成
+## 2. Dual-Mode Logging Architecture and `log` Facade Integration
 
-OpenixCLI 需同时服务于命令行批处理与全屏交互式 TUI 两种运行环境。为此，`terminal.rs` 维护了一个基于 `once_cell::sync::Lazy` 与 `Mutex` 保护的全局通道发送端 `TUI_LOG_SENDER`：
+OpenixCLI serves both command-line batch execution and a full-screen interactive TUI environment. To support both, `terminal.rs` maintains a global channel sender `TUI_LOG_SENDER` protected by `once_cell::sync::Lazy` and `Mutex`:
 
 ```rust
 static TUI_LOG_SENDER: Lazy<Mutex<Option<mpsc::UnboundedSender<TuiLogMessage>>>> =
@@ -102,10 +102,10 @@ fn send_to_tui(level: TuiLogLevel, message: &str) -> bool {
 }
 ```
 
-每次日志输出均先尝试向 `TUI_LOG_SENDER` 投递结构化消息 `TuiLogMessage`（含 `Info`/`Success`/`Warn`/`Error`/`Debug` 级别与文本内容）；若通道未注册（即处于 CLI 模式），则调用 `MULTI_PROGRESS.suspend(...)` 临时挂起 `indicatif` 进度条后再向标准输出打印带彩色前缀的日志，从而防止终端日志与动态进度条发生字符交错。
+Every log emission first attempts to dispatch a structured `TuiLogMessage` (containing an `Info`/`Success`/`Warn`/`Error`/`Debug` level and text payload) to `TUI_LOG_SENDER`. If no channel is registered (i.e., in CLI mode), it invokes `MULTI_PROGRESS.suspend(...)` to temporarily suspend the `indicatif` progress bar before printing color-prefixed logs to standard output, preventing terminal log text from interleaving with active progress bars.
 
-`TermLogger` 实现了标准 `log::Log` trait，在 `TermLogger::init(verbose)` 中注册为全局日志后端，依据 `verbose` 开关设置最大过滤级别（`LevelFilter::Debug` 或 `LevelFilter::Info`），并在 `enabled()` 中优先放行来源为 `openixcli` 与 `libefex` 模块的日志记录。
+`TermLogger` implements the standard `log::Log` trait and is registered as the global logging backend in `TermLogger::init(verbose)`, configuring the maximum filter level (`LevelFilter::Debug` or `LevelFilter::Info`) according to the `verbose` flag and prioritizing log records originating from the `openixcli` and `libefex` modules inside `enabled()`.
 
-## 3. `Logger` 进度与日志联合门面
+## 3. `Logger`: Combined Progress and Logging Facade
 
-`logger.rs` 中的 `Logger` 结构体以 `Arc<ProgressReporter>` 持有全局进度报告器并派生 `Clone`，使主控制器与各子处理器得以共享同一套日志与阶段进度接口（如 `begin_stage`、`set_current_partition`、`update_progress_with_speed`、`complete_stage` 及各级日志输出），在保持线程安全的同时避免了调用层直接耦合底层进度条与日志后端细节。
+The `Logger` struct in `logger.rs` holds the global progress reporter via `Arc<ProgressReporter>` and derives `Clone`, enabling the main controller and sub-handlers to share a single interface for logging and stage progress updates (such as `begin_stage`, `set_current_partition`, `update_progress_with_speed`, `complete_stage`, and leveled log methods), preserving thread safety while decoupling callers from the underlying progress bar and logging backend details.

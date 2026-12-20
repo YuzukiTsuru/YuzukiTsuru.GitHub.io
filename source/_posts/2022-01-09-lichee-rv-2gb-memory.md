@@ -1,53 +1,53 @@
 ---
-title: 'Lichee RV 内存小了？改到2G来玩！'
+title: 'Lichee RV Short on Memory? Upgrading to 2GB'
 tags: [Linux, Hardware, SoC]
 date: 2022-01-09 00:00:00
 ---
 
-## 在这之前
+## Background
 
-这是一个计算条，D1核心配上512MB内存。
+This is a compute stick built around the D1 core paired with 512MB of RAM.
 
 ![ec02517e-e547-4847-b85d-7c188894bc5d-IMG_3350.JPG](/images/post/2022-01-09-lichee-rv-2gb-memory/1641708234554-ec02517e-e547-4847-b85d-7c188894bc5d-img_3350-resized.jpg)
 
 ![ee510bf7-eccf-438d-acc2-5c5727159d76-image.png](/images/post/2022-01-09-lichee-rv-2gb-memory/1641708282964-ee510bf7-eccf-438d-acc2-5c5727159d76-image.png)
 
-运行正常系统已经完全够用了，不过我不是那种正常的人，写的一个小程序经常把内存用完被oom杀了。
+For running a standard system, 512MB is plenty. However, a small program I wrote kept exhausting all available memory and getting killed by the OOM killer.
 
 ![1941bbae-7619-4797-bd11-f4f1b9241c85-SDA.png](/images/post/2022-01-09-lichee-rv-2gb-memory/1641709794286-1941bbae-7619-4797-bd11-f4f1b9241c85-sda.png)
 
-## ++内存
+## Upgrading the Memory
 
-查阅了一下资料（某宝），发现我钱包能承担的2G内存颗粒只有D9STR，也就是镁光MT41K1G16DGA-125:A，全新芯片280左右，但是二手只需要135。Datasheet显示这是一颗双晶DDR3L芯片。
+After searching online marketplaces (Taobao), the only 2GB memory IC within my budget turned out to be the D9STR—Micron `MT41K1G16DGA-125:A`. A brand-new chip costs around 280 RMB, while a pulled/used one is only 135 RMB. According to the datasheet, this is a dual-die DDR3L chip.
 
 ![a3469e03-9158-4164-88ba-dc006ff917a5-image.png](/images/post/2022-01-09-lichee-rv-2gb-memory/1641708693592-a3469e03-9158-4164-88ba-dc006ff917a5-image.png)
 
-那就麻烦了，如果RV板子没有提供Two Rank，那就没办法驱动这颗芯片。于是查阅了Lichee RV的电路图
+That posed a potential issue: if the Lichee RV board did not wire up two ranks, it would not be able to drive this chip. So I checked the Lichee RV schematic.
 
 ![a314a199-3d8b-4a0c-957a-15b5a0dde08f-image.png](/images/post/2022-01-09-lichee-rv-2gb-memory/1641708794550-a314a199-3d8b-4a0c-957a-15b5a0dde08f-image.png)
 
-好欸，LicheeRV 的CS#，ODT#，CK都是按照TwoRank的接法连接的，所以可以直接替换了！
+Fortunately, `CS#`, `ODT#`, and `CK` on the Lichee RV are all wired for a two-rank configuration, meaning it can be swapped in directly.
 
-## 准备材料
+## Materials Needed
 
-- Lichee RV 计算条\*1
-- 热风枪\*1
-- 电烙铁\*1
-- D9STR\*1
-- 焊接材料若干
-- 洗板水+清洁材料
+- Lichee RV compute stick \*1
+- Hot air rework station \*1
+- Soldering iron \*1
+- D9STR IC \*1
+- Assorted soldering consumables (flux, solder wick, etc.)
+- PCB cleaner and cleaning supplies
 
-## 开始魔改
+## Hardware Modification
 
-**注意，魔改有失败风险，保修肯定是没有了。请确认拥有BGA拆焊能力再进行魔改！**
+**Note: This hardware modification carries a risk of failure and will definitely void the warranty. Make sure you have solid BGA desoldering and soldering skills before attempting it.**
 
 <iframe src="//player.bilibili.com/player.html?aid=508031515&bvid=BV1Xu411U7nq&cid=480603195&page=1" scrolling="no" border="0" frameborder="no" framespacing="0" allowfullscreen="true" width="100%" height="600px"> </iframe>
 
-风枪温度360，风速40。拆焊之前记得上点油。焊接BGA差不多了要用镊子轻轻推一下，看看会不会归位，如果可以归位那就焊接完成了。
+Set the hot air gun temperature to 360°C and airflow to 40. Remember to apply flux before desoldering. When soldering the new BGA chip, once the solder has reflowed, gently nudge the chip with tweezers to check if it snaps back into alignment—if it does, the soldering is complete.
 
-当然颜值党肯定要把焊油洗干净的QwQ
+Of course, for a clean finish, wash off all residual flux thoroughly.
 
-## 结果
+## Results
 
 [![15d51f68-84ff-4d47-a3cd-488040703745-daas.jpg](/images/post/2022-01-09-lichee-rv-2gb-memory/1641709323873-15d51f68-84ff-4d47-a3cd-488040703745-daas-resized.jpg)](https://bbs.aw-ol.com/assets/uploads/files/1641709323873-15d51f68-84ff-4d47-a3cd-488040703745-daas.jpg)
 
@@ -55,8 +55,8 @@ date: 2022-01-09 00:00:00
 
 [![ecf24651-dac7-41ba-86e7-51e36db04c0f-DE`}@R(8}O0JSV}RWMQ7{LH.png](/images/post/2022-01-09-lichee-rv-2gb-memory/1641709348831-ecf24651-dac7-41ba-86e7-51e36db04c0f-de-96-r-8-o0jsv-rwmq7-lh.png)](https://bbs.aw-ol.com/assets/uploads/files/1641709348831-ecf24651-dac7-41ba-86e7-51e36db04c0f-de-96-r-8-o0jsv-rwmq7-lh.png)
 
-再跑跑那个程序
+Now let's run that program again.
 
 [![c2ebb27b-ebf8-4af8-9f22-db8b1c635b38-adas.png](/images/post/2022-01-09-lichee-rv-2gb-memory/1641710188206-c2ebb27b-ebf8-4af8-9f22-db8b1c635b38-adas.png)](https://bbs.aw-ol.com/assets/uploads/files/1641710188206-c2ebb27b-ebf8-4af8-9f22-db8b1c635b38-adas.png)
 
-。。。。。。。。。。。。我回去改算法了
+...Time to go back and rework the algorithm.

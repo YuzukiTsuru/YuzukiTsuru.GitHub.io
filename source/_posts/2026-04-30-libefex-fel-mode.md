@@ -1,15 +1,15 @@
 ---
-title: libefex FEL 模式：内存读写与代码执行
+title: 'libefex FEL Mode: Memory Access and Code Execution'
 tags: [Embedded, Allwinner, Firmware, C, libefex]
 date: 2026-04-30 00:00:00
 permalink: /posts/libefex-fel-mode/
 ---
 
-本文分析 libefex 中 FEL（Firmware Extraction Level）模式的实现机制。FEL 是全志芯片 BootROM 内置的底层恢复与引导子程序，在设备处于该模式时，主机可通过 USB 直接读写片上 SRAM 或已初始化的外部内存，并控制处理器跳转至任意指定地址执行机器码。libefex 将上述能力抽象为内存读取（`sunxi_efex_fel_read`）、内存写入（`sunxi_efex_fel_write`）与代码执行（`sunxi_efex_fel_exec`）三类核心操作。
+This article analyzes the implementation of FEL (Firmware Extraction Level) mode in `libefex`. FEL is a low-level recovery and boot subroutine built into the Allwinner SoC BootROM. When a device is in this mode, the host can directly read from and write to on-chip SRAM or initialized external memory over USB, and direct the processor to jump to an arbitrary address to execute machine code. `libefex` abstracts these capabilities into three core operations: memory read (`sunxi_efex_fel_read`), memory write (`sunxi_efex_fel_write`), and code execution (`sunxi_efex_fel_exec`).
 
-## 1. 代码执行原语（`sunxi_efex_fel_exec`）
+## 1. Code Execution Primitive (`sunxi_efex_fel_exec`)
 
-`sunxi_efex_fel_exec`（位于 `src/efex-fel.c:12-32`）负责指示目标处理器跳转至指定物理地址执行已加载的代码。函数首先校验上下文指针有效性及设备当前模式是否为 `DEVICE_MODE_FEL`，随后下发 `EFEX_CMD_FEL_EXEC` 命令并读取执行状态响应：
+`sunxi_efex_fel_exec` (in `src/efex-fel.c:12-32`) instructs the target processor to jump to a specified physical address to execute loaded code. The function first validates the context pointer and verifies that the device is currently in `DEVICE_MODE_FEL`, then issues the `EFEX_CMD_FEL_EXEC` command and reads the execution status response:
 
 ```c
 int sunxi_efex_fel_exec(const struct sunxi_efex_ctx_t *ctx,
@@ -18,18 +18,18 @@ int sunxi_efex_fel_exec(const struct sunxi_efex_ctx_t *ctx,
         return EFEX_ERR_NULL_PTR;
     }
 
-    // 检查设备必须在 FEL 模式
+    // Verify that the device is in FEL mode
     if (ctx->resp.mode != DEVICE_MODE_FEL) {
         return EFEX_ERR_INVALID_DEVICE_MODE;
     }
 
-    // 发送执行命令
+    // Send execute command
     int ret = sunxi_send_efex_request(ctx, EFEX_CMD_FEL_EXEC, addr, 0);
     if (ret != EFEX_ERR_SUCCESS) {
         return ret;
     }
 
-    // 读取执行状态
+    // Read execution status
     ret = sunxi_read_efex_status(ctx);
     if (ret < 0) {
         return ret;
@@ -39,44 +39,44 @@ int sunxi_efex_fel_exec(const struct sunxi_efex_ctx_t *ctx,
 }
 ```
 
-其控制流与错误返回路径如下图所示。
+Its control flow and error return paths are shown below.
 
 ```mermaid
 flowchart TD
-    A[sunxi_efex_fel_exec] --> B{ctx 有效?}
+    A[sunxi_efex_fel_exec] --> B{ctx valid?}
 
-    B -->|否| C[返回 NULL_PTR]
+    B -->|No| C[Return NULL_PTR]
 
-    B -->|是| D{mode == FEL?}
+    B -->|Yes| D{mode == FEL?}
 
-    D -->|否| E[返回 INVALID_DEVICE_MODE]
+    D -->|No| E[Return INVALID_DEVICE_MODE]
 
-    D -->|是| F[发送 FEL_EXEC 命令]
+    D -->|Yes| F[Send FEL_EXEC command]
 
-    F --> G[sunxi_send_efex_request<br/>cmd=0x0102 addr=目标地址]
+    F --> G[sunxi_send_efex_request<br/>cmd=0x0102 addr=target address]
 
-    G --> H{请求成功?}
+    G --> H{Request succeeded?}
 
-    H -->|否| I[返回 USB_TRANSFER 错误]
+    H -->|No| I[Return USB_TRANSFER error]
 
-    H -->|是| J[读取执行状态]
+    H -->|Yes| J[Read execution status]
 
     J --> K[sunxi_read_efex_status]
 
-    K --> L{状态正常?}
+    K --> L{Status OK?}
 
-    L -->|否| M[返回错误状态]
+    L -->|No| M[Return error status]
 
-    L -->|是| N[返回 SUCCESS]
+    L -->|Yes| N[Return SUCCESS]
 ```
 
-## 2. 内存读取与分块传输机制
+## 2. Memory Read and Chunked Transfer Mechanism
 
-受限于 BootROM 内部缓冲区容量与 USB 单次事务约束，FEL 内存访问不能无限制地单次传输大块数据，而是以 `EFEX_CODE_MAX_SIZE`（64 KB）为上限进行分块。
+Constrained by the internal buffer capacity of the BootROM and per-transaction USB limits, FEL memory access cannot transfer arbitrarily large blocks in a single operation and is instead chunked at an upper limit of `EFEX_CODE_MAX_SIZE` (64 KB).
 
-### 2.1 单块读取事务
+### 2.1 Single-Chunk Read Transaction
 
-内部辅助函数 `sunxi_efex_fel_read_data`（`src/efex-fel.c:34-52`）实现单个数据块的完整三阶段协议交互：发送 `EFEX_CMD_FEL_READ` 请求头、接收指定长度的数据载荷，并读取设备返回的状态包加以确认：
+The internal helper `sunxi_efex_fel_read_data` (`src/efex-fel.c:34-52`) implements the complete three-phase protocol exchange for a single data chunk: sending the `EFEX_CMD_FEL_READ` request header, receiving the specified payload length, and reading the device-returned status packet for confirmation:
 
 ```c
 static inline int sunxi_efex_fel_read_data(
@@ -86,19 +86,19 @@ static inline int sunxi_efex_fel_read_data(
         const ssize_t size) {
     int ret = 0;
 
-    // 1. 发送读取请求
+    // 1. Send read request
     ret = sunxi_send_efex_request(ctx, EFEX_CMD_FEL_READ, addr, size);
     if (ret != EFEX_ERR_SUCCESS) {
         return ret;
     }
 
-    // 2. 接收读取的数据
+    // 2. Receive read data
     ret = sunxi_usb_read(ctx, (void *) buf, size);
     if (ret != EFEX_ERR_SUCCESS) {
         return ret;
     }
 
-    // 3. 读取状态确认
+    // 3. Read status confirmation
     ret = sunxi_read_efex_status(ctx);
     if (ret < 0) {
         return ret;
@@ -108,34 +108,34 @@ static inline int sunxi_efex_fel_read_data(
 }
 ```
 
-单块读取的时序交互如下图所示。
+The sequence diagram for a single-chunk read is shown below.
 
 ```mermaid
 sequenceDiagram
     participant API as sunxi_efex_fel_read_data
-    participant USB as USB 协议层
-    participant Device as Sunxi 设备
+    participant USB as USB Protocol Layer
+    participant Device as Sunxi Device
 
     API->>USB: sunxi_send_efex_request(FEL_READ, addr, size)
-    USB->>Device: 发送读取命令包
+    USB->>Device: Send read command packet
 
-    Device-->>USB: 准备数据
+    Device-->>USB: Prepare data
     USB->>API: sunxi_usb_read(buf, size)
-    USB->>Device: 批量 IN 传输
-    Device-->>USB: 返回数据
-    USB-->>API: 数据写入 buf
+    USB->>Device: Bulk IN transfer
+    Device-->>USB: Return data
+    USB-->>API: Write data into buf
 
     API->>USB: sunxi_read_efex_status
-    USB->>Device: 读取状态
-    Device-->>USB: 状态响应
-    USB-->>API: 返回状态值
+    USB->>Device: Read status
+    Device-->>USB: Status response
+    USB-->>API: Return status value
 
-    API-->>API: 检查状态并返回结果
+    API-->>API: Check status and return result
 ```
 
-### 2.2 分块循环控制
+### 2.2 Chunked Loop Control
 
-对外接口 `sunxi_efex_fel_read`（`src/efex-fel.c:74-100`）在完成参数与模式检查后，循环以 `min(len, 64 KB)` 为步长调用 `sunxi_efex_fel_read_data`，并同步推进目标地址、主机缓冲区指针与剩余字节计数：
+After completing parameter and mode checks, the public interface `sunxi_efex_fel_read` (`src/efex-fel.c:74-100`) invokes `sunxi_efex_fel_read_data` in a loop with a step size of `min(len, 64 KB)`, advancing the target address, host buffer pointer, and remaining byte count in lockstep:
 
 ```c
 int sunxi_efex_fel_read(const struct sunxi_efex_ctx_t *ctx,
@@ -144,7 +144,7 @@ int sunxi_efex_fel_read(const struct sunxi_efex_ctx_t *ctx,
         return EFEX_ERR_NULL_PTR;
     }
 
-    // 检查设备模式
+    // Check device mode
     if (ctx->resp.mode != DEVICE_MODE_FEL) {
         return EFEX_ERR_INVALID_DEVICE_MODE;
     }
@@ -155,19 +155,19 @@ int sunxi_efex_fel_read(const struct sunxi_efex_ctx_t *ctx,
 
     int ret = EFEX_ERR_SUCCESS;
 
-    // 分块读取循环
+    // Chunked read loop
     while (len > 0) {
-        // 计算本次传输大小 (最大 64KB)
+        // Compute current transfer size (max 64KB)
         const uint32_t n = len > EFEX_CODE_MAX_SIZE
                           ? EFEX_CODE_MAX_SIZE
                           : (uint32_t) len;
 
-        // 执行单次读取
+        // Perform single read
         ret = sunxi_efex_fel_read_data(ctx, addr, buf, n);
         if (ret < 0)
             return ret;
 
-        // 更新地址和缓冲区指针
+        // Advance address and buffer pointer
         addr += n;
         buf += n;
         len -= n;
@@ -177,9 +177,9 @@ int sunxi_efex_fel_read(const struct sunxi_efex_ctx_t *ctx,
 }
 ```
 
-## 3. 内存写入与带回调接口
+## 3. Memory Write and Callback-Enabled Interfaces
 
-内存写入与读取具有对称的三阶段结构。内部函数 `sunxi_efex_fel_write_data`（`src/efex-fel.c:54-72`）依次下发 `EFEX_CMD_FEL_WRITE` 请求、发送数据载荷并读取状态确认；对外接口 `sunxi_efex_fel_write`（`src/efex-fel.c:102-128`）同样以 64 KB 为上限执行分块写入循环：
+Memory writes share a symmetric three-phase structure with memory reads. The internal helper `sunxi_efex_fel_write_data` (`src/efex-fel.c:54-72`) sequentially sends the `EFEX_CMD_FEL_WRITE` request, transmits the data payload, and reads the status confirmation; the public interface `sunxi_efex_fel_write` (`src/efex-fel.c:102-128`) likewise runs a chunked write loop capped at 64 KB:
 
 ```c
 static inline int sunxi_efex_fel_write_data(
@@ -189,19 +189,19 @@ static inline int sunxi_efex_fel_write_data(
         const ssize_t size) {
     int ret = 0;
 
-    // 1. 发送写入请求
+    // 1. Send write request
     ret = sunxi_send_efex_request(ctx, EFEX_CMD_FEL_WRITE, addr, size);
     if (ret != EFEX_ERR_SUCCESS) {
         return ret;
     }
 
-    // 2. 发送要写入的数据
+    // 2. Send data to write
     ret = sunxi_usb_write(ctx, buf, size);
     if (ret != EFEX_ERR_SUCCESS) {
         return ret;
     }
 
-    // 3. 读取状态确认
+    // 3. Read status confirmation
     ret = sunxi_read_efex_status(ctx);
     if (ret < 0) {
         return ret;
@@ -216,7 +216,7 @@ int sunxi_efex_fel_write(const struct sunxi_efex_ctx_t *ctx,
         return EFEX_ERR_NULL_PTR;
     }
 
-    // 检查设备模式
+    // Check device mode
     if (ctx->resp.mode != DEVICE_MODE_FEL) {
         return EFEX_ERR_INVALID_DEVICE_MODE;
     }
@@ -227,19 +227,19 @@ int sunxi_efex_fel_write(const struct sunxi_efex_ctx_t *ctx,
 
     int ret = EFEX_ERR_SUCCESS;
 
-    // 分块写入循环
+    // Chunked write loop
     while (len > 0) {
-        // 计算本次传输大小 (最大 64KB)
+        // Compute current transfer size (max 64KB)
         const uint32_t n = len > EFEX_CODE_MAX_SIZE
                           ? EFEX_CODE_MAX_SIZE
                           : (uint32_t) len;
 
-        // 执行单次写入
+        // Perform single write
         ret = sunxi_efex_fel_write_data(ctx, addr, buf, n);
         if (ret < 0)
             return ret;
 
-        // 更新地址和缓冲区指针
+        // Advance address and buffer pointer
         addr += n;
         buf += n;
         len -= n;
@@ -249,48 +249,48 @@ int sunxi_efex_fel_write(const struct sunxi_efex_ctx_t *ctx,
 }
 ```
 
-分块写入的控制流程如下图所示。
+The control flow for chunked writes is illustrated below.
 
 ```mermaid
 flowchart TD
-    A[sunxi_efex_fel_write] --> B{参数检查}
+    A[sunxi_efex_fel_write] --> B{Parameter check}
 
-    B -->|ctx/buf 为空| C[返回 NULL_PTR]
-    B -->|len <= 0| D[返回 INVALID_PARAM]
-    B -->|mode != FEL| E[返回 INVALID_DEVICE_MODE]
+    B -->|ctx/buf is NULL| C[Return NULL_PTR]
+    B -->|len <= 0| D[Return INVALID_PARAM]
+    B -->|mode != FEL| E[Return INVALID_DEVICE_MODE]
 
-    B -->|检查通过| F[进入分块循环]
+    B -->|Checks passed| F[Enter chunk loop]
 
     F --> G{len > 0?}
 
-    G -->|否| H[返回 SUCCESS]
+    G -->|No| H[Return SUCCESS]
 
-    G -->|是| I[计算本次大小 n<br/>min len, 64KB]
+    G -->|Yes| I[Compute chunk size n<br/>min len, 64KB]
 
     I --> J[sunxi_efex_fel_write_data]
 
-    J --> K[发送 FEL_WRITE 命令<br/>addr + size]
+    J --> K[Send FEL_WRITE command<br/>addr + size]
 
-    K --> L[发送数据块到设备]
+    K --> L[Send data chunk to device]
 
-    L --> M[读取状态确认]
+    L --> M[Read status confirmation]
 
-    M --> N{状态正常?}
+    M --> N{Status OK?}
 
-    N -->|否| O[返回错误]
+    N -->|No| O[Return error]
 
-    N -->|是| P[更新指针<br/>addr += n<br/>buf += n<br/>len -= n]
+    N -->|Yes| P[Update pointers<br/>addr += n<br/>buf += n<br/>len -= n]
 
     P --> G
 ```
 
-针对大镜像传输场景，模块额外提供了带进度回调的变体 `sunxi_efex_fel_read_cb` 与 `sunxi_efex_fel_write_cb`（`src/efex-fel.c:130-192`），每完成一个 64 KB 分块即向调用方汇报本次传输的字节数：
+For large image transfer scenarios, the module additionally provides progress-callback variants `sunxi_efex_fel_read_cb` and `sunxi_efex_fel_write_cb` (`src/efex-fel.c:130-192`), reporting the number of bytes transferred to the caller after each 64 KB chunk completes:
 
 ```c
 int sunxi_efex_fel_read_cb(const struct sunxi_efex_ctx_t *ctx,
                            uint32_t addr, const char *buf, ssize_t len,
                            void (*callback)(ssize_t done)) {
-    // ... 初始化检查 ...
+    // ... initialization checks ...
 
     int ret = EFEX_ERR_SUCCESS;
     while (len > 0) {
@@ -315,7 +315,7 @@ int sunxi_efex_fel_read_cb(const struct sunxi_efex_ctx_t *ctx,
 int sunxi_efex_fel_write_cb(const struct sunxi_efex_ctx_t *ctx,
                             uint32_t addr, const char *buf, ssize_t len,
                             void (*callback)(ssize_t done)) {
-    // ... 初始化检查 ...
+    // ... initialization checks ...
 
     int ret = EFEX_ERR_SUCCESS;
     while (len > 0) {
@@ -338,9 +338,9 @@ int sunxi_efex_fel_write_cb(const struct sunxi_efex_ctx_t *ctx,
 }
 ```
 
-## 4. 底层请求封包与状态读取
+## 4. Low-Level Request Packetization and Status Reading
 
-FEL 操作依赖公共模块 `src/efex-common.c:13-45` 中的两个基础原语。`sunxi_send_efex_request` 将命令类型、目标地址与传输长度转换为小端序并封装为 `sunxi_efex_request_t` 发送；`sunxi_read_efex_status` 则接收 `sunxi_efex_response_t` 并返回设备执行状态字段：
+FEL operations rely on two foundational primitives in the common module (`src/efex-common.c:13-45`). `sunxi_send_efex_request` converts the command type, target address, and transfer length to little-endian order and sends them packed in `sunxi_efex_request_t`; `sunxi_read_efex_status` receives `sunxi_efex_response_t` and returns the device execution status field:
 
 ```c
 int sunxi_send_efex_request(const struct sunxi_efex_ctx_t *ctx,
@@ -351,15 +351,15 @@ int sunxi_send_efex_request(const struct sunxi_efex_ctx_t *ctx,
         return EFEX_ERR_NULL_PTR;
     }
 
-    // 构建 EFEX 请求结构
+    // Build EFEX request structure
     const struct sunxi_efex_request_t req = {
-        .cmd = cpu_to_le16(type),      // 命令类型
-        .tag = 0x0,                    // 标签
-        .address = cpu_to_le32(addr),  // 目标地址
-        .len = cpu_to_le32(length),    // 数据长度
+        .cmd = cpu_to_le16(type),      // Command type
+        .tag = 0x0,                    // Tag
+        .address = cpu_to_le32(addr),  // Target address
+        .len = cpu_to_le32(length),    // Data length
     };
 
-    // 发送请求
+    // Send request
     const int ret = sunxi_usb_write(ctx, &req,
                                     sizeof(struct sunxi_efex_request_t));
     if (ret != 0) {
@@ -374,7 +374,7 @@ int sunxi_read_efex_status(const struct sunxi_efex_ctx_t *ctx) {
         return EFEX_ERR_NULL_PTR;
     }
 
-    // 读取响应状态
+    // Read response status
     const struct sunxi_efex_response_t resp = {0};
     const int ret = sunxi_usb_read(ctx, &resp, sizeof(resp));
     if (ret != 0) {
@@ -385,31 +385,31 @@ int sunxi_read_efex_status(const struct sunxi_efex_ctx_t *ctx) {
 }
 ```
 
-结合内存读写与代码执行原语，主机可实现如远程寄存器读取（Payload 注入）等复合操作：先通过 `fel_write` 写入短小的机器码与参数地址，再调用 `fel_exec` 触发设备侧读取并回写结果，最后由 `fel_read` 取回返回值，其交互时序如下图所示。
+Combining the memory read/write and code execution primitives enables composite host operations such as remote register reads (payload injection): the host first writes short machine code and the target address via `fel_write`, invokes `fel_exec` to trigger the device-side read and result write-back, and finally retrieves the return value with `fel_read`, as illustrated below.
 
 ```mermaid
 sequenceDiagram
-    participant Host as 主机
-    participant Memory as 设备内存
-    participant CPU as 设备 CPU
+    participant Host as Host
+    participant Memory as Device Memory
+    participant CPU as Device CPU
 
-    Note over Host,CPU: readl 操作示例
+    Note over Host,CPU: readl operation example
 
     Host->>Memory: sunxi_efex_fel_write(addr, payload_code)
     Host->>Memory: sunxi_efex_fel_write(addr+offset, target_addr)
 
     Host->>CPU: sunxi_efex_fel_exec(addr)
-    CPU->>Memory: Payload 执行: 从 target_addr 读取值
-    Memory->>CPU: 返回读取的值
-    CPU->>Memory: Payload 将值写入 result_addr
+    CPU->>Memory: Payload executes: read value from target_addr
+    Memory->>CPU: Return read value
+    CPU->>Memory: Payload writes value to result_addr
 
     Host->>Memory: sunxi_efex_fel_read(result_addr, &value)
-    Memory-->>Host: 返回寄存器值
+    Memory-->>Host: Return register value
 ```
 
-## 5. 调用示例
+## 5. Usage Example
 
-完整生命周期中的设备扫描、初始化、FEL 内存访问及进度回调写入示例如下：
+An example covering device scanning, initialization, FEL memory access, and progress-callback writes across the full lifecycle is shown below:
 
 ```c
 #include <libefex.h>
@@ -421,14 +421,14 @@ void progress_callback(ssize_t done) {
 int main() {
     struct sunxi_efex_ctx_t ctx = {0};
 
-    // 1. 扫描并连接设备
+    // 1. Scan and connect to device
     int ret = sunxi_scan_usb_device(&ctx);
     if (ret != EFEX_ERR_SUCCESS) {
         printf("Device not found: %s\n", sunxi_efex_strerror(ret));
         return -1;
     }
 
-    // 2. 初始化 USB 与 EFEX 协议
+    // 2. Initialize USB and EFEX protocol
     if ((ret = sunxi_usb_init(&ctx)) != EFEX_ERR_SUCCESS ||
         (ret = sunxi_efex_init(&ctx)) != EFEX_ERR_SUCCESS) {
         printf("Init failed: %s\n", sunxi_efex_strerror(ret));
@@ -438,7 +438,7 @@ int main() {
     printf("Device mode: %s, Chip ID: 0x%08x\n",
            sunxi_efex_get_device_mode_str(&ctx), ctx.resp.id);
 
-    // 3. 内存读写与代码执行
+    // 3. Memory read/write and code execution
     char buf[1024];
     ret = sunxi_efex_fel_read(&ctx, 0x40000000, buf, sizeof(buf));
 
@@ -446,7 +446,7 @@ int main() {
     ret = sunxi_efex_fel_write(&ctx, 0x40010000, data, sizeof(data));
     ret = sunxi_efex_fel_exec(&ctx, 0x40010000);
 
-    // 4. 带进度回调的大块写入
+    // 4. Large block write with progress callback
     static char large_data[1024 * 1024];
     ret = sunxi_efex_fel_write_cb(&ctx, 0x40000000, large_data,
                                   sizeof(large_data), progress_callback);

@@ -1,16 +1,16 @@
 ---
-title: WSL(1 | 2) 访问 X Window
+title: Accessing X Window from WSL (1 | 2)
 tags: [Linux, WSL, DevOps]
 date: 2021-03-05 00:00:00
 ---
 
-若是WSL1，添加
+For WSL 1, add:
 
 ```bash
 export DISPLAY="127.0.0.1:0"
 ```
 
-若是WSL2，使用脚本自动获取IP
+For WSL 2, use a script to automatically retrieve the IP address:
 
 ```bash
 export DISPLAY="`grep nameserver /etc/resolv.conf | sed 's/nameserver //'`:0"

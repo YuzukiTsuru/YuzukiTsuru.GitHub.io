@@ -1,19 +1,19 @@
 ---
-title: '新版本 Windows Terminal 设置 WSL 启动文件夹'
+title: 'Setting the WSL Starting Directory in Newer Windows Terminal Versions'
 tags: [WSL, Windows]
 date: 2021-12-21 00:00:00
 ---
 
-老版本里设置是这样的
+In older versions, the configuration looked like this:
 
 ```
 "startingDirectory" : "//wsl$/Ubuntu-18.04/home/<Your Ubuntu Username>"
 ```
 
-新版本这样设置
+In newer versions, configure it like this:
 
 ```
 "startingDirectory" : "/home/<Your Ubuntu Username>"
 ```
 
-原生支持了Linux的Path不需要`WSL$`替换了，不过居然没有向前兼容，明明一个正则就能解决的事情（
+Native Linux paths are now supported directly without the `WSL$` prefix. However, backward compatibility was not preserved, even though a single regular expression could have handled it.

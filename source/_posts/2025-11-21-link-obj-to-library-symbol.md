@@ -1,34 +1,34 @@
 ---
-title: '将编译 OBJ 链接到库，并且对库中的符号进行修改'
+title: 'Archiving Object Files into a Static Library and Renaming Symbols'
 tags: [Linux, Embedded, Toolchain]
 date: 2025-11-21 00:00:00 +0800
 ---
 
-在嵌入式开发和系统编程中，我们经常需要处理目标文件（OBJ）和静态库（Archive Library）。特别是在处理一些遗留代码或者需要自定义函数行为时，将OBJ文件链接到库并修改其中的符号名称是一项常见但重要的任务。本文将详细介绍整个过程，包括文件类型识别、库文件创建以及符号重定义。
+In embedded development and systems programming, we frequently work with object files (OBJ) and static archive libraries. Especially when dealing with legacy binaries or customizing function behavior without source access, archiving object files into a static library and renaming symbols within the library is a common and important task. This post walks through the full workflow, covering file type identification, static archive creation, and symbol redefinition.
 
-## 背景
+## Background
 
-在实际开发中，我们可能会遇到以下场景需要进行OBJ文件和库文件的操作：
+In practice, operations on object files and static libraries typically arise in scenarios such as:
 
-1. 需要将多个OBJ文件打包成一个静态库，方便管理和使用
-2. 遇到符号冲突问题，需要修改库中的函数名称
-3. 调试或定制特定函数的行为
-4. 在嵌入式系统中优化代码大小和结构
+1. Packaging multiple object files into a single static library for easier management and distribution
+2. Resolving symbol collisions by renaming functions inside a library
+3. Debugging or wrapping/customizing the behavior of specific functions
+4. Optimizing code size and binary layout in embedded systems
 
-本文将以一个ARM平台的实际案例为例，详细说明如何完成这些操作。
+The sections below demonstrate these steps using a real-world ARM platform example.
 
-## 步骤一：识别文件类型
+## Step 1: Identify File Types
 
-在进行任何操作之前，我们首先需要确认当前文件的类型。在Linux/Unix系统中，可以使用`readelf`命令来查看ELF格式文件的头部信息，从而确定文件类型。
+Before modifying any binary artifact, verify its file format and type. On Linux/Unix systems, `readelf` can inspect ELF header metadata to determine the exact file type.
 
-### 检查OBJ文件
+### Inspecting the Object File
 
 ```bash
-# 查看目标文件信息
+# Inspect object file header information
 readelf -h libdram
 ```
 
-输出结果：
+Output:
 
 ```
 ELF Header:
@@ -53,22 +53,22 @@ ELF Header:
   Section header string table index: 178
 ```
 
-关键信息解读：
+Key fields:
 
-- `Type: REL (Relocatable file)` - 这表明文件是一个可重定位目标文件（OBJ文件）
-- `Machine: ARM` - 文件是为ARM架构编译的
-- `Class: ELF32` - 32位ELF格式文件
+- `Type: REL (Relocatable file)` - Indicates this is a relocatable object file (OBJ)
+- `Machine: ARM` - Compiled for the ARM architecture
+- `Class: ELF32` - 32-bit ELF format
 
-### 检查库文件
+### Inspecting the Archive Library
 
-对于已经打包为静态库的文件，我们可以使用同样的命令来查看：
+For files already packaged into a static library, the same command can inspect the archive members:
 
 ```bash
-# 查看静态库信息
+# Inspect static library header information
 readelf -h libdram.a
 ```
 
-输出结果：
+Output:
 
 ```
 File: libdram.a(libdram)
@@ -94,30 +94,30 @@ ELF Header:
   Section header string table index: 178
 ```
 
-注意第一行显示 `File: libdram.a(libdram)`，这表明我们正在查看静态库 `libdram.a` 中的 `libdram` 对象文件。这是识别静态库的一个重要特征。
+Notice the first line displays `File: libdram.a(libdram)`, which indicates that `readelf` is inspecting the `libdram` member object file inside the static archive `libdram.a`.
 
-## 步骤二：将OBJ文件链接到静态库
+## Step 2: Package the Object File into a Static Library
 
-确认文件类型后，我们可以使用 `ar` 命令将OBJ文件打包到静态库中。对于ARM平台，我们使用 `arm-none-eabi-ar` 工具：
+Once the file type is confirmed, use `ar` to package the object file into a static library. For the ARM bare-metal toolchain, use `arm-none-eabi-ar`:
 
 ```bash
-# 将OBJ文件添加到静态库
+# Add the object file to the static library
 arm-none-eabi-ar -rsc libdram.a libdram
 ```
 
-参数解释：
+Option breakdown:
 
-- `-r` - 将文件插入库中，如果库中已存在同名文件则替换
-- `-s` - 为库创建或更新索引，这对于链接器高效查找符号非常重要
-- `-c` - 如果库不存在，则创建库而不显示警告消息
+- `-r` - Insert the file into the archive, replacing any existing member with the same name
+- `-s` - Create or update the archive symbol index, enabling the linker to resolve symbols efficiently
+- `-c` - Create the archive silently if it does not yet exist without emitting a warning
 
-## 步骤三：修改库中的符号名称
+## Step 3: Rename Symbols in the Library
 
-在某些情况下，我们可能需要修改库中函数的符号名称，例如避免符号冲突或自定义特定函数的行为。可以使用 `objcopy` 工具来实现这一点：
+When symbol collisions occur or a function's behavior needs to be intercepted or customized, `objcopy` can redefine symbol names directly inside the library:
 
 ```bash
-# 重定义符号名称
+# Redefine symbol name
 arm-none-eabi-objcopy --redefine-sym printf=printf_dram libdram.a libdram.a
 ```
 
-上面的命令将库中所有的 `printf` 符号重命名为 `printf_dram`。这样，当链接这个库时，对 `printf` 的调用将不会与系统标准库中的 `printf` 冲突，而是会调用我们修改过的 `printf_dram` 函数。
+This command renames all occurrences of the `printf` symbol in `libdram.a` to `printf_dram`. When linking against this modified library, calls from its object members resolve to `printf_dram` instead of colliding with the standard library's `printf`.

@@ -1,32 +1,32 @@
 ---
-title: OpenixCLI firmware 模块：IMAGEWTY 固件与 Sparse 镜像解析
+title: 'OpenixCLI firmware Module: IMAGEWTY Firmware and Sparse Image Parsing'
 tags: [Embedded, Allwinner, Firmware, Rust, OpenixCLI]
 date: 2026-04-26 00:00:00
 permalink: /posts/openixcli-firmware-module/
 ---
 
-本文分析 OpenixCLI 中 `firmware` 模块对全志专有 IMAGEWTY 固件封装格式及 Android Sparse 稀疏镜像格式的解析实现。IMAGEWTY 将 FES 初始化脚本、U-Boot、MBR/GPT 分区表、设备树（DTB）、系统配置及各分区镜像打包为单一二进制容器；`firmware` 模块通过零拷贝紧缩结构映射、版本化联合体解析及预定义组件索引表，为刷写管线提供按名称或类型快速定位并提取载荷的能力。
+This article analyzes how the `firmware` module in OpenixCLI parses Allwinner's proprietary IMAGEWTY firmware container format and the Android Sparse image format. IMAGEWTY bundles the FES initialization script, U-Boot, MBR/GPT partition tables, Device Tree Blob (DTB), system configuration, and individual partition images into a single binary container. Through zero-copy packed struct mapping, versioned union parsing, and a predefined component lookup table, the `firmware` module enables the flashing pipeline to locate and extract payloads rapidly by name or type.
 
-## 1. 模块组成与 IMAGEWTY 容器布局
+## 1. Module Composition and IMAGEWTY Container Layout
 
-`src/firmware/` 目录由二进制类型定义 `types.rs`、解析器主体 `packer.rs`、预定义组件查找表 `image_data.rs` 及稀疏格式解析器 `sparse.rs` 组成，对外导出 `OpenixPacker`、`PackerError` 及全部结构定义。
+The `src/firmware/` directory comprises the binary type definitions `types.rs`, the core parser `packer.rs`, the predefined component lookup table `image_data.rs`, and the sparse format parser `sparse.rs`, exporting `OpenixPacker`, `PackerError`, and all structure definitions.
 
-IMAGEWTY 文件以 1024 字节（`IMAGEWTY_FILEHDR_LEN`）为头块粒度线性组织：文件起始处为 1024 字节的主镜像头 `ImageHeader`（魔数 `"IMAGEWTY"`，版本 `0x0100` 或 `0x0300`），紧随其后的是连续排列的 `num_files` 个 1024 字节文件头 `FileHeader`，各个子文件的原始数据载荷则位于头部阵列之后的对应 `offset` 偏移处。
+An IMAGEWTY file is organized linearly in 1024-byte (`IMAGEWTY_FILEHDR_LEN`) header blocks: the file begins with a 1024-byte main `ImageHeader` (magic `"IMAGEWTY"`, version `0x0100` or `0x0300`), followed immediately by `num_files` contiguous 1024-byte `FileHeader` entries. The raw payload of each subfile resides after the header array at its corresponding `offset`.
 
-| 组件名称                        | Main Type              | Sub Type                                | 用途                     |
-| ------------------------------- | ---------------------- | --------------------------------------- | ------------------------ |
-| `fes`                           | `FES`                  | `FES_1-0000000000`                      | FEL 阶段 DRAM 初始化脚本 |
-| `uboot`                         | `12345678`             | `UBOOT_0000000000`                      | 第二阶段引导程序 U-Boot  |
-| `mbr` / `gpt`                   | `12345678`             | `1234567890___MBR` / `___GPT`           | 分区表数据               |
-| `dtb`                           | `COMMON`               | `DTB_CONFIG000000`                      | 设备树二进制（DTB）      |
-| `sys_config` / `sys_config_bin` | `COMMON`               | `SYS_CONFIG100000` / `_BIN00`           | 系统配置文本与二进制     |
-| `sys_partition`                 | `COMMON`               | `SYS_CONFIG000000`                      | 分区配置文件             |
-| `board_config`                  | `COMMON`               | `BOARD_CONFIG_BIN`                      | 板级配置二进制           |
-| `boot0_card` / `bootpkg`        | `12345678` / `BOOTPKG` | `1234567890BOOT_0` / `BOOTPKG-00000000` | 引导镜像与启动包         |
+| Component Name                  | Main Type              | Sub Type                                | Purpose                              |
+| ------------------------------- | ---------------------- | --------------------------------------- | ------------------------------------ |
+| `fes`                           | `FES`                  | `FES_1-0000000000`                      | FEL-stage DRAM initialization script |
+| `uboot`                         | `12345678`             | `UBOOT_0000000000`                      | Second-stage bootloader U-Boot       |
+| `mbr` / `gpt`                   | `12345678`             | `1234567890___MBR` / `___GPT`           | Partition table data                 |
+| `dtb`                           | `COMMON`               | `DTB_CONFIG000000`                      | Device Tree Blob (DTB)               |
+| `sys_config` / `sys_config_bin` | `COMMON`               | `SYS_CONFIG100000` / `_BIN00`           | System configuration text and binary |
+| `sys_partition`                 | `COMMON`               | `SYS_CONFIG000000`                      | Partition configuration file         |
+| `board_config`                  | `COMMON`               | `BOARD_CONFIG_BIN`                      | Board configuration binary           |
+| `boot0_card` / `bootpkg`        | `12345678` / `BOOTPKG` | `1234567890BOOT_0` / `BOOTPKG-00000000` | Bootloader image and boot package    |
 
-## 2. 版本化二进制头结构设计
+## 2. Versioned Binary Header Design
 
-为消除手动字节偏移计算的易错性，主镜像头与文件头均采用 `#[repr(C, packed)]` 直接映射磁盘布局，并借助 C 联合体（`union`）兼容 V1（`0x0100`）与 V3（`0x0300`）两个协议版本。其中，V3 版本的 `ImageHeaderV3` 在头部新增了一个 `unknown` 字段，而 `FileHeaderV3` 中的 `filename` 字段相对 V1 移至长度字段之前，解析器在访问各版本字段时依据 `header_version` 选择对应分支：
+To eliminate error-prone manual byte-offset arithmetic, both the main image header and file headers use `#[repr(C, packed)]` to map directly onto the on-disk layout, leveraging C unions (`union`) to support both V1 (`0x0100`) and V3 (`0x0300`) protocol revisions. In V3, `ImageHeaderV3` adds an `unknown` field in the header, while `FileHeaderV3` relocates `filename` ahead of the length fields compared to V1; the parser selects the appropriate union branch based on `header_version`:
 
 ```rust
 pub const IMAGEWTY_MAGIC: &str = "IMAGEWTY";
@@ -84,7 +84,7 @@ pub struct FileHeaderV3 {
 }
 ```
 
-模块同时定义了涵盖 NAND、SD 卡、eMMC、SPI NOR/NAND 与 UFS 的 `StorageType` 枚举，以及向上层暴露的高层只读视图 `ImageInfo` 与 `FileInfo`。各结构体之间的关系如下图所示。
+The module also defines the `StorageType` enum covering NAND, SD card, eMMC, SPI NOR/NAND, and UFS, along with high-level read-only views `ImageInfo` and `FileInfo` exposed to upper layers. The relationships among these structs are illustrated below.
 
 ```mermaid
 classDiagram
@@ -133,9 +133,9 @@ classDiagram
     OpenixPacker --> ImageInfo
 ```
 
-## 3. `OpenixPacker` 加载与按需提取机制
+## 3. `OpenixPacker` Loading and On-Demand Extraction
 
-为避免将数百兆字节的完整固件一次性读入内存，`OpenixPacker::load()` 仅读取并解析主头与全部 1024 字节文件头，保留文件句柄供后续按需定位读取。加载阶段首先检验前 8 字节魔数：若非 `"IMAGEWTY"` 则判定为加密镜像并返回 `PackerError::EncryptedNotSupported`；验证通过后依次解析 `ImageHeader` 及 `num_files` 个 `FileHeader`：
+To avoid loading hundreds of megabytes of firmware into memory at once, `OpenixPacker::load()` reads and parses only the main header and all 1024-byte file headers, retaining the file handle for subsequent seek-based reads on demand. During loading, it first checks the leading 8-byte magic string: if it does not match `"IMAGEWTY"`, the image is flagged as encrypted and `PackerError::EncryptedNotSupported` is returned; once verified, `ImageHeader` and `num_files` `FileHeader` entries are parsed sequentially:
 
 ```rust
 pub fn load<P: AsRef<Path>>(&mut self, path: P) -> Result<(), PackerError> {
@@ -173,11 +173,11 @@ pub fn load<P: AsRef<Path>>(&mut self, path: P) -> Result<(), PackerError> {
 }
 ```
 
-加载完成后，调用方既可通过 `get_file_data_by_filename` 或 `get_file_data_by_maintype_subtype` 定位并调用 `read_data_at_offset` 读取子文件载荷，也可借助 `image_data.rs` 中基于 `once_cell::sync::Lazy` 惰性构建的静态 `HashMap` 查找表，直接通过 `get_fes()`、`get_uboot()`、`get_mbr()` 等快捷方法按组件名提取数据。针对用户分区镜像，`build_subtype_by_filename` 将分区文件名转为大写、将 `.` 替换为 `_` 并以 `"0"` 右填充至 16 字节，以匹配 IMAGEWTY 的 SubType 命名约定。
+After loading, callers can locate subfiles via `get_file_data_by_filename` or `get_file_data_by_maintype_subtype` and read payloads through `read_data_at_offset`, or use convenience methods such as `get_fes()`, `get_uboot()`, and `get_mbr()` backed by the static `HashMap` lookup table lazily initialized in `image_data.rs` via `once_cell::sync::Lazy`. For user partition images, `build_subtype_by_filename` converts the partition filename to uppercase, replaces `.` with `_`, and right-pads with `"0"` to 16 bytes to conform to the IMAGEWTY SubType naming convention.
 
-## 4. Android Sparse 稀疏镜像识别
+## 4. Android Sparse Image Detection
 
-大体积根文件系统分区常采用 Android Sparse 格式压缩连续空白块。`sparse.rs` 定义了紧缩结构 `SparseHeader`（魔数 `0xed26ff3a`，主版本 `1`，文件头 28 字节，块头 12 字节）与 `ChunkHeader`，支持识别 `CHUNK_TYPE_RAW`（`0xcac1`）、`CHUNK_TYPE_FILL`（`0xcac2`）、`CHUNK_TYPE_DONT_CARE`（`0xcac3`）与 `CHUNK_TYPE_CRC32`（`0xcac4`）四种块类型：
+Large root filesystem partitions frequently use the Android Sparse format to compress contiguous empty blocks. `sparse.rs` defines the packed structs `SparseHeader` (magic `0xed26ff3a`, major version `1`, 28-byte file header, 12-byte chunk header) and `ChunkHeader`, supporting the identification of four chunk types: `CHUNK_TYPE_RAW` (`0xcac1`), `CHUNK_TYPE_FILL` (`0xcac2`), `CHUNK_TYPE_DONT_CARE` (`0xcac3`), and `CHUNK_TYPE_CRC32` (`0xcac4`):
 
 ```rust
 pub const SPARSE_HEADER_MAGIC: u32 = 0xed26ff3a;
@@ -214,4 +214,4 @@ pub fn is_sparse_format(data: &[u8]) -> bool {
 }
 ```
 
-在分区刷写阶段，刷写引擎借助 `is_sparse_format` 自动判别分区载荷属于原始镜像还是稀疏镜像，进而路由至对应的写入通路。
+During the partition flashing phase, the flashing engine uses `is_sparse_format` to determine automatically whether a partition payload is a raw image or a sparse image and routes it to the corresponding write path.

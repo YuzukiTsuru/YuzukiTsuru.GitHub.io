@@ -1,84 +1,84 @@
 ---
-title: 'Tina Linux 框架下的 LCD 屏幕适配'
+title: 'LCD Panel Adaptation Under the Tina Linux Framework'
 tags: [Linux, Allwinner, 'Tina Linux']
 date: 2022-08-08 00:00:00
 ---
 
-Tina Linux 提供了一套完整的屏幕驱动，支持 RGB，MIPI DSI，eDP，LVDS，E-INK屏幕，也支持低分辨率的 SPI，IIC 屏幕。具体屏幕的驱动情况，需要根据芯片而确定。
+Tina Linux provides a complete display driver stack that supports RGB, MIPI DSI, eDP, LVDS, and E-Ink panels, as well as low-resolution SPI and I2C panels. Specific panel driver support depends on the target SoC.
 
-本文将通过介绍 Linux 4.9 与 Linux 5.4 两个版本的 Kernel 中的 LCD 驱动，讲解配置屏幕驱动的基本方法。
+This article introduces the LCD drivers in Linux Kernel 4.9 and Linux Kernel 5.4 and explains the basic procedure for configuring a display panel driver.
 
-## LCD 的驱动
+## LCD Driver Architecture
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-28-10-13-05-image.png)
 
-显示驱动可划分为三个层面：驱动层，框架层及底层。底层与图形硬件相接，主要负责将上层配置的功能参数转换成硬件所需要的参数，并配置到相应寄存器中。
+The display driver stack is divided into three layers: the driver layer, the framework layer, and the low-level layer. The low-level layer interfaces directly with the display hardware, converting functional parameters configured in upper layers into hardware-specific parameters and writing them to the corresponding registers.
 
-显示框架层对底层进行抽象封装成一个个的功能模块。驱动层对外封装功能接口，通过内核向用户空间提供相应的设备结点及统一的接口。
+The display framework layer abstracts the low-level layer into modular functional components. The driver layer exposes functional interfaces externally, providing device nodes and unified APIs to user space through the kernel.
 
-在驱动层，分为三个驱动，分别是`framebuffer`驱动，`display`驱动，`LCD&HDMI`驱动。`framebuffer` 驱动与 `framebuffer core` 对接，实现 `linux` 标准的`framebuffer` 接口。`display`驱动是整个显示驱动中的核心驱动模块，所有的接口都由 `display` 驱动来提供，包括 `lcd` 的接口。
+At the driver layer, there are three main drivers: the `framebuffer` driver, the `display` driver, and the `LCD&HDMI` driver. The `framebuffer` driver interfaces with `framebuffer core` to implement the standard Linux `framebuffer` interface. The `display` driver is the core module of the entire display subsystem; all interfaces, including the `lcd` interfaces, are provided by the `display` driver.
 
-## LCD 配置
+## LCD Configuration
 
 ### U-Boot
 
-#### U-Boot 配置
+#### U-Boot Configuration
 
-对于 U-Boot 平台，一般推荐直接修改 `config` 文件，位于
+For the U-Boot platform, it is generally recommended to modify the `config` file directly, located at:
 
 ```c
 lichee/brandy-2.0/u-boot-2018/configs/xxx_defconfig
 ```
 
-其中的 `xxx` 是芯片的软件代号。可以在 `BoardConfig.mk` 文件里找到。例如 `D1-H` 芯片的 `BoardConfig.mk` 文件，位于：
+Here, `xxx` is the software codename of the SoC, which can be found in `BoardConfig.mk`. For example, the `BoardConfig.mk` file for the `D1-H` chip is located at:
 
 ```c
 device/config/chips/d1-h/configs/default/BoardConfig.mk
 ```
 
-不过也要注意，有些时候除了 `default` 文件夹内有 `BoardConfig.mk` 文件，不同的项目文件夹内也有 `BoardConfig.mk` 文件。这个时候就需要使用项目文件夹里的 `BoardConfig.mk` 配置文件。优先使用的是项目文件夹里的配置文件。
+Note that in addition to `BoardConfig.mk` inside the `default` directory, individual project directories may also contain their own `BoardConfig.mk`. In such cases, modify the `BoardConfig.mk` inside the project directory, as project-specific configurations take precedence.
 
-> 在这里，`evb1` 文件夹为项目文件夹，代表 `f133-evb1` 这个开发板
+> Here, the `evb1` directory is the project directory corresponding to the `f133-evb1` development board.
 
-> `default`   是缺省文件夹，项目文件夹里找不到配置文件就会去缺省文件夹里寻找
+> `default` is the fallback directory; if a configuration file is not found in the project directory, the build system searches the `default` directory.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-11-01-35-image.png)
 
-我们打开 `BoardConfig.mk` 配置文件
+Open the `BoardConfig.mk` configuration file:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-11-02-10-image.png)
 
-可以看到这颗芯片使用的是 `sun20iw1p1_defconfig` 这个配置文件。就可以在 U-Boot 的 `config`  文件夹找到这个配置文件。
+As shown, this chip uses the `sun20iw1p1_defconfig` configuration file, which can be found in U-Boot's `configs` directory.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-11-03-22-image.png)
 
-打开它，可以在文件中找到 `SUNXI LOGO DISPLAY` 后面的部分，看到这两部分配置：
+Open it and locate the section after `SUNXI LOGO DISPLAY` to see the following two groups of options:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-11-06-09-image.png)
 
-红色框框住的是 `DISP` 驱动部分，主要部分如下：
+The section highlighted in red corresponds to the `DISP` driver, with the key options as follows:
 
 ```shell
-CONFIG_CMD_SUNXI_BMP=y          # 开机 LOGO BMP 文件解析器
-CONFIG_LZMA=y                   # 开机 LOGO 使用 LZMA 压缩解压工具
-CONFIG_DISP2_SUNXI=y            # DISP 驱动
-CONFIG_HDMI2_DISP2_SUNXI=y      # HDMI DISP 驱动
-CONFIG_AW_PHY=y                 # DISP 驱动使用的是全志自研外设
+CONFIG_CMD_SUNXI_BMP=y          # Boot logo BMP parser
+CONFIG_LZMA=y                   # LZMA compression/decompression tool for boot logo
+CONFIG_DISP2_SUNXI=y            # DISP driver
+CONFIG_HDMI2_DISP2_SUNXI=y      # HDMI DISP driver
+CONFIG_AW_PHY=y                 # DISP driver uses Allwinner proprietary PHY peripherals
 ```
 
-如果希望关闭 U-Boot 的 LCD DISP 驱动输出，可以注释掉 `CONFIG_DISP2_SUNXI=y` 这一行。
+If you want to disable U-Boot's LCD DISP output, comment out `CONFIG_DISP2_SUNXI=y`.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-11-09-36-image.png)
 
-关闭 HDMI DISP 驱动也相同，注释即可。
+Disabling the HDMI DISP driver works the same way—just comment out its line.
 
 ### Linux
 
-对于 Tina Linux，4.9 与 5.4 的 LCD 驱动是通用的，底层的差异做了抽象处理不需要另外修改代码。所以这里的配置方法也是相同的。这里以**Linux 4.9 的 V853 平台的配置**举例。
+In Tina Linux, the LCD drivers for Kernel 4.9 and 5.4 share the same architecture; low-level differences are abstracted away, so no extra code modifications are needed and the configuration steps are identical. Below, **V853 on Linux 4.9** is used as an example.
 
-#### 内核配置
+#### Kernel Configuration
 
-运行 `make kernel_menuconfig` 进入内核配置，找到 `Video support for sunxi`
+Run `make kernel_menuconfig` to enter the kernel configuration menu and locate `Video support for sunxi`:
 
 ```c
 Device Drivers > Graphics support > Frame buffer Devices > Video support for sunxi
@@ -86,29 +86,29 @@ Device Drivers > Graphics support > Frame buffer Devices > Video support for sun
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-28-10-28-57-image.png)
 
-在显示驱动中最主要的是 `<*> DISP Driver Support(sunxi-disp2)` ，勾选后可以看到其他的选项。包括驱动支持，调试接口和 LCD 面板的选择。（`LCD panels select`）
+The primary option in the display driver section is `<*> DISP Driver Support(sunxi-disp2)`. Once enabled, additional options become visible, including driver support, debug interfaces, and `LCD panels select`.
 
-进入 LCD 面板选择可以看到许多已经适配了的显示屏可供选择使用。
+Entering `LCD panels select` reveals a list of pre-adapted panels ready for selection.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-28-10-34-14-image.png)
 
-#### 设备树配置
+#### Device Tree Configuration
 
-与其他设备相同，屏幕驱动也使用了两份设备树。第一份配置了显示驱动的地址，时钟等等参数，位于`kernel/linux-4.9/arch/arm/boot/dts/sun8iw21p1.dtsi` 一般来说这里的参数**都不需要修改**，默认即可，另外一份配置位于 `device/config/chips/v853/configs/vision/board.dts` 包括了两个配置节点。第一个是 `display` 所使用的节点，配置了屏幕的特性与功能，另外一个是 `lcd` 所使用的节点，配置了 LCD 面板的驱动与参数。
+Like other peripherals, the display driver uses two Device Tree files. The first defines display controller base addresses, clocks, and other SoC-level parameters in `kernel/linux-4.9/arch/arm/boot/dts/sun8iw21p1.dtsi`; generally, these parameters **do not need modification** and can remain at their defaults. The second file, located at `device/config/chips/v853/configs/vision/board.dts`, contains two configuration nodes: the `display` node, which configures display properties and features, and the `lcd` node, which configures the LCD panel driver and timing parameters.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-28-10-49-24-image.png)
 
-这里的驱动配置非常复杂，具体代表的含义请参考《Linux*LCD*开发指南.pdf》，这里不做过多说明。
+The driver configuration here is quite detailed; refer to the _Linux LCD Development Guide_ (vendor SDK documentation) for the exact meaning of each property, as this post will not cover every field exhaustively.
 
-#### LCD 驱动
+#### LCD Drivers
 
-LCD 显示屏与其他驱动不一样，LCD 屏幕种类繁多，接口丰富，各式各样屏幕参数层出不穷。所以 LCD 屏幕驱动都是以单独的模块存在的，驱动文件位于：
+Unlike other peripheral drivers, LCD panels come in a wide variety of types, interfaces, and timing parameters. Therefore, each LCD panel driver is organized as a standalone module under:
 
 ```c
 lichee/linux-4.9/drivers/video/fbdev/sunxi/disp2/disp/lcd
 ```
 
-对于 Tina Linux 5.0 以上的设备，驱动文件位于
+For Tina Linux 5.0 and later, the driver files are located at:
 
 ```c
 kernel/linux-4.9/drivers/video/fbdev/sunxi/disp2/disp/lcd
@@ -116,122 +116,122 @@ kernel/linux-4.9/drivers/video/fbdev/sunxi/disp2/disp/lcd
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-28-11-01-46-image.png)
 
-从接口上来分，LCD 屏幕可以分为 RGB 屏幕，LVDS 屏幕，MIPI DSI 屏幕，I8080 屏幕，eDP 屏幕、SPI 屏幕、IIC 屏幕。这里讲解几个常用的屏幕。
+Categorized by interface, LCD panels include RGB, LVDS, MIPI DSI, I8080, eDP, SPI, and I2C panels. Below is an overview of the most common interfaces.
 
-**（1）RGB 接口**
+**(1) RGB Interface**
 
-RGB接口在全志平台又称HV接口（Horizontal同步和Vertical同步）。有些LCD屏支持高级的功能比如 gamma，像素格式的设置等，但是 RGB 协议本身不支持图像数据之外的传输，所以无法通过 RGB 管脚进行对 LCD 屏进行配置，所以拿到一款 RGB 接口屏，要么不需要初始化命令，要么这个屏会提供额外的管脚给 SoC 来进行配置，比如 SPI 和 I2C 等。RGB 屏幕有许多格式，不同的位宽，不同的时钟周期。下表是位宽与时钟周期的区别。
+On Allwinner platforms, the RGB interface is also called the HV interface (Horizontal Sync and Vertical Sync). Some RGB panels support advanced features such as gamma and pixel format configuration, but the RGB protocol itself only carries image data and cannot transmit configuration commands over the RGB pins. Consequently, an RGB panel either requires no initialization commands at all, or exposes extra pins (such as SPI or I2C) to the SoC for initialization. RGB panels also support various bit widths and clock cycle configurations, as summarized below:
 
-| 位宽    | 时钟周期数 | 颜色数量和格式       | 并行\串行 RGB |
-| ------- | ---------- | -------------------- | ------------- |
-| 24 bits | 1 cycle    | 16.7M colors, RGB888 | 并行          |
-| 18 bits | 1 cycle    | 262K colors, RGB666  | 并行          |
-| 16 bits | 1 cycle    | 65K colors, RGB565   | 并行          |
-| 6 bits  | 3 cycles   | 262K colors, RGB666  | 串行          |
-| 6 bits  | 3 cycles   | 65K colors, RGB565   | 串行          |
+| Bit Width | Clock Cycles | Colors and Format    | Parallel / Serial RGB |
+| --------- | ------------ | -------------------- | --------------------- |
+| 24 bits   | 1 cycle      | 16.7M colors, RGB888 | Parallel              |
+| 18 bits   | 1 cycle      | 262K colors, RGB666  | Parallel              |
+| 16 bits   | 1 cycle      | 65K colors, RGB565   | Parallel              |
+| 6 bits    | 3 cycles     | 262K colors, RGB666  | Serial                |
+| 6 bits    | 3 cycles     | 65K colors, RGB565   | Serial                |
 
-串行 RGB 是相对于并行 RGB 来说，而并不是说它只用一根线来发数据，只要通过多个时钟周期才能把一个像素的数据发完，那么这样的 RGB 接口就是串行 RGB。
+Serial RGB is defined in contrast to parallel RGB—it does not mean data is sent over a single wire. Rather, any RGB interface that takes multiple clock cycles to transmit one pixel's data is classified as serial RGB.
 
-**（2）MIPI DSI 接口**
+**(2) MIPI DSI Interface**
 
-MIPI-DSI，即 Mobile Industry Processor Interface Display Serial Interface，移动通信行业处理器接口显示串行接口。MIPI 有 2 种模式：
+MIPI-DSI stands for Mobile Industry Processor Interface Display Serial Interface. MIPI DSI operates in two modes:
 
-1. Command mode，类似MPU接口，需要IC内部有GRAM来缓冲。
+1. Command mode: similar to an MPU interface, requiring internal GRAM in the panel IC for frame buffering.
 
-2. Video mode。类似 RGB 接口，没有 GRAM，需要不停往 panel 刷数据。其中 video mode 又分为三个子 mode：
+2. Video mode: similar to an RGB interface, with no GRAM, requiring continuous data streaming to the panel. Video mode is further divided into three sub-modes:
    1. Non-burst mode with sync pulses
 
-   2. Non Burst mode with sync Events
+   2. Non-burst mode with sync events
 
-   3. Burst mode。简单理解就是有效数据比率更高，传输效率更高。
+   3. Burst mode: achieves a higher active-data ratio and higher transmission efficiency.
 
-MIPI-DSI 的管脚是差分的，分为两种管脚：一种是时钟管脚，另外一种是数据管脚。数据管脚的数量是可变的，数量的单位是 `lane` ，`lane` 也指一对差分管脚，每一条 `lane` 实际包含两条线。一般来说 LCD 屏说明书里面的说的 `lane` 的数量是指数据管脚的数量不包括时钟管脚。比如说某 `4 lane MIPI-DSI` 屏就总共有 `(4+1)*2` 根脚。
+MIPI-DSI pins are differential and fall into two categories: clock lanes and data lanes. The number of data lanes is variable and measured in `lane`s, where each `lane` is a differential pair consisting of two physical wires. In LCD datasheets, the specified `lane` count refers only to data lanes and excludes the clock lane. For example, a `4-lane MIPI-DSI` panel has `(4 + 1) * 2` physical signal pins in total.
 
-**（3）LVDS 屏幕**
+**(3) LVDS Interface**
 
-LVDS 即 Low Voltage Differential Signaling 是一种低压差分信号接口。
+LVDS (Low Voltage Differential Signaling) is a low-voltage differential signaling interface.
 
-由于 LVDS 不具备传输图像数据之外的能力，一般屏端不需要任何初始化，只需要初始化 SoC 端即可。
+Because LVDS cannot transmit non-image data, the panel side typically requires no initialization; only the SoC side needs to be initialized.
 
-**（4）I8080 屏幕**
+**(4) I8080 Interface**
 
-Intel 8080 接口屏(又称 MCU 接口)很老的协议，一般用在分辨率很小的屏上。
+The Intel 8080 interface (also known as the MCU interface) is an older protocol generally used on low-resolution panels.
 
-管脚的控制脚有6种：
+There are 6 types of control/data signals:
 
-1. CS 片选信号，决定该芯片是否工作.
-2. RS 寄存器选择信号，低表示选择 index 或者 status 寄存器，高表示选择控制寄存器。实际场景中一般接SoC的LCD_DE脚（数据使能脚）
-3. WR （低表示写数据) 数据命令区分信号，也就是写时钟信号，一般接 SoC 的 LCD_CLK 脚
-4. RD （低表示读数据）数据读信号，也就是读时钟信号，一般接 SoC 的 LCD_HSYNC 脚
-5. RESET 复位LCD（ 用固定命令系列 0 1 0来复位)
-6. Data 是双向的数据通路
+1. CS: Chip Select signal, determining whether the panel IC is active.
+2. RS: Register Select signal; low selects the index or status register, and high selects the control/data register. In practice, it is typically connected to the SoC's `LCD_DE` pin (Data Enable).
+3. WR: Write signal (active low) distinguishing data/commands, i.e., the write clock, typically connected to the SoC's `LCD_CLK` pin.
+4. RD: Read signal (active low), i.e., the read clock, typically connected to the SoC's `LCD_HSYNC` pin.
+5. RESET: Resets the LCD (via a fixed `0-1-0` pulse sequence).
+6. Data: Bidirectional data bus.
 
-I8080 根据的数据位宽接口有 8/9/16/18，连哪些脚参考，即使位宽一样，连的管脚也不一样，还要考虑的因素是 RGB 格式。
+I8080 supports 8/9/16/18-bit data bus widths. Even with the same bit width, pin mapping depends on the chosen RGB format:
 
-1. RGB565，总共有 65K 这么多种颜色
-2. RGB666，总共有 262K 那么多种颜色
-3. 9bit 固定为 262K
+1. RGB565: 65K colors total.
+2. RGB666: 262K colors total.
+3. 9-bit: fixed at 262K colors.
 
-**（5）SPI 屏幕**
+**(5) SPI Panels**
 
-SPI LCD 是使用 SPI 总线传输图像数据的屏幕，只会出现在很低分辨率的屏幕上。一般来说开屏前都需要初始化操作。SPI LCD 屏幕一般不使用 DISP 来驱动屏幕，使用自己独立的驱动即可。例如 `FBTFT` 驱动。
+SPI LCDs transfer image data over the SPI bus and are only found on very low-resolution displays. They usually require initialization commands before enabling the display. SPI LCDs generally do not use the DISP framework and instead use standalone drivers such as `FBTFT`.
 
-## Linux Kernel 适配 LCD 屏幕
+## Adapting an LCD Panel in Linux Kernel
 
-### 适配 LCD 屏幕的步骤
+### Adaptation Workflow
 
-1. 确保全志显示框架的内核配置有使能
+1. Ensure the Allwinner display framework is enabled in the kernel configuration.
 
-2. 前期准备以下资料和信息：
-   1. 屏手册。主要是描述屏基本信息和电气特性等，向屏厂索要。
-   2. Driver IC 手册。主要是描述屏 IC 的详细信息。这里主要是对各个命令进行详解，对我们进行初始化定制有用，向屏厂索要。
-   3. 屏时序信息。请向屏厂索要。
-   4. 屏初始化代码，请向屏厂索要。一般情况下 DSI 和 I8080 屏等都需要初始化命令对屏进行初始化。
-   5. 万用表。调屏避免不了测量相关电压。
+2. Gather the required documentation and tools beforehand:
+   1. Panel datasheet: describes basic panel specs and electrical characteristics (request from the panel vendor).
+   2. Driver IC datasheet: details the panel IC registers and commands, useful for customizing initialization (request from the panel vendor).
+   3. Panel timing parameters (request from the panel vendor).
+   4. Panel initialization sequence (request from the panel vendor). DSI and I8080 panels generally require initialization commands.
+   5. Multimeter: measuring supply and control voltages is unavoidable during bring-up.
 
-3. 通过第2步屏厂提供的资料，定位该屏的类型，然后选择一个已有同样类型的屏驱动作为模板进行屏驱动添加或者直接在上面修改。
+3. Using the vendor documentation from step 2, identify the panel interface type, pick an existing driver of the same type as a template, and either add a new driver or modify it directly.
 
-4. 修改屏驱动目录下的 `panel.c` 和 `panel.h`。在全局结构体变量 `panel_array` 中新增刚才添加 `strcut __lcd_panel` 的变量指针。`panel.h` 中新增 `strcut __lcd_panel` 的声明。
+4. Update `panel.c` and `panel.h` in the panel driver directory: add the newly created `struct __lcd_panel` pointer to the global `panel_array` in `panel.c`, and declare it in `panel.h`.
 
-5. 修改Makefile。在lcd屏驱动目录的上一级的 `Makefile` 文件中的`disp-objs`中新增刚才添加屏驱动.o
+5. Update the `Makefile` in the parent directory of the panel drivers by adding the new panel driver `.o` target to `disp-objs`.
 
-6. 修改 `board.dts` 中的 `lcd0` 节点。
+6. Update the `lcd0` node in `board.dts`.
 
-7. 编译测试
+7. Build and test.
 
-#### 关闭 U-Boot 加快调试
+#### Disabling U-Boot Display to Speed Up Debugging
 
-适配屏幕之前，我们可以先关闭 Uboot 的屏幕驱动，保留 Kernel 的驱动方便调试
+Before adapting a panel in Linux, you can disable U-Boot's display driver and keep only the kernel driver to simplify debugging.
 
-先前往 Uboot 配置文件夹修改配置文件关闭屏幕驱动。
+Open the U-Boot config file:
 
 ```c
 brandy/brandy-2.0/u-boot-2018/configs/sun8iw21p1_defconfig
 ```
 
-把 `CONFIG_DISP2_SUNXI=y` 注释了
+Comment out `CONFIG_DISP2_SUNXI=y`:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-11-21-12-image.png)
 
-### 适配 RGB 屏幕
+### Adapting an RGB Panel
 
-下面简述如何移植一款 RGB 屏幕，使用的开发板是 V853 开发板，屏幕型号是【D500T7009VC】，此 RGB 屏幕无需初始化。使用40Pin 排线，RGB666 连接开发板（可以看见，开发板的 RGB LCD 有一根飞线，飞线后文有说明）
+This section outlines how to port an RGB panel using the V853 development board and the `D500T7009VC` panel, which requires no initialization. It connects via a 40-pin FPC cable in RGB666 mode (notice the bodge wire on the board's RGB LCD connector, explained below).
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-28-14-43-02-lQDPJxaJmKYB5pXNA-jNBTawD_2BAMdUn8gC4oEJxQB4AA_1334_1000.jpg)
 
-由于此 RGB 屏幕不需要初始化，所以直接使用 `default_lcd` 驱动即可，在 kernel 内 `default_lcd` 是默认启用的，所以只需要修改设备树即可。
+Because this RGB panel requires no initialization, the `default_lcd` driver can be used directly. `default_lcd` is enabled by default in the kernel, so only Device Tree changes are required.
 
-#### 硬件连接
+#### Hardware Connections
 
-硬件连接如电路图与 LCD 屏幕手册所示：
+The hardware connections from the schematic and panel datasheet are shown below:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-10-18-53-image.png)
 
-可以看到，屏厂提供的手册中的 31 脚是 DISP 脚，默认 LOW 模式也就是关闭显示输出。而开发板侧的 LCD 屏幕连接器的 DISP 脚是悬空的。如果不飞线会导致屏幕关闭显示输出而不显示。不过也有的屏幕不需要 DISP 信号控制。根据屏幕而定。
+In the panel datasheet, pin 31 is `DISP`, which defaults to LOW (display output disabled). On the development board's LCD connector, the `DISP` pin is left floating. Without a jumper wire pulling it high, the panel keeps its display output off. Note that some panels do not require a `DISP` control signal—check your panel's datasheet.
 
-#### 设备树配置
+#### Device Tree Configuration
 
-首先，我们在 `pio` 节点内增加 `rgb18_pin` 作为 LCD 屏幕的 Pin 绑定。
+First, add the `rgb18_pins` pinmux definitions inside the `&pio` node to bind the LCD pins:
 
 ```c
 &pio {
@@ -263,42 +263,42 @@ brandy/brandy-2.0/u-boot-2018/configs/sun8iw21p1_defconfig
 };
 ```
 
-然后修改 `lcd0` 节点。这里将其分为几个部分，下文会对这几个部分着重说明。另外比较重要的配置项添加了注释。
+Next, modify the `&lcd0` node. The configuration is split into five parts, explained in detail below with inline comments on key properties:
 
 ```c
 &lcd0 {
-    lcd_used            = <1>;            # 启用lcd
+    lcd_used            = <1>;            # Enable LCD
 
-    lcd_driver_name     = "default_lcd";  # 使用 default_lcd 驱动
+    lcd_driver_name     = "default_lcd";  # Use default_lcd driver
     lcd_if              = <0>;            # 0:rgb 4:dsi
 
     # Part 1
-    lcd_x               = <800>;          # 宽度
-    lcd_y               = <480>;          # 高度
-    lcd_width           = <108>;          # 屏幕物理宽度，单位 mm
-    lcd_height          = <65>;           # 屏幕物理高度，单位 mm
+    lcd_x               = <800>;          # Width (pixels)
+    lcd_y               = <480>;          # Height (pixels)
+    lcd_width           = <108>;          # Physical screen width (mm)
+    lcd_height          = <65>;           # Physical screen height (mm)
 
     # Part 2
-    lcd_pwm_used        = <1>;            # 启用背光 PWM
-    lcd_pwm_ch          = <9>;            # 使用 PWM 通道 9
-    lcd_pwm_freq        = <50000>;        # PWM 频率，单位 Hz
-    lcd_pwm_pol         = <0>;            # 背光 PWM 的极性
-    lcd_pwm_max_limit   = <255>;          # 背光 PWM 的最大值（<=255）
+    lcd_pwm_used        = <1>;            # Enable PWM backlight
+    lcd_pwm_ch          = <9>;            # Use PWM channel 9
+    lcd_pwm_freq        = <50000>;        # PWM frequency (Hz)
+    lcd_pwm_pol         = <0>;            # Backlight PWM polarity
+    lcd_pwm_max_limit   = <255>;          # Max PWM backlight value (<=255)
 
     # Part 3
-    lcd_dclk_freq       = <24>;           # 屏幕时钟，单位 MHz
+    lcd_dclk_freq       = <24>;           # Pixel clock (MHz)
     lcd_ht              = <816>;          # hsync total cycle(pixel)
-    lcd_hbp             = <12>;           # hsync back porch(pixel) + hsync plus width(pixel);
-    lcd_hspw            = <4>;            # hsync plus width(pixel)
+    lcd_hbp             = <12>;           # hsync back porch(pixel) + hsync pulse width(pixel)
+    lcd_hspw            = <4>;            # hsync pulse width(pixel)
     lcd_vt              = <496>;          # vsync total cycle(line)
-    lcd_vbp             = <12>;           # vsync back porch(line) + vysnc plus width(line)
-    lcd_vspw            = <4>;            # vsync plus width(pixel)
+    lcd_vbp             = <12>;           # vsync back porch(line) + vsync pulse width(line)
+    lcd_vspw            = <4>;            # vsync pulse width(line)
 
     # Part 4
     lcd_lvds_if         = <0>;
     lcd_lvds_colordepth = <1>;
     lcd_lvds_mode       = <0>;
-    lcd_frm             = <0>;            # 0:关闭; 1:启用rgb666抖动; 2:启用rgb656抖动
+    lcd_frm             = <0>;            # 0:disabled; 1:rgb666 dithering; 2:rgb656 dithering
     lcd_io_phase        = <0x0000>;
     lcd_gamma_en        = <0>;
     lcd_bright_curve_en = <0>;
@@ -315,92 +315,92 @@ brandy/brandy-2.0/u-boot-2018/configs/sun8iw21p1_defconfig
 
 **Part 1**
 
-在这一部分中，我们设置了屏幕的像素宽度、高度，物理宽度、高度，这些数据都可以在屏厂提供的数据手册中查询到。有小数点的可以遵循四舍五入原则。
+This section sets the panel's pixel resolution and physical dimensions, all of which can be found in the vendor datasheet. Round fractional millimeter values to the nearest integer.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-28-15-03-58-image.png)
 
 **Part 2**
 
-在这一部分，我们配置了 LCD 屏幕的背光相关属性，使用 PWM 背光实现动态调整背光，可以在电路图中看到 LCD-PWM 使用的是 PWM9，所以配置 `lcd_pwm_ch = <9>;`
+This section configures backlight properties using PWM for dynamic brightness adjustment. From the schematic, `LCD-PWM` connects to PWM9, so set `lcd_pwm_ch = <9>;`.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-28-15-26-15-image.png)
 
 **Part 3**
 
-这一部分是非常重要的一部分，能不能点亮 LCD 屏幕都靠这一部分。
+This is the most critical section—whether the LCD lights up properly depends on these timing parameters.
 
-我们打开屏幕手册，找到时序介绍这一部分。
+Open the panel datasheet and locate the timing specification table:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-28-15-28-55-image.png)
 
-（1）DCLK
+(1) DCLK
 
-首先是 DCLK，这里显示的 DCLK 值是 25，需要注意的是，如果直接设置 `lcd_dclk_freq = <25>;` 会导致实际的频率变为 48MHz。这是因为当 DCLK 的频率小于 48MHz 时，其频率是从 288MHz 的主时钟分频到实际频率的。而 25MHz 无法被完整分频导致其使用下一个频点 48M，从而导致屏幕被超频的情况。
+First is DCLK. The datasheet lists a typical DCLK of 25 MHz, but setting `lcd_dclk_freq = <25>;` directly causes the actual frequency to become 48 MHz. When DCLK is below 48 MHz, it is divided down from a 288 MHz main clock. Because 25 MHz does not divide cleanly, the driver falls back to the next valid divider step—48 MHz—overclocking the panel.
 
-这里简单说明下分频系数与得到的频率的计算方法：
+Here is how the clock divider and resulting frequency are calculated:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-09-31-42-image.png)
 
-在开机时，如果使用的是 RGB 屏幕，我们可以看到这样的输出：
+At boot, when using an RGB panel, you will see log output similar to:
 
 ```c
 disp 0, clk: pll(144000000),clk(144000000),dclk(24000000) dsi_rate(144000000)
      clk real:pll(288000000),clk(288000000),dclk(48000000) dsi_rate(0)
 ```
 
-实际芯片的 LCD 是通过 PLL 时钟分频得到的。所以在这里会计算分频的分频值。使用 `dclk(24000000)`的 24MHz 乘上倍频系数 `6`，得到 `pll(144000000)`也就是144MHz，使用 `pll(144000000)` 去申请最近的时钟，这里申请到的是 `real:pll(288000000)` 也就是 288MHz。此时使用 `(int)(real:pll / pll)` 即可获得分频系数。由于不执行浮点运算，输出的结果会向下取整。例如这里的分频系数是 `288MHz / 144MHz = 2`。使用分频系数乘上倍频系数即可得到 288MHz 的实际分频结果，这里则是 `288MHz / (2 * 6) = 24MHz` 刚刚好。
+The SoC's LCD clock is derived by dividing down a PLL clock. The driver multiplies `dclk(24000000)` (24 MHz) by the multiplier factor `6` to request `pll(144000000)` (144 MHz). It requests the closest available PLL rate, which resolves to `real:pll(288000000)` (288 MHz). The divider is then computed as `(int)(real:pll / pll)` using integer division (truncated downward), yielding `288 MHz / 144 MHz = 2`. Dividing the actual PLL clock by the product of the divider and multiplier gives `288 MHz / (2 * 6) = 24 MHz`.
 
-如果我们设置为25MHz，按照上面的计算可知分频系数为 1，分频结果则是 `288MHz / (1 * 6) = 48MHz`
+If we instead specify 25 MHz, `288 / (25 * 6) = 1.92`, which truncates to a divider of 1, resulting in `288 MHz / (1 * 6) = 48 MHz`.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-09-57-00-image.png)
 
-由于 Display 框架不单单需要支持 RGB 显示屏，也需要支持 MIPI-DSI，LVDS 等等接口的显示屏，并且不同的频率区段所使用的倍频系数也是不同的，所以倍频系数是不可以随意修改的。
+Because the Display framework supports not only RGB panels but also MIPI-DSI, LVDS, and other interfaces—and different frequency ranges use different multipliers—the multiplier factor should not be modified arbitrarily.
 
-在这里，最好的方法就是选取一个最接近的 DCLK 值即可。
+The best approach here is simply to pick the closest valid DCLK value from the available divider steps:
 
 | 1     | 2     | 3     | 4     | 5    | 6    | 7    |
 | ----- | ----- | ----- | ----- | ---- | ---- | ---- |
 | 48MHz | 24MHz | 16MHz | 12MHz | 8MHz | 6MHz | 4MHz |
 
-而对于 48MHz 以上的屏幕，由于使用了不同的时钟源，其分频更加精准，无需按照此处方法调优。
+For panels requiring more than 48 MHz, a different clock source is used with finer divider granularity, so this adjustment is unnecessary.
 
-（2）HT（Hsync Total）
+(2) HT (Hsync Total)
 
-查询手册可知，HT 的值是 816，这个值不需要修改。填入即可。
+From the datasheet, HT is 816. Enter this value directly.
 
-（3）HBP（Hsync Back Porch）
+(3) HBP (Hsync Back Porch)
 
-查询手册可知，HBP 值为 8，不过由于全志平台的 HBP 的含义是 HBP + HSPW，所以需要加上 HSPW 的值填入。这里便是 `8 + 4 = 12`
+From the datasheet, HBP is 8. However, on Allwinner platforms `lcd_hbp` represents `HBP + HSPW`, so add HSPW: `8 + 4 = 12`.
 
-（4）HSPW（Hsync Plus Width）
+(4) HSPW (Hsync Pulse Width)
 
-查询手册可知，HSPW 的值是 4，这个值不需要修改。填入即可。
+From the datasheet, HSPW is 4. Enter this value directly.
 
-（5）VT（Vsync Total）
+(5) VT (Vsync Total)
 
-查询手册可知，HT 的值是 496，这个值不需要修改。填入即可。
+From the datasheet, VT is 496. Enter this value directly.
 
-（6）VBP（Vsync Back Porch）
+(6) VBP (Vsync Back Porch)
 
-查询手册可知，VBP 值为 8，不过由于全志平台的 VBP 的含义是 VBP + VSPW，所以需要加上 VSPW 的值填入。这里便是 `8 + 4 = 12`
+From the datasheet, VBP is 8. Like HBP, Allwinner's `lcd_vbp` represents `VBP + VSPW`, so add VSPW: `8 + 4 = 12`.
 
-（7）VSPW（Vsync Plus Width）
+(7) VSPW (Vsync Pulse Width)
 
-查询手册可知，VSPW 的值是 4，这个值不需要修改。填入即可。
+From the datasheet, VSPW is 4. Enter this value directly.
 
-可以看到手册还提供了 HFP（Hsync Front Porch）和 VFP（Vsync Front Porch）的值。这个值不需要填写，因为驱动可以通过计算得出实际的值。
+Note that the datasheet also lists HFP (Hsync Front Porch) and VFP (Vsync Front Porch). These do not need to be entered, as the driver computes them automatically from total, back porch, pulse width, and active resolution.
 
 **Part 4**
 
-这一部分是 LCD 屏幕扩展功能的区域，包括 LCD 屏幕的各类功能，可以参照手册内容设置。
+This section configures extended LCD features (color enhancement, gamma, dithering, etc.) according to the documentation.
 
 **Part 5**
 
-这一部分是 Pin 的绑定，绑定上面创建的两个 RGB 节点。GPIO 与 Pin 绑定相关请查阅：【[GPIO - V853](https://v853.docs.aw-ol.com/soft/dev_gpio/)】
+This section binds the two RGB pinctrl states created earlier. For GPIO and pinctrl details, refer to [GPIO - V853](https://v853.docs.aw-ol.com/soft/dev_gpio/).
 
-#### 驱动勾选
+#### Enabling the Kernel Driver
 
-不需要初始化的 RGB LCD 的驱动比较简单，勾选`Video support for sunxi` 即可
+An RGB LCD that requires no initialization only needs `Video support for sunxi` enabled:
 
 ```c
 Device Drivers > Graphics support > Frame buffer Devices > Video support for sunxi
@@ -408,15 +408,15 @@ Device Drivers > Graphics support > Frame buffer Devices > Video support for sun
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-28-10-28-57-image.png)
 
-#### 测试屏幕
+#### Testing the Display
 
-首先编译，打包。烧录系统。
+Compile, package, and flash the firmware image.
 
-先 `ls` 命令打印 `/dev/` 目录看看有没有出现 `fb0` 这个节点
+First, run `ls /dev/` to verify that the `fb0` node is present:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-10-25-14-image.png)
 
-可以看到这里有 `fb0`` 节点。那就进行下最简单的花屏测试。
+Once `fb0` is confirmed, run a quick noise-pattern test:
 
 ```shell
 cat /dev/urandom > /dev/fb0
@@ -424,11 +424,11 @@ cat /dev/urandom > /dev/fb0
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-10-27-41-image.png)
 
-这个测试一定会显示 `cat: write error: No space left on device` ，这样才是正常情况，因为 FB0 可以类比为屏幕的显存，显存是固定大小的可以被消耗完，当显存填满的时候就会报错 `No space left on device`。如果执行这一行命令一直没出现这个报错则有可能底层显示驱动配置有问题。
+This command is expected to fail with `cat: write error: No space left on device`. Because `fb0` acts like a fixed-size framebuffer memory, writing stops with `No space left on device` once the buffer is full. If the command hangs or does not return that error, check the underlying display driver configuration.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-11-23-39-lQDPJxaKPiYuWRjNC9DND8CwpcNMHGHqtAsC45AxYwD3AA_4032_3024.jpg)
 
-另外也可以使用 `colorbar` 测试
+You can also run the built-in `colorbar` test:
 
 ```shell
 echo 8 > /sys/class/disp/disp/attr/colorbar
@@ -436,7 +436,7 @@ echo 8 > /sys/class/disp/disp/attr/colorbar
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-11-00-03-lQDPJxaKQp1l66DNC9DND8CwF8sNc9VJWPQC45eC98AtAA_4032_3024.jpg)
 
-也可以使用，获取屏幕的图层信息，帧率等等。
+And inspect display layer information, frame rate, and timing status via:
 
 ```shell
 cat /sys/class/disp/disp/attr/sys
@@ -444,95 +444,95 @@ cat /sys/class/disp/disp/attr/sys
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-11-02-37-image.png)
 
-### 适配 RGB + SPI 初始化 屏幕
+### Adapting an RGB + SPI-Initialized Panel
 
-有些 RGB 屏幕需要使用 SPI 进行初始化，设置屏幕的 GAMMA，亮度，工作模式等。开屏前需要使用 SPI 发送数据初始化屏幕的寄存器，再使用 RGB 进行图像的输出。
+Some RGB panels require initialization over SPI to configure gamma, brightness, operating mode, and other registers before RGB image data can be displayed.
 
-#### 适配前的准备
+#### Preparation
 
-这里示例的开发板是 【[YuzukiRuler Pro 随身Linux小尺子](https://oshwhub.com/gloomyghost/yuzukirulerpro)】，其硬件连接如下所示：
+The board used in this example is the [YuzukiRuler Pro Portable Linux Ruler](https://oshwhub.com/gloomyghost/yuzukirulerpro), with the following hardware connections:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-14-11-45-image.png)
 
-这里使用的屏幕是 【TL032FWV01-I1440A】驱动是 ST7701s，询问厂家得到了三份资料。
+The panel is `TL032FWV01-I1440A`, driven by the ST7701S IC. The vendor provided three reference files:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-11-45-58-image.png)
 
 **lcd.h**
 
-在这个文件中，定义了屏幕的一些时序信息。
+Defines the panel timing parameters.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-37-26-image.png)
 
 **TL032FWV01-I1440A_specification(3).pdf**
 
-在这个文件中，定义了屏幕的长宽高，分辨率等等
+Defines the physical dimensions, resolution, and electrical specs.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-11-49-51-image.png)
 
 **TL032FWV01-I1440A_ST7701S(SPI9bit+RGB16bit)G2.2_V1.0(1).INI**
 
-这个文件里定义了 SPI 的初始化时序信息，这里的 `W_C` 代表的写命令，`W_D` 代表写数据。 `Delay` 代表延时。
+Defines the SPI initialization sequence, where `W_C` means write command, `W_D` means write data, and `Delay` indicates a delay.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-11-55-52-image.png)
 
-#### 编写驱动程序
+#### Writing the Panel Driver
 
-想要驱动需要初始化的屏幕，就需要使用屏幕驱动了。
+Panels requiring initialization need a dedicated panel driver module.
 
-对于 4.9 内核，屏幕驱动位于以下文件夹内
+For Kernel 4.9, panel drivers reside in:
 
 ```shell
 lichee/linux-4.9/drivers/video/fbdev/sunxi/disp2/disp/lcd
 ```
 
-对于 5.4 内核，屏幕驱动位于以下文件夹内
+For Kernel 5.4, panel drivers reside in:
 
 ```shell
 lichee/linux-5.4/drivers/video/fbdev/sunxi/disp2/disp/lcd
 ```
 
-**从现成的驱动开始**
+**Starting from an Existing Driver**
 
-由于是 RGB + SPI 的屏幕，可以到屏幕驱动中找一份现成的相同驱动方式的驱动文件来修改，这里我们使用的是 `st7789v.c` 驱动，查看驱动可知他使用的是 `spi` 驱动模式
+Since this is an RGB + SPI panel, look for an existing driver with the same interface in the `lcd` directory. Here we start from `st7789v.c`, which uses bit-banged `spi` initialization:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-12-00-01-image.png)
 
-具体的 SPI 通讯的方法是使用函数模拟 SPI 的时序。并没有实际使用 SPI 外设。这样的好处是可以使用任意 GPIO 引脚，且初始化完成即可释放 GPIO。
+SPI communication is implemented by bit-banging GPIOs rather than using a hardware SPI peripheral. This allows any available GPIOs to be used and released once initialization finishes.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-12-01-43-image.png)
 
-首先为了方便区分，我们复制一份 `st7789v` 驱动，重命名为 `TL032FWV01`
+Copy the `st7789v` driver files and rename them to `TL032FWV01`:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-12-05-37-image.png)
 
-并且把驱动内的 `st7789v` 全部改为 `TL032FWV01`
+Replace all occurrences of `st7789v` in the source file with `TL032FWV01`:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-12-04-51-image.png)
 
-头文件也别忘记修改
+Do not forget to update the header file as well:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-12-05-24-image.png)
 
-**配置屏幕驱动**
+**Configuring the Panel Driver**
 
-第一部分是 `LCD_cfg_panel_info` 这一部分一般不需要修改，保留即可
+The first section is `LCD_cfg_panel_info`, which generally requires no changes and can be kept as is:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-12-40-35-image.png)
 
-第二部分是 LCD 上电下电相关，默认即可
+The second section handles LCD power-on and power-off sequencing; keep the defaults:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-12-41-51-image.png)
 
-第三部分是屏幕开启关闭与背光相关，对于这款屏幕也不需要修改
+The third section handles display enable/disable and backlight control; no modification is needed for this panel:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-12-42-40-image.png)
 
-第四部分是 软件模拟 SPI 的部分，这里需要对照 ST7701s 数据手册修改为 ST7701s 的 SPI 时序。
+The fourth section implements software-emulated SPI. Update the timing and clock edges to match the ST7701S datasheet:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-12-51-24-image.png)
 
-主要添加了延时函数，因为 ST7701s 的 SPI 时钟较低，并修改对应的上升、下降触发方式。
+Specifically, add delays because the ST7701S SPI interface runs at a lower clock rate, and adjust the rising/falling clock edge sequence accordingly:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-12-47-38-image.png)
 
@@ -585,13 +585,13 @@ static void TL032FWV01_spi_write_data(u32 value)
 }
 ```
 
-另外这里的 `SPI` 操作均定义在驱动头部，其中的 `sunxi_lcd_gpio_set_value` 中，1，2，3 来自设备树的 `lcd_gpio_1`，`lcd_gpio_2`，`lcd_gpio_3`。
+The `SPI` pin macros are defined at the top of the driver, where indices `1`, `2`, and `3` in `sunxi_lcd_gpio_set_value` map to `lcd_gpio_1`, `lcd_gpio_2`, and `lcd_gpio_3` in the Device Tree.
 
-例如：设备树配置了 `lcd_gpio_1 =  <&pio PG 13 GPIO_ACTIVE_HIGH>;`表示上电时`PG13` 脚默认高电平，在屏幕驱动里可以使用 `sunxi_lcd_gpio_set_value(0, 1, 1)` 将 `PG13` 脚设置为高电平，`sunxi_lcd_gpio_set_value(0, 1, 0)` 将 `PG13` 脚设置为低电平。
+For example, if the Device Tree sets `lcd_gpio_1 = <&pio PG 13 GPIO_ACTIVE_HIGH>;` (meaning `PG13` defaults high at power-on), then `sunxi_lcd_gpio_set_value(0, 1, 1)` drives `PG13` high and `sunxi_lcd_gpio_set_value(0, 1, 0)` drives `PG13` low.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-09-08-image.png)
 
-第五部分是开关屏函数，原来的开关屏函数包括读取屏幕信息，这里我们不需要读取信息所以直接删除即可。开屏 `init` 部分调用 SPI 初始化屏幕参数即可。
+The fifth section contains the panel init/exit callbacks. The template driver reads panel ID registers during init, which we do not need here and can remove, leaving `LCD_panel_init` to call the SPI initialization routine:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-12-56-14-image.png)
 
@@ -608,7 +608,7 @@ static void LCD_panel_exit(u32 sel)
 }
 ```
 
-接下来是最重要的一部分，屏幕初始化参数部分。这一部分使用 SPI 对屏幕进行初始化，打开屏厂提供的初始化代码，一一对应即可。
+Next is the most important part: translating the vendor's SPI initialization sequence line by line into `lcd_panel_TL032FWV01_init`:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-01-36-image.png)
 
@@ -914,19 +914,19 @@ static void lcd_panel_TL032FWV01_init(void)
 }
 ```
 
-最后一部分，定义了用户自己的操作与屏幕的操作信息，可以在这里增加用户自定义的操作，这里没有操作就留空了，同时修改结构体内为对应的操作即可。
+The final section defines custom user operations and the `struct __lcd_panel` descriptor. Leave the user operations empty if none are required, and update the struct fields to match the new driver name:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-02-41-image.png)
 
-**添加屏幕驱动到内核中**
+**Registering the Panel Driver in the Kernel**
 
-屏幕驱动修改完成了，现在需要把屏幕驱动添加到内核中。
+Once the driver file is ready, register it with the kernel build system.
 
-首先在屏幕驱动文件夹内找到 `Kconfig` 文件
+Open the `Kconfig` file in the panel driver directory:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-06-06-image.png)
 
-编辑这个文件，新增屏幕的引索。配置名称叫做 `LCD_SUPPORT_TL032FWV01`
+Add a new Kconfig entry named `LCD_SUPPORT_TL032FWV01`:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-17-36-image.png)
 
@@ -938,7 +938,7 @@ config LCD_SUPPORT_TL032FWV01
         If you want to support TL032FWV01 panel for display driver, select it.
 ```
 
-同时在相同文件夹内找到 `panel.c` 和 `panel.h` 两个文件，修改 `panel.c` 增加屏幕指针。并使用 `ifdef` 宏来确定只有启用这款屏幕的时候才会编译这个屏幕的驱动。指针的声明位于刚才修改的头文件中，需要确认声明与 `panel.c` 中的名称是否一致。
+In the same directory, edit `panel.c` and `panel.h`. In `panel.c`, add the panel pointer guarded by `#ifdef` so the driver is only linked when enabled. Ensure the identifier matches the declaration in the header file:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-21-57-image.png)
 
@@ -948,7 +948,7 @@ config LCD_SUPPORT_TL032FWV01
 #endif
 ```
 
-头文件也一致，引用结构体
+In `panel.h`, add the corresponding `extern` declaration:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-24-13-image.png)
 
@@ -958,7 +958,7 @@ extern struct __lcd_panel TL032FWV01_panel;
 #endif
 ```
 
-最后，到屏幕面板驱动的上一层文件夹，找到 `Makefile` 添加驱动编译选项。
+Finally, open the `Makefile` in the parent directory and add the build rule:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-25-57-image.png)
 
@@ -966,21 +966,21 @@ extern struct __lcd_panel TL032FWV01_panel;
 disp-$(CONFIG_LCD_SUPPORT_TL032FWV01) += lcd/TL032FWV01.o
 ```
 
-至此，屏幕驱动就添加到内核中了。
+The panel driver is now integrated into the kernel.
 
-**内核配置**
+**Kernel Configuration**
 
-`make kernel_menuconfig` 后，到 `Device Drivers > Graphics support > Frame buffer Devices > Video support for sunxi > LCD panels select` 找到屏幕，勾选即可。
+Run `make kernel_menuconfig`, navigate to `Device Drivers > Graphics support > Frame buffer Devices > Video support for sunxi > LCD panels select`, and select the newly added panel:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-29-35-image.png)
 
-可以在编译的时候查看驱动是否被编译上了
+During compilation, verify from the build log that the driver object is compiled:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-33-40-image.png)
 
-#### 配置设备树
+#### Device Tree Configuration
 
-首先，我们在 `pio` 节点内增加 `rgb18_pins` 作为 LCD 屏幕的 Pin 绑定。
+First, add the `rgb18_pins` pinmux nodes under `&pio` for the LCD pins:
 
 ```c
 rgb18_pins_a: rgb18@0 {
@@ -1003,51 +1003,51 @@ rgb18_pins_b: rgb18@1 {
 };
 ```
 
-设备树类似的，按照屏厂提供的参数填写即可。`lcd_driver_name` 记得与之前驱动中的 `.name="TL032FWV01"` 相同。
+Fill in `&lcd0` using the timing parameters from the vendor datasheet. Make sure `lcd_driver_name` matches `.name = "TL032FWV01"` in the driver:
 
 ![](</images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-42-40-1659937356(1).png>)
 
-#### 测试屏幕
+#### Testing the Display
 
-没啥好说的，自己就亮了
+Once flashed and booted, the display lights up automatically:
 
 ![fa478e70-0bbb-47b9-850d-3304c7e9330b-771C24FE75B3C393F7290ED173626211.png](/images/post/2022-08-08-tina-linux-lcd-adaptation/1658563661740-fa478e70-0bbb-47b9-850d-3304c7e9330b-771c24fe75b3c393f7290ed173626211-resized.png)
 
-### 适配 MIPI DSI 屏幕
+### Adapting a MIPI DSI Panel
 
-MIPI DSI 屏幕的适配较为简单，一样的只需要给定时序参数与初始化即可。不过部分 MIPI 屏幕包括其他功能，例如 OLED 屏幕的背光调节等，需要在驱动里实现相关的功能。这里不对这些操作做过多叙述，仅仅点亮屏幕即可。
+Adapting a MIPI DSI panel is straightforward—it only requires timing parameters and an initialization table. Some MIPI panels (such as OLED panels) include additional features like DCS backlight dimming that must be implemented in the driver, which are omitted here as we only cover basic panel bring-up.
 
-开发板使用的是【[基于 D1s 的带屏旁路由 Yuzuki RV Router](https://oshwhub.com/gloomyghost/yuzuki-rv-router)】，屏幕使用的是【D310T9362V1】，2 lane MIPI DSI，硬件连接如下：
+The target board is the [Yuzuki RV Router (D1s-based Side Router with Display)](https://oshwhub.com/gloomyghost/yuzuki-rv-router), paired with the `D310T9362V1` 2-lane MIPI DSI panel. The hardware connections are shown below:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-14-17-22-image.png)
 
-#### 适配前的准备
+#### Preparation
 
-同样的，向屏厂索要屏幕资料。这次提供的资料如下：
+Request the panel documentation from the vendor. The provided files are:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-14-33-46-image.png)
 
-一份数据手册与一份屏幕初始化代码。
+This includes a datasheet and an initialization code file.
 
-在数据手册中，我们可以知道这个屏幕使用的是 ST7701s 驱动芯片，分辨率 800x320.
+From the datasheet, the panel uses the ST7701S driver IC with a resolution of 800x320:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-14-28-02-image.png)
 
-屏幕初始化代码中，配置了 MIPI 的时序，屏幕的亮度，GAMMA等等信息。
+The initialization code defines the MIPI timing, brightness, gamma curves, and register configuration:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-14-34-57-image.png)
 
-#### 编写驱动程序
+#### Writing the Panel Driver
 
-同样的，这次是 MIPI DSI 屏幕，就使用 `ST7701s.c` 这个驱动修改即可。复制一份驱动文件夹，改名 `d310t9362v1` ，并全局替换 `st7701s` 到 `d310t9362v1`。
+Since this is a MIPI DSI panel based on ST7701S, use `ST7701s.c` as the starting point. Copy the driver files, rename them to `d310t9362v1`, and globally replace `st7701s` with `d310t9362v1`:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-14-42-39-image.png)
 
-接下来修改源码，编辑 `d310t9362v1.c` 文件，修改源码，这里只讲述需要修改的部分，其他部分不做修改即可。
+Next, edit `d310t9362v1.c`. Only the sections that require modification are shown below; leave the remaining sections unchanged.
 
-**（1）开关屏幕部分**
+**(1) Power-On / Power-Off Sequence**
 
-这里按照数据手册里的开关屏幕时序设置即可，ST7701s 的驱动开屏较慢，需要适当增加延时。
+Configure the power-on and reset sequence according to the datasheet. The ST7701S takes relatively long to initialize, so appropriate delays are required:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-01-41-image.png)
 
@@ -1091,23 +1091,23 @@ static void lcd_power_off(u32 sel)
 }
 ```
 
-**（2）屏幕初始化部分**
+**(2) Panel Initialization Table**
 
-这也是最重要的部分，首先定义两个**屏幕初始化中没有使用的值**作为标志位使用，`REGFLAG_DELAY` 与 `REGFLAG_END_OF_TABLE` 。
+This is the most important part. First, ensure two sentinel values **not used as real panel commands** are defined for `REGFLAG_DELAY` and `REGFLAG_END_OF_TABLE`.
 
-然后依照屏厂提供的初始化参数编写初始化表
+Then write the initialization table based on the vendor's initialization sequence:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-37-06-image.png)
 
-这里需要一些转换，不能像之前的复制粘贴了，需要以每一个写命令（或延时）作为分隔，并与屏厂提供的命令一一对应即可。编写方法具体如下：
+Unlike the SPI driver where commands could be copied line by line, each DSI write command (or delay) must be grouped into a single `LCM_setting_table` entry corresponding to the vendor sequence:
 
-（1）写命令，没有数据
+(1) Command with no data payload:
 
 ```c
 {DSICMDCMD,0x01},  -----> {0x01, 1, {0x00}},
 ```
 
-（2）写命令，带有数据
+(2) Command with data bytes:
 
 ```c
 {DSICMD_CMD,0xFF},
@@ -1118,20 +1118,20 @@ static void lcd_power_off(u32 sel)
 {DSICMD_DATA,0x11},
 ```
 
-其中的含义为：
+Each entry follows the format:
 
 ```c
-{0xFF,    5,        {0x77,       0x01, 0x00, 0x00, 0x11}},
-^ 命令地址 ^ 数据个数  ^ 第一个数据  ^ 第二个数据 ....
+{0xFF,    5,         {0x77,      0x01, 0x00, 0x00, 0x11}},
+^ Cmd     ^ Data cnt ^ 1st data  ^ 2nd data ...
 ```
 
-（3）延时
+(3) Delay:
 
 ```c
 {CMDDELAY_MS,120}, -----> {REGFLAG_DELAY, REGFLAG_DELAY, {120}},
 ```
 
-转换完成的初始化表如下
+The converted initialization table is as follows:
 
 ```c
 static struct LCM_setting_table lcm_initialization_setting[] = {
@@ -1198,21 +1198,21 @@ static struct LCM_setting_table lcm_initialization_setting[] = {
 };
 ```
 
-**（3）屏幕初始化、退出部分**
+**(3) Panel Init and Exit Functions**
 
-这一部分也不需要修改，默认即可。
+No changes are required here; keep the defaults:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-16-04-image.png)
 
-**（4）屏幕定义部分**
+**(4) Panel Descriptor Definition**
 
-这一部分定义了屏幕的用户操作，屏幕的名称等等。
+Defines the user operations and panel name:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-17-14-image.png)
 
-**将屏幕驱动添加到内核中**
+**Registering the Panel Driver in the Kernel**
 
-与之前的一样，编辑屏幕驱动文件夹内的 `Kconfig` 文件，添加引索
+As before, edit `Kconfig` in the panel driver directory to add an entry:
 
 ```c
 config LCD_SUPPORT_D310T9362V1
@@ -1224,7 +1224,7 @@ config LCD_SUPPORT_D310T9362V1
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-20-41-image.png)
 
-然后编辑同目录中的 `panel.c`，添加结构体
+Edit `panel.c` in the same directory to add the panel struct pointer:
 
 ```c
 #ifdef CONFIG_LCD_SUPPORT_D310T9362V1
@@ -1234,7 +1234,7 @@ config LCD_SUPPORT_D310T9362V1
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-35-39-image.png)
 
-编辑同目录下的 `panel.h` 添加结构体
+Edit `panel.h` in the same directory to declare the panel struct:
 
 ```c
 #ifdef CONFIG_LCD_SUPPORT_D310T9362V1
@@ -1244,7 +1244,7 @@ extern struct __lcd_panel d310t9362v1_panel;
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-23-42-image.png)
 
-到上一级目录中，找到 `Makefile` 文件，增加编译项
+Edit `Makefile` in the parent directory to add the compilation rule:
 
 ```makefile
 disp-$(CONFIG_LCD_SUPPORT_D310T9362V1) += lcd/d310t9362v1.o
@@ -1252,19 +1252,19 @@ disp-$(CONFIG_LCD_SUPPORT_D310T9362V1) += lcd/d310t9362v1.o
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-25-14-image.png)
 
-**内核配置**
+**Kernel Configuration**
 
-`make kernel_menuconfig` 后，到 `Device Drivers > Graphics support > Frame buffer Devices > Video support for sunxi > LCD panels select` 找到屏幕，勾选即可。
+Run `make kernel_menuconfig`, navigate to `Device Drivers > Graphics support > Frame buffer Devices > Video support for sunxi > LCD panels select`, and select the panel:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-28-49-image.png)
 
-勾选后编译可以看到驱动被编译了
+Verify during compilation that the driver is built:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-39-10-image.png)
 
-#### 配置设备树
+#### Device Tree Configuration
 
-首先，我们在 `pio` 节点内增加 `dsi2lane_pins` 作为 LCD 屏幕的 Pin 绑定。
+First, add the `dsi2lane_pins` pinctrl nodes under `&pio` for the DSI pins:
 
 ```c
 dsi2lane_pins_a: dsi2lane@0 {
@@ -1281,7 +1281,7 @@ dsi2lane_pins_b: dsi2lane@1 {
 };
 ```
 
-设备树类似的，按照屏厂提供的参数填写即可。`lcd_driver_name` 记得与之前驱动中的 `.name="d310t9362v1"` 相同。
+Populate `&lcd0` using the vendor timing parameters, ensuring `lcd_driver_name` matches `.name = "d310t9362v1"` in the driver:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-34-56-image.png)
 
@@ -1325,33 +1325,33 @@ dsi2lane_pins_b: dsi2lane@1 {
 };
 ```
 
-#### 测试屏幕
+#### Testing the Display
 
-开机就点亮了，下文介绍如何显示命令行到屏幕上。
+The panel lights up on boot. The last section of this guide explains how to display the Linux console on the screen.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/UF7yMsL2GG5TRmLEoX08pLsfSj1ab2hVOCwrlMMb.jpeg)
 
-## 屏幕驱动移植 U-Boot
+## Porting the Panel Driver to U-Boot
 
-对于 U-Boot，需要对屏幕驱动进行修改。这里我们以上面移植过的【TL032FWV01】屏幕驱动作为示例，演示如何移植 Linux 的驱动到 U-Boot 内。首先找到屏幕驱动的路径：
+U-Boot requires minor type adjustments to the panel driver. Using the `TL032FWV01` driver ported above as an example, here is how to port a Linux panel driver to U-Boot. Locate the U-Boot panel driver directory:
 
 ```shell
 brandy-2.0/u-boot-2018/drivers/video/sunxi/disp2/disp/lcd
 ```
 
-我们先把在 Linux 内测试 OK 的驱动复制到 U-Boot 屏幕驱动目录中。
+Copy the verified Linux panel driver files into this U-Boot directory:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-51-15-image.png)
 
-### 驱动源码的修改
+### Modifying Driver Source Code
 
-找到屏幕驱动头文件 `TL032FWV01.h` 把
+In the header file `TL032FWV01.h`, change:
 
 ```c
 extern struct __lcd_panel_t TL032FWV01_panel;
 ```
 
-改为
+to:
 
 ```c
 extern __lcd_panel_t TL032FWV01_panel;
@@ -1359,13 +1359,13 @@ extern __lcd_panel_t TL032FWV01_panel;
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-52-39-image.png)
 
-找到源文件 `TL032FWV01.c` 把
+In the source file `TL032FWV01.c`, change:
 
 ```c
 static void LCD_cfg_panel_info(struct panel_extend_para *info)
 ```
 
-改为
+to:
 
 ```c
 static void LCD_cfg_panel_info(panel_extend_para *info)
@@ -1373,13 +1373,13 @@ static void LCD_cfg_panel_info(panel_extend_para *info)
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-54-56-image.png)
 
-找到源文件末尾，把
+At the end of the source file, change:
 
 ```c
 struct __lcd_panel TL032FWV01_panel = {
 ```
 
-改为
+to:
 
 ```c
 __lcd_panel_t TL032FWV01_panel = {
@@ -1387,9 +1387,9 @@ __lcd_panel_t TL032FWV01_panel = {
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-56-02-image.png)
 
-### 增加 U-Boot 引索
+### Adding U-Boot Build Entries
 
-打开屏幕驱动同目录下的 `Kconfig`，增加引索
+Open `Kconfig` in the same panel driver directory and add the entry:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-57-54-image.png)
 
@@ -1401,7 +1401,7 @@ config LCD_SUPPORT_TL032FWV01
         If you want to support TL032FWV01 panel for display driver, select it.
 ```
 
-找到同目录下的 `panel.c` 增加结构体。
+Open `panel.c` in the same directory and add the panel pointer:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-13-59-03-image.png)
 
@@ -1411,7 +1411,7 @@ config LCD_SUPPORT_TL032FWV01
 #endif
 ```
 
-找到同目录下的 `panel.h` 增加指针。
+Open `panel.h` in the same directory and add the `extern` declaration:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-14-00-11-image.png)
 
@@ -1421,7 +1421,7 @@ extern __lcd_panel_t TL032FWV01_panel;
 #endif
 ```
 
-前往上一级目录，找到 `Makefile` 增加编译选项。
+Open `Makefile` in the parent directory and add the build target:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-14-01-48-image.png)
 
@@ -1429,9 +1429,9 @@ extern __lcd_panel_t TL032FWV01_panel;
 disp-$(CONFIG_LCD_SUPPORT_TL032FWV01) += lcd/TL032FWV01.o
 ```
 
-### 启用屏幕驱动
+### Enabling the Panel Driver
 
-找到 U-Boot 所使用的 `defconfig` 文件，增加一行
+Open the U-Boot `defconfig` file and add:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-14-03-40-image.png)
 
@@ -1439,33 +1439,33 @@ disp-$(CONFIG_LCD_SUPPORT_TL032FWV01) += lcd/TL032FWV01.o
 CONFIG_LCD_SUPPORT_TL032FWV01=y
 ```
 
-### 配置 U-Boot 设备树
+### Configuring the U-Boot Device Tree
 
-打开项目对应的 `uboot-board.dts` 将设备树替换为 Linux 相同的即可。
+Open the project's `uboot-board.dts` and apply the same LCD and pinctrl configuration used in Linux:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-14-05-16-image.png)
 
-### 编译测试
+### Compiling and Testing
 
-使用命令 `muboot` 编译 U-Boot，可以在编译的时候看到编译完成了。
+Run `muboot` to build U-Boot and confirm the driver compiles cleanly:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-14-08-32-image.png)
 
-## 开机 LOGO
+## Boot Logo
 
-开机 LOGO 是由 UBOOT 所提供的支持，所以需要配置 UBOOT 的显示屏驱动。
+The boot logo is displayed by U-Boot, so U-Boot's display driver must be enabled and configured.
 
-在这之前，先前往 Uboot 检查是否开启了屏幕驱动。
+First, verify that the display driver is enabled in U-Boot's defconfig:
 
 ```c
 brandy-2.0/u-boot-2018/configs/sun8iw21p1_defconfig
 ```
 
-把 `CONFIG_DISP2_SUNXI=y` 取消注释
+Uncomment `CONFIG_DISP2_SUNXI=y`:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-11-24-27-image.png)
 
-然后如同 Kernel 一样，修改 Uboot 的设备树即可。
+Then update U-Boot's Device Tree in the same way as the kernel Device Tree:
 
 ```c
 device/config/chips/v853/configs/vision/uboot-board.dts
@@ -1543,48 +1543,48 @@ device/config/chips/v853/configs/vision/uboot-board.dts
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-11-27-31-lQDPJxaKRoT30BzNC9DND8CwVUte5NSrp4sC453oqMDNAA_4032_3024.jpg)
 
-### 替换开机 LOGO 文件
+### Replacing the Boot Logo Image
 
-如果希望修改开机 LOGO，可以修改下面路径里的这个图片文件
+To customize the boot logo, replace the logo file at the corresponding path:
 
-**对于 Tina Linux 4.0（V853 之前的芯片，例如D1，D1s）**
+**For Tina Linux 4.0 (chips prior to V853, such as D1 and D1s)**
 
 ```c
 device/config/chips/d1-h/configs/nezha/configs
 ```
 
-**对于 Tina Linux 5.0 （V853 之后的芯片）**
+**For Tina Linux 5.0 (V853 and later chips)**
 
 ```c
 openwrt/target/v853/v853-common/boot-resource/boot-resource/bootlogo.bmp
 ```
 
-注意，图片不宜过大，太大的图片容易导致加载缓慢。而且图片需要 BMP 格式，24位深
+Keep the image size modest to avoid slow loading; the file must be a 24-bit depth BMP image.
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-13-41-48-image.png)
 
-打包烧写即可，替换 bootlogo 不需要编译
+Repackage and flash the image—replacing `bootlogo.bmp` does not require recompiling:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-07-29-13-41-27-lQDPJxaKWSobpBjNA-jNBTawhNYaqC5x2kkC47x1HcAyAA_1334_1000.jpg)
 
-## 显示命令行到屏幕上
+## Displaying the Console on the Screen
 
-**这一部分仅 5.4 内核可以使用，4.9 内核不适用**
+**This section applies only to Kernel 5.4 and is not applicable to Kernel 4.9.**
 
-Linux 自带有 FBCON 驱动，可以显示命令行到屏幕上作为小电脑使用。
+Linux includes the `FBCON` driver, allowing the system console to be rendered directly on the LCD screen.
 
-### 配置 Kernel 选项
+### Configuring Kernel Options
 
-首先 `make kernel_menuconfig` 勾选以下配置
+Run `make kernel_menuconfig` and enable the following options:
 
-（1）选中 TTY 设备
+(1) Enable Virtual Terminal (TTY):
 
 ```c
 Device Drivers > Character devices
     [*]   Virtual terminal
 ```
 
-（2）启用 FBCON
+(2) Enable FBCON:
 
 ```c
 Device Drivers > Graphics support > Console display driver support
@@ -1594,12 +1594,12 @@ Device Drivers > Graphics support > Console display driver support
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-45-35-image.png)
 
-（3）配置启动 `console` 输出
+(3) Configure the boot `console` parameter:
 
-打开项目文件夹内的 `env.cfg` 在 `console=${console}` 前加入 `console=tty0`，对应自己的 `setargs`，`mmc` 启动使用 `setargs_mmc` ，`nand` 启动使用 `setargs_nand`，以此类推。
+Open `env.cfg` in the project directory and add `console=tty0` before `console=${console}` in the corresponding `setargs` entry (`setargs_mmc` for MMC boot, `setargs_nand` for NAND boot, etc.):
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/2022-08-08-15-48-04-image.png)
 
-即可开机显示命令行
+The console will now appear on the LCD upon boot:
 
 ![](/images/post/2022-08-08-tina-linux-lcd-adaptation/UF7yMsL2GG5TRmLEoX08pLsfSj1ab2hVOCwrlMMb.jpeg)

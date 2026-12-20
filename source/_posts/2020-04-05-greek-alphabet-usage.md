@@ -1,34 +1,34 @@
 ---
-title: '希腊字母的读法，用法'
+title: 'Greek Alphabet Pronunciation and Usage'
 tags: [LaTeX, Math]
 mathjax: true
 fullTable: true
 date: 2020-04-05 00:00:00
 ---
 
-| 大写 | 小写 | 英文注音  | 中文读音 | 意义                                   |
-| ---- | ---- | --------- | -------- | -------------------------------------- |
-| $A$  | $α$  | $alpha$   | 阿尔法   | 角度、系数                             |
-| $B$  | $β$  | $beta$    | 贝塔     | 磁通系数、角度、系数                   |
-| $Γ$  | $γ$  | $gamma$   | 伽马     | 电导系数（小写）                       |
-| $Δ$  | $δ$  | $delta$   | 德尔塔   | 变动、密度、屈光度                     |
-| $Ε$  | $ε$  | $epsilon$ | 伊普西龙 | 对数之基数                             |
-| $Ζ$  | $ζ$  | $zeta$    | 截塔     | 系数、方位角、阻抗、相对粘度、原子序数 |
-| $Η$  | $η$  | $eta$     | 艾塔     | 磁滞系数、效率（小写）                 |
-| $Θ$  | $θ$  | $thet$    | 西塔     | 温度、相位角                           |
-| $Ι$  | $ι$  | $iot$     | 约塔     | 微小，一点儿                           |
-| $Κ$  | $κ$  | $kappa$   | 卡帕     | 介质常数                               |
-| $∧$  | $λ$  | $lambda$  | 拉姆达   | 波长（小写）、体积                     |
-| $Μ$  | $μ$  | $mu$      | 缪       | 磁导系数、微、放大因数（小写）         |
-| $Ν$  | $ν$  | $nu$      | 纽       | 磁阻系数                               |
-| $Ξ$  | $ξ$  | $xi$      | 柯西     | 随机变量、                             |
-| $Ο$  | $ο$  | $omicron$ | 奥密克戎 | 奥米克戎区                             |
-| $∏$  | $π$  | $pi$      | 派       | 圆周率                                 |
-| $Ρ$  | $ρ$  | $rho$     | 肉       | 电阻系数（小写）、密度                 |
-| $∑$  | $σ$  | $sigma$   | 西格马   | 总和（大写），表面密度、跨导（小写）   |
-| $Τ$  | $τ$  | $tau$     | 套       | 时间常数                               |
-| $Υ$  | $υ$  | $upsilon$ | 宇普西龙 | 位移                                   |
-| $Φ$  | $φ$  | $phi$     | 佛爱     | 磁通、角                               |
-| $X$  | $χ$  | $chi$     | 西       | 卡方分布、电极化率、磁化率，引力势     |
-| $Ψ$  | $ψ$  | $psi$     | 普赛     | 角速、介质电通量（静电力线）、角       |
-| $Ω$  | $ω$  | $omega$   | 欧米伽   | 欧姆（大写）、角速（小写）、角         |
+| Uppercase | Lowercase | English Name | Chinese Phonetic (Pinyin) | Meaning                                                                                             |
+| --------- | --------- | ------------ | ------------------------- | --------------------------------------------------------------------------------------------------- |
+| $A$       | $α$       | $alpha$      | Ā'ěrfǎ                    | Angle, coefficient                                                                                  |
+| $B$       | $β$       | $beta$       | Bèitǎ                     | Magnetic flux coefficient, angle, coefficient                                                       |
+| $Γ$       | $γ$       | $gamma$      | Jiāmǎ                     | Conductance coefficient (lowercase)                                                                 |
+| $Δ$       | $δ$       | $delta$      | Dé'ěrtǎ                   | Variation, density, diopter                                                                         |
+| $Ε$       | $ε$       | $epsilon$    | Yīpǔxīlóng                | Base of natural logarithm                                                                           |
+| $Ζ$       | $ζ$       | $zeta$       | Jiétǎ                     | Coefficient, azimuth, impedance, relative viscosity, atomic number                                  |
+| $Η$       | $η$       | $eta$        | Àitǎ                      | Hysteresis coefficient, efficiency (lowercase)                                                      |
+| $Θ$       | $θ$       | $thet$       | Xītǎ                      | Temperature, phase angle                                                                            |
+| $Ι$       | $ι$       | $iot$        | Yuētǎ                     | Tiny, a small amount                                                                                |
+| $Κ$       | $κ$       | $kappa$      | Kǎpà                      | Dielectric constant                                                                                 |
+| $∧$       | $λ$       | $lambda$     | Lāmǔdá                    | Wavelength (lowercase), volume                                                                      |
+| $Μ$       | $μ$       | $mu$         | Miù                       | Magnetic permeability, micro-, amplification factor (lowercase)                                     |
+| $Ν$       | $ν$       | $nu$         | Niǔ                       | Reluctance coefficient                                                                              |
+| $Ξ$       | $ξ$       | $xi$         | Kēxī                      | Random variable                                                                                     |
+| $Ο$       | $ο$       | $omicron$    | Àomìkèróng                | Omicron region                                                                                      |
+| $∏$       | $π$       | $pi$         | Pài                       | Ratio of circumference to diameter (pi)                                                             |
+| $Ρ$       | $ρ$       | $rho$        | Ròu                       | Resistivity (lowercase), density                                                                    |
+| $∑$       | $σ$       | $sigma$      | Xīgémǎ                    | Summation (uppercase), surface density, transconductance (lowercase)                                |
+| $Τ$       | $τ$       | $tau$        | Tào                       | Time constant                                                                                       |
+| $Υ$       | $υ$       | $upsilon$    | Yǔpǔxīlóng                | Displacement                                                                                        |
+| $Φ$       | $φ$       | $phi$        | Fó'ài                     | Magnetic flux, angle                                                                                |
+| $X$       | $χ$       | $chi$        | Xī                        | Chi-squared distribution, electric susceptibility, magnetic susceptibility, gravitational potential |
+| $Ψ$       | $ψ$       | $psi$        | Pǔsài                     | Angular velocity, electric flux in a medium (electrostatic field lines), angle                      |
+| $Ω$       | $ω$       | $omega$      | Ōumǐjiā                   | Ohm (uppercase), angular velocity (lowercase), angle                                                |

@@ -1,10 +1,10 @@
 ---
-title: 保存读取 std::vector 到 binary 文件内
+title: Saving and Loading std::vector in Binary Files
 tags: [C++]
 date: 2022-07-03 00:00:00
 ---
 
-储存 `std::string`, `vector`, `vector<vector> `
+Storing `std::string`, `vector`, and `vector<vector>`
 
 ```c++
 #include <iostream>
@@ -26,7 +26,7 @@ date: 2022-07-03 00:00:00
 
 
 int main() {
-    // 测试数据
+    // Test data
     std::string String = "Strings";
     std::vector<double> Vector1D(10, _PI);
     std::vector<std::vector<double>> Vector2D{
@@ -42,21 +42,21 @@ int main() {
 
     std::ofstream ofstream("test.bin", std::ios::out | std::ios::binary);
 
-    // 首先需要写入长度，以 char 格式保存。但是由于 String.size 是一个临时变量无法写入，所以需要赋值新变量
+    // Write the length first in raw byte format. Since String.size() is a temporary value and cannot be passed by address, assign it to a new variable
     std::streamsize outStringSize = String.size();
-    // 将指向类型的指针转换为 <char *> 并给出类型的 sizeof 写入
+    // Cast the typed pointer to <const char *> and write sizeof(type) bytes
     ofstream.write(reinterpret_cast<const char *>(&outStringSize), sizeof(std::streamsize));
     ofstream.write(String.c_str(), std::streamsize(outStringSize * sizeof(char)));
 
-    // 写入一维 Vector
+    // Write 1D vector
     std::streamsize outVector1DSize = Vector1D.size();
-    // 使用了 Vector 的特性，&vector<T>[0] 是 T 类型的指针
-    // 将指向类型的指针转换为 <char *> 并给出 <长度 * sizeof<T>>
+    // Rely on vector contiguous storage: &vector<T>[0] yields a pointer of type T*
+    // Cast the typed pointer to <const char *> and pass <length * sizeof(T)>
     ofstream.write(reinterpret_cast<const char *>(&outVector1DSize), sizeof(std::streamsize));
     ofstream.write(reinterpret_cast<const char *>(&Vector1D[0]), Vector1D.size() * sizeof(double));
 
-    // 写入二维 Vector
-    // 二维 Vector 不能直接写入，需要一层遍历
+    // Write 2D vector
+    // A 2D vector cannot be written directly in one call; iterate over its inner vectors
     std::streamsize outVector2DSize = Vector2D.size();
     ofstream.write(reinterpret_cast<const char *>(&outVector2DSize), sizeof(std::streamsize));
     for (auto &item: Vector2D) {
@@ -67,46 +67,46 @@ int main() {
 
     ofstream.close();
 
-    // 再读回来
+    // Read the data back
     std::ifstream ifstream("test.bin", std::ios::in | std::ios::binary);
 
-    // 首先读入 StringSize
+    // Read StringSize first
     std::streamsize inStringSize;
     ifstream.read(reinterpret_cast<char *>(&inStringSize), sizeof(std::streamsize));
 
-    // 创建一个 buffer 来读取
+    // Allocate a buffer for reading
     std::vector<char> temp(inStringSize);
     ifstream.read(reinterpret_cast<char *>(&temp[0]), std::streamsize(inStringSize * sizeof(char)));
-    // 然后再保存加钱
+    // Construct the string from the buffer
     std::string inString(temp.begin(), temp.end());
 
-    // 读取一维 Vector
+    // Read 1D vector
     std::streamsize inVector1DSize;
     ifstream.read(reinterpret_cast<char *>(&inVector1DSize), sizeof(std::streamsize));
     std::vector<double> inVector1D(inVector1DSize);
     ifstream.read(reinterpret_cast<char *>(&inVector1D[0]), std::streamsize(inVector1DSize * sizeof(double)));
 
-    // 读取二维 Vector
+    // Read 2D vector
     std::streamsize inVector2DSize;
     ifstream.read(reinterpret_cast<char *>(&inVector2DSize), sizeof(std::streamsize));
 
-    // 声明下
+    // Declare the 2D vector
     std::vector<std::vector<double>> inVector2D;
     for (std::streamsize n = 0; n < inVector2DSize; ++n) {
-        // 获取内层大小
+        // Read inner vector size
         std::streamsize inVector2DInnerSize = 0;
         ifstream.read(reinterpret_cast<char *>(&inVector2DInnerSize), sizeof(std::streamsize));
 
         // resize vector
         inVector2D.resize(inVector2DSize, std::vector<double>(inVector2DInnerSize));
 
-        // 读取 vector2d
+        // Read 2D vector row
         ifstream.read(reinterpret_cast<char *>(&inVector2D[n][0]), std::streamsize(inVector2DInnerSize * sizeof(double)));
     }
 
     ifstream.close();
 
-    // 检验数据
+    // Verify data
     if (String == inString)
         std::cout << "String OK" << std::endl;
     else
@@ -136,7 +136,7 @@ int main() {
 }
 ```
 
-输出
+Output
 
 ```
 String OK

@@ -1,21 +1,21 @@
 ---
-title: 基于 NVDLA 架构的经典 CNN 与 Transformer 算子映射实现
+title: Implementing Classical CNN and Transformer Operators on the NVDLA Architecture
 date: 2026-12-20 12:00:00
-tags: [NVDLA, NPU, 算子开发, Transformer, CNN, 嵌入式]
+tags: [NVDLA, NPU, Operator Development, Transformer, CNN, Embedded]
 mathjax: true
 ---
 
-不同于具备通用矢量指令集的 GPU 或 DSP，NVDLA（NVIDIA Deep Learning Accelerator）是一套以固定功能数据流为核心的深度学习加速器，不存在通用寄存器堆与任意控制流跳转指令。在 NVDLA 上实现一个神经网络算子，本质上是将算子的数学语义等价归约到硬件既有的三条数据通路与寄存器配置空间之中；对于超出固定功能硬件表达能力的归约类或动态形状操作，则通过离线等价变换、张量布局重排或 NPU–CPU 异构协同完成。本文结合典型 CNN 算子与 Transformer 核心算子，系统阐述 NVDLA 平台上的算子映射原理与工程实现方法。
+Unlike GPUs or DSPs equipped with a general-purpose vector instruction set, NVDLA (NVIDIA Deep Learning Accelerator) is a fixed-function dataflow deep learning accelerator without a general-purpose register file or arbitrary control-flow branching. Implementing a neural network operator on NVDLA means reducing its mathematical semantics to the hardware's three native datapaths and register configuration space; operations beyond fixed-function expressiveness—such as global reductions or dynamic-shape indexing—are handled via offline equivalence transformations, tensor layout repacking, or heterogeneous NPU–CPU co-execution. Drawing on classical CNN and Transformer operators, this article systematically examines operator mapping principles and engineering implementation on NVDLA.
 
-## 1. NVDLA 硬件原语与算子映射范式
+## 1. NVDLA Hardware Primitives and Operator Mapping Paradigm
 
-NVDLA 的硬件计算能力由三条相对独立又可片上串联的数据通路构成：
+NVDLA's compute capability is organized across three independent yet on-chip-chainable datapaths:
 
-1. **卷积计算管线（`CDMA → CBUF → CSC → CMAC → CACC`）**：专精于高吞吐的 int8 向量内积与 32 位高精度累加，是所有密集乘加类算子（标准卷积、矩阵乘法、全连接、注意力点积）的唯一算力载体。
-2. **单点数据处理器（`SDP`）**：内部依次串联 `BS`（偏置/缩放）、`BN`（批归一化/ReLU）、`LUT`（256 项分段线性查找表）、`EW`（双张量逐元素加/减/乘）与 `Output CVT`（重定量化截断）。`SDP` 既可在 **Fly Mode** 下直接承接 `CACC` 的 32 位片上流式输出实现零访存融合，也可在 **Offline Mode** 下由 `SDP_RDMA` 独立读取 DRAM 张量执行逐元素运算。
-3. **平面数据处理器（`PDP`）**：依托行缓存（Line Buffer）执行二维空间窗口内的最大值、最小值与均值池化。
+1. **Convolution pipeline (`CDMA → CBUF → CSC → CMAC → CACC`)**: Specialized for high-throughput int8 vector dot products and 32-bit high-precision accumulation, serving as the sole compute engine for all dense multiply-accumulate operators (standard convolution, matrix multiplication, fully connected layers, and attention dot products).
+2. **Single Data Processor (`SDP`)**: Chains `BS` (bias/scale), `BN` (batch normalization/ReLU), `LUT` (256-entry piecewise-linear lookup table), `EW` (dual-tensor elementwise add/sub/mul), and `Output CVT` (requantization and clamping). `SDP` can operate in **Fly Mode**, consuming `CACC`'s 32-bit streaming output on-chip for zero-DRAM fusion, or in **Offline Mode**, where `SDP_RDMA` fetches DRAM tensors independently for elementwise processing.
+3. **Planar Data Processor (`PDP`)**: Uses an on-chip line buffer to compute 2D spatial-window maximum, minimum, and average pooling.
 
-下图概括了经典 CNN 算子与 Transformer 核心算子向上述硬件原语及 CPU 协处理通路的映射关系。
+The diagram below summarizes how classical CNN operators and core Transformer operators map onto these hardware primitives and CPU coprocessing paths.
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 356" width="920" height="356" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -34,38 +34,38 @@ NVDLA 的硬件计算能力由三条相对独立又可片上串联的数据通�
     </marker>
   </defs>
   <rect x="14" y="14" width="268" height="156" rx="8" fill="rgba(59,130,246,0.05)" stroke="#3b82f6" stroke-width="1.3"/>
-  <text x="148" y="34" text-anchor="middle" font-size="11.5" font-weight="600" fill="#3b82f6">经典 CNN 算子</text>
+  <text x="148" y="34" text-anchor="middle" font-size="11.5" font-weight="600" fill="#3b82f6">Classic CNN Operators</text>
   <rect x="28" y="46" width="240" height="26" rx="4" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1"/>
   <text x="148" y="63" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">Conv2D / Depthwise Conv / FC</text>
   <rect x="28" y="78" width="240" height="26" rx="4" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1"/>
   <text x="148" y="95" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">BN / Bias / ReLU / SiLU / Residual Add</text>
   <rect x="28" y="110" width="240" height="26" rx="4" fill="var(--endspace-bg-primary, #ffffff)" stroke="#d97706" stroke-width="1"/>
   <text x="148" y="127" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">MaxPool / AvgPool / Global AvgPool</text>
-  <text x="148" y="158" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">高度契合 NVDLA 原生硬件数据流</text>
+  <text x="148" y="158" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Matches native NVDLA hardware dataflow</text>
   <rect x="14" y="186" width="268" height="156" rx="8" fill="rgba(139,92,246,0.05)" stroke="#8b5cf6" stroke-width="1.3"/>
-  <text x="148" y="206" text-anchor="middle" font-size="11.5" font-weight="600" fill="#8b5cf6">Transformer 核心算子</text>
+  <text x="148" y="206" text-anchor="middle" font-size="11.5" font-weight="600" fill="#8b5cf6">Transformer Core Operators</text>
   <rect x="28" y="218" width="240" height="26" rx="4" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1"/>
-  <text x="148" y="235" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">Q/K/V/O 投影、FFN、动态 QKᵀ / PV</text>
+  <text x="148" y="235" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">Q/K/V/O Proj, FFN, Dynamic QKᵀ / PV</text>
   <rect x="28" y="250" width="240" height="26" rx="4" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1"/>
-  <text x="148" y="267" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">GELU / SwiGLU / Causal Mask / 残差</text>
+  <text x="148" y="267" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">GELU / SwiGLU / Causal Mask / Residual</text>
   <rect x="28" y="282" width="240" height="26" rx="4" fill="var(--endspace-bg-primary, #ffffff)" stroke="#ef4444" stroke-width="1"/>
-  <text x="148" y="299" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">Softmax / LayerNorm / K,V 布局重排</text>
-  <text x="148" y="330" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">需结合 1×1 Conv 归约与异构协同</text>
+  <text x="148" y="299" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">Softmax / LayerNorm / K,V Repack</text>
+  <text x="148" y="330" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Requires 1×1 Conv + hetero co-exec</text>
   <rect x="374" y="14" width="532" height="74" rx="8" fill="rgba(59,130,246,0.07)" stroke="#3b82f6" stroke-width="1.4"/>
-  <text x="390" y="36" font-size="12" font-weight="600" fill="#3b82f6">1. 卷积管线 (CDMA → CBUF → CSC → CMAC → CACC)</text>
-  <text x="390" y="56" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">• 标准 Conv2D / 1×1 Conv（等价映射 GEMM、QKV/FFN 投影、动态 QKᵀ 与 PV）</text>
-  <text x="390" y="74" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">• 通过二维空间折叠 (H, W) 与 CBUF 分块支持任意长度序列与大矩阵</text>
+  <text x="390" y="36" font-size="12" font-weight="600" fill="#3b82f6">1. Convolution Pipeline (CDMA → CBUF → CSC → CMAC → CACC)</text>
+  <text x="390" y="56" font-size="10" fill="var(--endspace-text-primary, #1f2937)">• Standard Conv2D / 1×1 Conv (maps GEMM, QKV/FFN proj, dynamic QKᵀ &amp; PV)</text>
+  <text x="390" y="74" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">• 2D spatial folding (H, W) &amp; CBUF tiling support arbitrary seq lengths &amp; matrices</text>
   <rect x="374" y="102" width="532" height="76" rx="8" fill="rgba(16,185,129,0.07)" stroke="#10b981" stroke-width="1.4"/>
-  <text x="390" y="124" font-size="12" font-weight="600" fill="#10b981">2. 单点数据处理器 SDP (BS → BN → LUT → EW → Output CVT)</text>
-  <text x="390" y="144" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">• Fly Mode 零访存融合：Bias、ReLU、SiLU/GELU(LUT)、缩放因子 1/√d_k、残差加</text>
-  <text x="390" y="162" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">• Offline Mode 独立执行：SwiGLU 逐元素相乘、Causal Mask 叠加、跨量化域转换</text>
+  <text x="390" y="124" font-size="12" font-weight="600" fill="#10b981">2. Single Data Processor SDP (BS → BN → LUT → EW → Output CVT)</text>
+  <text x="390" y="144" font-size="10" fill="var(--endspace-text-primary, #1f2937)">• Fly Mode zero-DRAM fusion: Bias, ReLU, SiLU/GELU(LUT), 1/√d_k scale, Residual</text>
+  <text x="390" y="162" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">• Offline Mode: SwiGLU elementwise mul, Causal Mask add, cross-domain requant</text>
   <rect x="374" y="192" width="532" height="62" rx="8" fill="rgba(245,158,11,0.07)" stroke="#d97706" stroke-width="1.4"/>
-  <text x="390" y="214" font-size="12" font-weight="600" fill="#d97706">3. 平面数据处理器 PDP (Line Buffer + Max / Min / Avg)</text>
-  <text x="390" y="234" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">• 空间窗口池化与级联全局平均池化（GAP）</text>
+  <text x="390" y="214" font-size="12" font-weight="600" fill="#d97706">3. Planar Data Processor PDP (Line Buffer + Max / Min / Avg)</text>
+  <text x="390" y="234" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">• Spatial window pooling and cascaded Global Average Pooling (GAP)</text>
   <rect x="374" y="268" width="532" height="74" rx="8" fill="rgba(239,68,68,0.06)" stroke="#ef4444" stroke-width="1.3" stroke-dasharray="5 3"/>
-  <text x="390" y="290" font-size="12" font-weight="600" fill="#ef4444">4. CPU / 标量协处理器异构协同 (Fallback &amp; Repack)</text>
-  <text x="390" y="310" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">• 跨通道/跨序列统计归约：Softmax (max/sum)、LayerNorm / RMSNorm (μ, σ²)</text>
-  <text x="390" y="328" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">• 动态张量布局转换：将动态激活 K, V 从 Feature Cube 重排为 Weight Cube</text>
+  <text x="390" y="290" font-size="11.5" font-weight="600" fill="#ef4444">4. CPU / Scalar Coprocessor Heterogeneous Execution (Fallback &amp; Repack)</text>
+  <text x="390" y="310" font-size="10" fill="var(--endspace-text-primary, #1f2937)">• Cross-dim reductions: Softmax (max/sum), LayerNorm / RMSNorm (μ, σ²)</text>
+  <text x="390" y="328" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">• Dynamic layout conversion: repack dynamic K, V from Feature Cube to Weight Cube</text>
   <line x1="268" y1="59" x2="372" y2="48" stroke="#3b82f6" stroke-width="1.4" marker-end="url(#arr-op1-b)"/>
   <line x1="268" y1="231" x2="372" y2="66" stroke="#3b82f6" stroke-width="1.4" marker-end="url(#arr-op1-b)"/>
   <line x1="268" y1="91" x2="372" y2="132" stroke="#10b981" stroke-width="1.4" marker-end="url(#arr-op1-g)"/>
@@ -75,23 +75,23 @@ NVDLA 的硬件计算能力由三条相对独立又可片上串联的数据通�
 </svg>
 </div>
 
-## 2. 经典 CNN 算子的硬件映射实现
+## 2. Hardware Mapping of Classical CNN Operators
 
-### 2.1 Conv + BN + Bias + SiLU + Residual Add 的单遍片上融合
+### 2.1 Single-Pass On-Chip Fusion of Conv + BN + Bias + SiLU + Residual Add
 
-在现代卷积网络（如 ResNet、YOLO 骨干网络）中，最核心的计算模式是"卷积 → 批归一化 → 非线性激活 → 残差相加"的组合块。在 NVDLA 上实现该组合块分为离线吸收与在线融合两步：
+In modern convolutional backbones such as ResNet and YOLO, the dominant compute motif is the composite block "convolution → batch normalization → nonlinear activation → residual addition." Mapping this block onto NVDLA consists of offline folding followed by online fusion:
 
-1. **离线 BN 吸收**：推理阶段 BatchNorm 的均值 $\mu$、方差 $\sigma^2$ 与仿射参数 $(\gamma, \beta)$ 均为常量，在模型编译期直接等价吸收至前级卷积权重 $W$ 与偏置 $b$：
+1. **Offline BN folding**: Because BatchNorm mean $\mu$, variance $\sigma^2$, and affine parameters $(\gamma, \beta)$ are constant at inference time, they are folded directly into the preceding convolution weights $W$ and bias $b$ during model compilation:
    $$W'_k = \frac{\gamma_k}{\sqrt{\sigma_k^2 + \epsilon}} W_k, \qquad b'_k = \frac{\gamma_k (b_k - \mu_k)}{\sqrt{\sigma_k^2 + \epsilon}} + \beta_k$$
-   随后对 $W'_k$ 执行逐输出通道对称量化（int8），偏置 $b'_k$ 量化为 int32。
-2. **在线 Fly Mode 单遍融合**：开启 `CACC → SDP` 片上直连，32 位卷积累加结果直接进入 `SDP`：
-   - `BS` 子单元按输出通道加载并叠加 int32 偏置 $b'_k$；
-   - `BN` 子单元执行定点缩放，若激活函数为 ReLU，直接开启硬件 ReLU 截断；
-   - 若激活函数为 SiLU（$x \cdot \sigma(x)$）或 Swish 等光滑非线性函数，则启用 `LUT` 子单元（256 项分段线性查找表，支持线性表 `LO` 与指数表 `LE` 双表自动切换及硬件线性插值）；
-   - `EW` 子单元通过 `SDP_RDMA` 异步读取跳连分支（Skip Connection）特征张量，对齐量化尺度后完成残差相加；
-   - `Output CVT` 执行最终移位与饱和截断，将结果写回 `int8` 特征图。
+   Per-output-channel symmetric quantization (int8) is then applied to $W'_k$, while $b'_k$ is quantized to int32.
+2. **Online single-pass Fly Mode fusion**: With `CACC → SDP` direct streaming enabled, 32-bit convolution accumulator results flow directly into `SDP`:
+   - `BS` loads and adds the per-channel int32 bias $b'_k$;
+   - `BN` applies fixed-point scaling and, for ReLU activations, enables hardware ReLU clamping at zero extra cost;
+   - For smooth nonlinearities such as SiLU ($x \cdot \sigma(x)$) or Swish, `LUT` is enabled (a 256-entry piecewise-linear lookup table supporting automatic switching between linear `LO` and exponential `LE` sub-tables with hardware linear interpolation);
+   - `EW` asynchronously fetches the skip-connection tensor via `SDP_RDMA`, aligns quantization scales, and performs residual addition;
+   - `Output CVT` executes final bit-shifting and saturation clamping, writing back an `int8` feature map.
 
-整个五算子组合仅消耗**一次输入读取、一次跳连读取与一次输出写回**，彻底消除了中间高精度张量的 DRAM 往返。
+This five-operator composite block incurs only **one input read, one skip-connection read, and one output write**, eliminating DRAM round-trips for intermediate high-precision tensors.
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 220" width="920" height="220" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -105,33 +105,33 @@ NVDLA 的硬件计算能力由三条相对独立又可片上串联的数据通�
   </defs>
   <rect x="14" y="42" width="114" height="66" rx="6" fill="rgba(59,130,246,0.10)" stroke="#3b82f6" stroke-width="1.3"/>
   <text x="71" y="70" text-anchor="middle" font-size="12" font-weight="600" fill="#3b82f6">CMAC + CACC</text>
-  <text x="71" y="90" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">int32 卷积累加</text>
+  <text x="71" y="90" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">int32 Conv Accum</text>
   <rect x="164" y="14" width="606" height="122" rx="8" fill="rgba(16,185,129,0.05)" stroke="#10b981" stroke-width="1.3" stroke-dasharray="5 3"/>
-  <text x="178" y="34" font-size="11.5" font-weight="600" fill="#10b981">SDP 片上直连融合区 (Fly Mode：无片外 DRAM 中间写回)</text>
+  <text x="178" y="34" font-size="11.5" font-weight="600" fill="#10b981">SDP On-Chip Direct Fusion Zone (Fly Mode: Zero Intermediate DRAM Writeback)</text>
   <rect x="180" y="48" width="96" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.2"/>
   <text x="228" y="72" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">BS</text>
-  <text x="228" y="90" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">+ Bias (BN吸收)</text>
+  <text x="228" y="90" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">+ Bias (BN-fused)</text>
   <rect x="298" y="48" width="96" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.2"/>
   <text x="346" y="72" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">BN</text>
-  <text x="346" y="90" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Per-Ch 缩放</text>
+  <text x="346" y="90" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Per-Ch Scale</text>
   <rect x="416" y="48" width="96" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.2"/>
   <text x="464" y="72" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">LUT</text>
-  <text x="464" y="90" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">SiLU / GELU 表</text>
+  <text x="464" y="90" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">SiLU / GELU LUT</text>
   <rect x="534" y="48" width="96" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.2"/>
   <text x="582" y="72" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">EW</text>
-  <text x="582" y="90" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">+ Residual 跳连</text>
+  <text x="582" y="90" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">+ Residual Skip</text>
   <rect x="652" y="48" width="104" height="58" rx="6" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="1.2"/>
   <text x="704" y="72" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Output CVT</text>
-  <text x="704" y="90" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">重定量化 → int8</text>
+  <text x="704" y="90" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Requant → int8</text>
   <rect x="802" y="42" width="104" height="66" rx="6" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3"/>
   <text x="854" y="70" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">DRAM</text>
-  <text x="854" y="90" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">输出 Feature</text>
+  <text x="854" y="90" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">Output Feature</text>
   <rect x="180" y="158" width="196" height="44" rx="6" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="#8b5cf6" stroke-width="1.2"/>
   <text x="278" y="177" text-anchor="middle" font-size="10.5" font-weight="600" fill="#8b5cf6">SDP_RDMA (Bias Block)</text>
-  <text x="278" y="193" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">读取通道偏置与缩放参数</text>
+  <text x="278" y="193" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Read per-ch bias &amp; scale</text>
   <rect x="498" y="158" width="214" height="44" rx="6" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="#d97706" stroke-width="1.2"/>
   <text x="605" y="177" text-anchor="middle" font-size="10.5" font-weight="600" fill="#d97706">SDP_RDMA (Skip Tensor)</text>
-  <text x="605" y="193" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">异步读取残差分支 int8 特征</text>
+  <text x="605" y="193" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Async read residual int8 feat</text>
   <line x1="128" y1="75" x2="178" y2="75" stroke="#10b981" stroke-width="1.6" marker-end="url(#arr-op2-g)"/>
   <line x1="276" y1="77" x2="296" y2="77" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-op2)"/>
   <line x1="394" y1="77" x2="414" y2="77" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-op2)"/>
@@ -143,37 +143,37 @@ NVDLA 的硬件计算能力由三条相对独立又可片上串联的数据通�
 </svg>
 </div>
 
-### 2.2 Depthwise Convolution 与全局平均池化（GAP）
+### 2.2 Depthwise Convolution and Global Average Pooling (GAP)
 
-- **Depthwise Convolution**：在标准 NVDLA `CMAC` 架构中，不存在专用的 Depthwise 硬件直通电路。工程实现通常将分组数 $g = C$ 的深度卷积等价映射为**块对角稀疏标准卷积**：每 $C_{\text{atom}}$ 个通道构成一个独立权重块，块内仅对角线位置（第 $i$ 个输出核对应的第 $i$ 个输入通道）填充真实卷积核权重，其余位置置零并借助 `wt_mask` 进行操作数隔离门控。该方案无需修改硬件即可准确执行，但受限于单通道相关性，`CMAC` 空间利用率上限为 $1 / C_{\text{atom}}$。
-- **全局平均池化（GAP）**：`PDP` 的硬件池化窗口尺寸存在上限（典型配置最大支持 $8 \times 8$）。当输入特征图空间尺寸 $H, W \le 8$ 时，直接配置一次 `PDP` 均值池化即可完成；若 $H, W$ 超出硬件窗口上限（如 $14 \times 14$ 或 $16 \times 16$），可采取级联两次 `PDP`（如 $4 \times 4$ 接 $4 \times 4$），或利用权重全为常数的空间卷积等价实现。
+- **Depthwise Convolution**: Standard NVDLA `CMAC` hardware lacks a dedicated depthwise bypass path. One approach maps a grouped convolution with $g = C$ onto a **block-diagonal sparse standard convolution**: every $C_{\text{atom}}$ channels form an independent weight block in which only the diagonal entries (the $i$-th output kernel paired with the $i$-th input channel) hold nonzero kernel weights, while off-diagonal positions are zeroed and gated via `wt_mask`. While exact without hardware changes, single-channel correlation caps `CMAC` spatial utilization at $1 / C_{\text{atom}}$.
+- **Global Average Pooling (GAP)**: `PDP` enforces an upper bound on pooling window dimensions (typically $8 \times 8$). When input spatial dimensions satisfy $H, W \le 8$, a single `PDP` average-pooling pass suffices; when $H, W$ exceed the window limit (such as $14 \times 14$ or $16 \times 16$), GAP can be implemented either by cascading two `PDP` stages (e.g., $4 \times 4$ followed by $4 \times 4$) or via an equivalent spatial convolution with constant weights.
 
-## 3. Transformer 核心算子的 NVDLA 映射原理
+## 3. NVDLA Mapping Principles for Core Transformer Operators
 
-与 CNN 以静态卷积核和局部滑窗为主不同，Transformer 块（Encoder / Decoder Layer）的核心计算由四类算子构成：**线性投影（Q/K/V/O 与 FFN）**、**动态双激活矩阵乘（$QK^T$ 与 $P \cdot V$）**、**序列级归约（Softmax 与 LayerNorm / RMSNorm）** 以及 **GELU / SwiGLU 激活**。在 NVDLA 上部署 Transformer 的关键在于将尽可能多的计算归约到 `1×1` 卷积与 `SDP`，并最小化动态布局转换与归约算子的同步开销。
+Unlike CNNs dominated by static kernels and local sliding windows, a Transformer block (Encoder / Decoder Layer) comprises four primary operator classes: **linear projections (Q/K/V/O and FFN)**, **dynamic activation-by-activation matrix multiplications ($QK^T$ and $P \cdot V$)**, **sequence-level reductions (Softmax and LayerNorm / RMSNorm)**, and **GELU / SwiGLU activations**. Deploying Transformers on NVDLA centers on reducing as much compute as possible to `1×1` convolutions and `SDP` while minimizing dynamic layout repacking and synchronization overhead.
 
-### 3.1 线性投影（Q/K/V/O 与 FFN）的 $1 \times 1$ 卷积映射
+### 3.1 $1 \times 1$ Convolution Mapping for Linear Projections (Q/K/V/O and FFN)
 
-对于输入序列张量 $X \in \mathbb{R}^{B \times S \times D_{\text{in}}}$ 与权重矩阵 $W \in \mathbb{R}^{D_{\text{out}} \times D_{\text{in}}}$，线性投影 $Y = X W^T$ 与 $1 \times 1$ 卷积在数学上严格等价：
+Given an input sequence tensor $X \in \mathbb{R}^{B \times S \times D_{\text{in}}}$ and weight matrix $W \in \mathbb{R}^{D_{\text{out}} \times D_{\text{in}}}$, the linear projection $Y = X W^T$ is strictly equivalent to a $1 \times 1$ convolution:
 
-- 将序列维度 $M = B \cdot S$ 映射为特征图的空间网格 $(H, W)$（满足 $H \cdot W = M$；若 $M$ 超出硬件单维宽度上限，可将其二维折叠为 $(H, W)$ 网格，使 $1 \times 1$ 卷积遍历全部 $M$ 个 Token）；
-- 将输入隐藏维度 $D_{\text{in}}$ 映射为输入通道 $C$，输出维度 $D_{\text{out}}$ 映射为卷积核数 $K$；
-- 静态权重 $W$ 在编译期离线重排为 NVDLA 原生 Weight Cube 布局。
+- Map the flattened sequence dimension $M = B \cdot S$ to the spatial grid $(H, W)$ (satisfying $H \cdot W = M$; if $M$ exceeds the hardware single-dimension width limit, fold $M$ into a 2D $(H, W)$ grid so the $1 \times 1$ convolution sweeps all $M$ tokens);
+- Map input hidden dimension $D_{\text{in}}$ to input channels $C$ and output dimension $D_{\text{out}}$ to output kernels $K$;
+- Repack static weights $W$ offline at compile time into NVDLA's native Weight Cube layout.
 
-在多头注意力中，**Q、K、V 三路线性投影共享同一输入 $X$**，因此在编译期可将三组权重沿输出通道拼接为单组权重 $W_{\text{QKV}} \in \mathbb{R}^{3 D \times D}$（Packed QKV Projection），仅需一次 $1 \times 1$ 卷积调度，使输入激活 $X$ 在 `CBUF` 中单次加载、三次复用，有效减少 2/3 的输入特征带宽。
+In multi-head attention, **the Q, K, and V linear projections share the same input $X$**. Concatenating their weights along the output-channel dimension into $W_{\text{QKV}} \in \mathbb{R}^{3 D \times D}$ (Packed QKV Projection) executes all three projections in a single $1 \times 1$ convolution, loading $X$ into `CBUF` once for three-way reuse and cutting input feature memory bandwidth by two-thirds.
 
-### 3.2 动态矩阵乘（$Q K^T$ 与 $P \cdot V$）的布局重排策略
+### 3.2 Layout Repacking Strategy for Dynamic Matrix Multiplications ($Q K^T$ and $P \cdot V$)
 
-缩放点积注意力（Scaled Dot-Product Attention）的核心公式为：
+Scaled dot-product attention is defined as:
 
 $$\text{Attention}(Q, K, V) = \text{Softmax}\left(\frac{Q K^T}{\sqrt{d_k}} + M_{\text{causal}}\right) V$$
 
-对单个注意力头（$Q, K, V \in \mathbb{R}^{S \times d_k}$），$Q K^T$ 与 $P \cdot V$ 虽然同样属于矩阵乘法，但与静态线性投影存在本质差异：**右操作数 $K^T$ 与 $V$ 是运行时动态生成的激活张量**，它们在内存中的排布是 Feature Cube（`[ceil(C/16)][H][W][16]`），而 NVDLA `CDMA` 的权重 DMA 通道强制要求右操作数采用 Weight Cube 四级嵌套排布（`[ceil(K/16)][ceil(C/32)][16][32]`）。
+For a single attention head ($Q, K, V \in \mathbb{R}^{S \times d_k}$), $Q K^T$ and $P \cdot V$ are also matrix multiplications, yet differ fundamentally from static linear projections: **the right-hand operands $K^T$ and $V$ are dynamically generated runtime activations** residing in Feature Cube layout (`[ceil(C/16)][H][W][16]`), whereas NVDLA's `CDMA` weight channel requires the right-hand operand in four-level Weight Cube layout (`[ceil(K/16)][ceil(C/32)][16][32]`).
 
-因此，在 NVDLA 上执行动态矩阵乘的标准工程路径如下（见下图）：
+The standard engineering flow for dynamic matrix multiplication on NVDLA proceeds as follows (see diagram below):
 
-1. **Feature-to-Weight 动态重排（Repack）**：在 QKV 投影输出后，由 CPU（配合 SIMD 指令）或轻量 DMA 引擎将每个 Head 的 $K$（尺寸 $[S, d_k]$）转置并重排为 Weight Cube，将 $V$（尺寸 $[S, d_k]$）重排为对应 $P \cdot V$ 的 Weight Cube。该重排的访存复杂度为 $O(S \cdot d_k)$，而后续点积的计算复杂度为 $O(S^2 \cdot d_k)$；当序列长度 $S \ge 64$ 时，重排耗时远低于 `CMAC` 带来的硬件加速收益。
-2. **缩放因子 $1/\sqrt{d_k}$ 与 Causal Mask 的零额外开销融合**：在执行 $Q K^T$ 的 $1 \times 1$ 卷积时，常数因子 $1/\sqrt{d_k}$ 直接吸收进 `SDP` 的输出定点缩放系数中；对于自回归解码任务所需的上三角因果掩码 $M_{\text{causal}}$，可直接配置 `SDP EW` 读取预先存放于 DRAM 的静态掩码张量并在片上完成加法融合。
+1. **Dynamic Feature-to-Weight Repacking**: Immediately after QKV projection, the CPU (using SIMD instructions) or a lightweight DMA engine transposes and repacks each head's $K$ ($[S, d_k]$) into a Weight Cube for $Q K^T$, and repacks $V$ ($[S, d_k]$) into a Weight Cube for $P \cdot V$. Repacking has memory complexity $O(S \cdot d_k)$ compared with $O(S^2 \cdot d_k)$ compute complexity for the dot product; once sequence length $S \ge 64$, repacking cost is far outweighed by `CMAC` hardware acceleration.
+2. **Zero-overhead fusion of $1/\sqrt{d_k}$ scaling and Causal Mask**: During the $Q K^T$ $1 \times 1$ convolution, the constant factor $1/\sqrt{d_k}$ is absorbed directly into `SDP`'s fixed-point output scale; for autoregressive decoding, the upper-triangular causal mask $M_{\text{causal}}$ is pre-stored in DRAM and fused on-chip via `SDP EW` addition.
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 304" width="920" height="304" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -204,11 +204,11 @@ $$\text{Attention}(Q, K, V) = \text{Softmax}\left(\frac{Q K^T}{\sqrt{d_k}} + M_{
   <rect x="316" y="106" width="126" height="62" rx="6" fill="rgba(239,68,68,0.08)" stroke="#ef4444" stroke-width="1.2" stroke-dasharray="4 2"/>
   <text x="379" y="130" text-anchor="middle" font-size="10.5" font-weight="600" fill="#ef4444">CPU / DMA Repack</text>
   <text x="379" y="146" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-primary, #1f2937)">Feature → Weight Cube</text>
-  <text x="379" y="160" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">转置为 Kᵀ 权重布局</text>
+  <text x="379" y="160" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Transpose to Kᵀ Wt</text>
   <rect x="316" y="214" width="126" height="62" rx="6" fill="rgba(239,68,68,0.08)" stroke="#ef4444" stroke-width="1.2" stroke-dasharray="4 2"/>
   <text x="379" y="238" text-anchor="middle" font-size="10.5" font-weight="600" fill="#ef4444">CPU / DMA Repack</text>
   <text x="379" y="254" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-primary, #1f2937)">Feature → Weight Cube</text>
-  <text x="379" y="268" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">重排为 V 权重布局</text>
+  <text x="379" y="268" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Pack to V Weight</text>
   <rect x="476" y="26" width="152" height="106" rx="8" fill="rgba(59,130,246,0.08)" stroke="#3b82f6" stroke-width="1.4"/>
   <text x="552" y="48" text-anchor="middle" font-size="11.5" font-weight="600" fill="#3b82f6">QKᵀ (1×1 Conv)</text>
   <text x="552" y="68" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-primary, #1f2937)">Feature: Q (H=S, C=d_k)</text>
@@ -217,14 +217,14 @@ $$\text{Attention}(Q, K, V) = \text{Softmax}\left(\frac{Q K^T}{\sqrt{d_k}} + M_{
   <text x="552" y="112" text-anchor="middle" font-size="9.5" font-weight="600" fill="#10b981">SDP: ×1/√d_k + Mask</text>
   <rect x="656" y="46" width="102" height="66" rx="6" fill="rgba(239,68,68,0.08)" stroke="#ef4444" stroke-width="1.3" stroke-dasharray="4 2"/>
   <text x="707" y="72" text-anchor="middle" font-size="11" font-weight="600" fill="#ef4444">Softmax</text>
-  <text x="707" y="90" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">行级 max/sum</text>
-  <text x="707" y="104" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">产出 P [S, S]</text>
+  <text x="707" y="90" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Row max/sum</text>
+  <text x="707" y="104" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Output P [S, S]</text>
   <rect x="782" y="156" width="124" height="106" rx="8" fill="rgba(16,185,129,0.08)" stroke="#10b981" stroke-width="1.4"/>
   <text x="844" y="180" text-anchor="middle" font-size="11.5" font-weight="600" fill="#10b981">P · V (1×1 Conv)</text>
   <text x="844" y="200" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-primary, #1f2937)">Feature: P (H=S, C=S)</text>
   <text x="844" y="216" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-primary, #1f2937)">Weight: V (K=d_k, C=S)</text>
-  <text x="844" y="238" text-anchor="middle" font-size="9.5" font-weight="600" fill="#10b981">输出 Head [S, d_k]</text>
-  <text x="844" y="253" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">→ 拼接送 OutProj</text>
+  <text x="844" y="238" text-anchor="middle" font-size="9.5" font-weight="600" fill="#10b981">Output Head [S, d_k]</text>
+  <text x="844" y="253" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">→ Concat to OutProj</text>
   <path d="M 132 124 L 148 124 L 148 45 L 164 45" fill="none" stroke="#3b82f6" stroke-width="1.3" marker-end="url(#arr-op3-b)"/>
   <line x1="132" y1="138" x2="164" y2="138" stroke="#8b5cf6" stroke-width="1.3" marker-end="url(#arr-op3-p)"/>
   <path d="M 132 152 L 148 152 L 148 245 L 164 245" fill="none" stroke="#8b5cf6" stroke-width="1.3" marker-end="url(#arr-op3-p)"/>
@@ -238,21 +238,21 @@ $$\text{Attention}(Q, K, V) = \text{Softmax}\left(\frac{Q K^T}{\sqrt{d_k}} + M_{
 </svg>
 </div>
 
-### 3.3 归约类算子：Softmax 与 LayerNorm / RMSNorm
+### 3.3 Reduction Operators: Softmax and LayerNorm / RMSNorm
 
-Softmax 与 LayerNorm / RMSNorm 的共同特点是包含**跨维度全局统计归约**（行最大值、指数和、均值与方差），而 NVDLA 硬件管线仅支持局部窗口或逐元素操作，无法在单次硬件扫描中完成动态行级归约。工程上通常采用定点查表与 CPU–NPU 协同的方式实现：
+Softmax and LayerNorm / RMSNorm both involve **cross-dimension global statistical reductions** (row maxima, exponential sums, means, and variances). Because the NVDLA pipeline supports only local spatial windows or elementwise operations, dynamic row-wise reductions cannot complete in a single hardware sweep. Production implementations use fixed-point lookup tables combined with CPU–NPU co-execution:
 
-- **Softmax**：采用数值稳定形式 $\text{Softmax}(z_i) = \exp(z_i - z_{\max}) / \sum_j \exp(z_j - z_{\max})$。由于量化后的差值 $\Delta_i = z_i - z_{\max} \in [-255, 0]$ 仅有 256 个离散整数取值，可直接预构建 256 项 `uint16` 定点指数表 `exp_lut[256]`。CPU 按行扫描求最大值、查表累加分母并完成定点倒数缩放，输出量化后的 `uint8` / `int8` 注意力概率矩阵 $P$。当序列长度 $S$ 很大时，也可借助 `SDP LUT` 批量完成指数映射，再由 CPU 执行行求和。
-- **LayerNorm / RMSNorm**：以 RMSNorm（$\hat{x}_i = \frac{x_i}{\sqrt{\frac{1}{D}\sum x_j^2 + \epsilon}} \cdot \gamma_i$）为例，CPU 沿隐藏维度 $D$ 执行一次整数平方累加，利用定点牛顿迭代或查表计算倒数平方根 $s = \text{rsqrt}(\cdot)$ 并完成归一化；仿射缩放参数 $\gamma_i$ 既可在 CPU 端合并计算，也可下沉至后级线性投影的权重吸收或 `SDP BS` 通道缩放中，避免额外的精度损失。
+- **Softmax**: Uses the numerically stable form $\text{Softmax}(z_i) = \exp(z_i - z_{\max}) / \sum_j \exp(z_j - z_{\max})$. Because quantized differences $\Delta_i = z_i - z_{\max} \in [-255, 0]$ take only 256 discrete integer values, a 256-entry `uint16` fixed-point exponential table `exp_lut[256]` is precomputed. The CPU scans each row for the maximum, accumulates the denominator via table lookup, and scales by the fixed-point reciprocal to produce the quantized `uint8` / `int8` attention probability matrix $P$. For large sequence lengths $S$, `SDP LUT` can also batch-evaluate the exponentials prior to CPU row summation.
+- **LayerNorm / RMSNorm**: Taking RMSNorm ($\hat{x}_i = \frac{x_i}{\sqrt{\frac{1}{D}\sum x_j^2 + \epsilon}} \cdot \gamma_i$) as an example, the CPU accumulates integer squares along hidden dimension $D$, evaluates inverse square root $s = \text{rsqrt}(\cdot)$ via fixed-point Newton iteration or table lookup, and normalizes the row; affine scale parameters $\gamma_i$ can either be applied on the CPU or absorbed into the subsequent linear projection weights or `SDP BS` per-channel scaling to avoid extra precision loss.
 
-### 3.4 FFN 中的 GELU 与 SwiGLU 激活
+### 3.4 GELU and SwiGLU Activations in FFN
 
-- **GELU**：标准 Transformer 的 FFN（$\text{Linear}_2(\text{GELU}(\text{Linear}_1(X)))$）在 NVDLA 上具有极高执行效率。$\text{Linear}_1$ 映射为 $1 \times 1$ 卷积后，直接在 **Fly Mode** 下经由 `SDP LUT`（256 项分段线性表）完成 GELU 映射并重定量化，全程无需 CPU 介入。
-- **SwiGLU**：现代大语言模型广泛采用的门控前馈网络 $\text{SwiGLU}(X) = (\text{SiLU}(X W_{\text{gate}}) \odot (X W_{\text{up}})) W_{\text{down}}$ 同样可完全驻留在 NVDLA 硬件上执行：先以两次 $1 \times 1$ 卷积分别计算 $A = \text{SiLU}(X W_{\text{gate}})$（Fly Mode 融合 `SDP LUT`）与 $B = X W_{\text{up}}$，再配置 `SDP EW` 的乘法模式（`ALU_OP = MUL`）在片上或离线模式下计算 $A \odot B$，最后送入 $W_{\text{down}}$ 对应的 $1 \times 1$ 卷积。
+- **GELU**: A standard Transformer FFN ($\text{Linear}_2(\text{GELU}(\text{Linear}_1(X)))$) executes efficiently on NVDLA. After mapping $\text{Linear}_1$ to a $1 \times 1$ convolution, **Fly Mode** routes directly through `SDP LUT` (256-entry piecewise-linear table) to compute GELU and requantize without CPU intervention.
+- **SwiGLU**: Modern LLM gated feed-forward networks $\text{SwiGLU}(X) = (\text{SiLU}(X W_{\text{gate}}) \odot (X W_{\text{up}})) W_{\text{down}}$ can likewise stay entirely on NVDLA: two $1 \times 1$ convolutions compute $A = \text{SiLU}(X W_{\text{gate}})$ (fused in Fly Mode with `SDP LUT`) and $B = X W_{\text{up}}$, `SDP EW` in multiply mode (`ALU_OP = MUL`) evaluates $A \odot B$ on-chip or offline, and a final $1 \times 1$ convolution executes $W_{\text{down}}$.
 
-## 4. 单个 Transformer Block 的异构执行编排
+## 4. Heterogeneous Execution Schedule of a Transformer Block
 
-将上述算子串联，即可得到一个完整 Transformer Block 在 NVDLA 与 CPU 之间的异构执行图谱。如下图所示，高计算密度的投影、注意力点积与 FFN 均在 NVDLA 上完成，且激活与残差连接全部通过 `SDP` 融合；CPU 仅承担低算力占比的 LayerNorm、动态 $K/V$ 重排与 Softmax。
+Chaining these operators yields the complete heterogeneous execution schedule of a Transformer block across NVDLA and the CPU. As shown below, compute-intensive projections, attention dot products, and FFNs execute on NVDLA with all activations and residual additions fused via `SDP`, while the CPU handles only low-FLOP LayerNorm, dynamic $K/V$ repacking, and Softmax.
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 236" width="920" height="236" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -262,9 +262,9 @@ Softmax 与 LayerNorm / RMSNorm 的共同特点是包含**跨维度全局统计�
     </marker>
   </defs>
   <rect x="14" y="16" width="892" height="96" rx="8" fill="rgba(59,130,246,0.04)" stroke="#3b82f6" stroke-width="1.2"/>
-  <text x="26" y="36" font-size="11.5" font-weight="600" fill="#3b82f6">NVDLA 硬件执行泳道 (CMAC + SDP Fly Mode)</text>
+  <text x="26" y="36" font-size="11.5" font-weight="600" fill="#3b82f6">NVDLA Hardware Swimlane (CMAC + SDP Fly Mode)</text>
   <rect x="14" y="124" width="892" height="96" rx="8" fill="rgba(239,68,68,0.04)" stroke="#ef4444" stroke-width="1.2"/>
-  <text x="26" y="144" font-size="11.5" font-weight="600" fill="#ef4444">CPU 协处理泳道 (归约统计 + 动态布局重排 + D-Cache 同步)</text>
+  <text x="26" y="144" font-size="11.5" font-weight="600" fill="#ef4444">CPU Coprocessor Swimlane (Reductions + Dynamic Repack + D-Cache Sync)</text>
   <rect x="26" y="156" width="84" height="46" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#ef4444" stroke-width="1.2"/>
   <text x="68" y="176" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">LayerNorm 1</text>
   <text x="68" y="192" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">μ, σ² + Clean</text>
@@ -279,7 +279,7 @@ Softmax 与 LayerNorm / RMSNorm 的共同特点是包含**跨维度全局统计�
   <text x="378" y="85" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">CMAC + SDP</text>
   <rect x="438" y="156" width="84" height="46" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#ef4444" stroke-width="1.2"/>
   <text x="480" y="176" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Softmax</text>
-  <text x="480" y="192" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">exp_lut 定点</text>
+  <text x="480" y="192" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">exp_lut fixed</text>
   <rect x="534" y="48" width="114" height="48" rx="5" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="1.2"/>
   <text x="591" y="69" text-anchor="middle" font-size="10.5" font-weight="600" fill="#10b981">PV → OutProj</text>
   <text x="591" y="85" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">+ Res1 (SDP EW)</text>
@@ -299,19 +299,19 @@ Softmax 与 LayerNorm / RMSNorm 的共同特点是包含**跨维度全局统计�
 </svg>
 </div>
 
-在驱动层编排上述融合算子时，可通过统一的算子描述符将卷积参数、查找表配置与残差支路合并下发。以下 C 语言代码片段展示了 FFN 两层融合（`Linear1 + GELU(LUT)` 与 `Linear2 + Residual Add`）的核心描述符配置逻辑：
+At the driver level, fused operators can be dispatched via unified operator descriptors bundling convolution parameters, LUT tables, and residual skip paths. The C snippet below shows descriptor configuration for a two-layer fused FFN (`Linear1 + GELU(LUT)` and `Linear2 + Residual Add`):
 
 ```c
 struct nvdla_ffn_desc {
-    uint32_t seq_len;       /* 序列长度 S，映射到空间网格 (H, W) */
-    uint32_t d_model;       /* 隐藏维度 D，映射到通道数 C */
-    uint32_t d_ff;          /* FFN 中间维度，映射到输出核数 K */
-    uint64_t x_addr;        /* LayerNorm2 输出地址 (Feature Cube) */
-    uint64_t res_addr;      /* 残差跳连输入地址 (Feature Cube) */
-    uint64_t w1_addr;       /* FFN1 权重地址 (Weight Cube) */
-    uint64_t w2_addr;       /* FFN2 权重地址 (Weight Cube) */
-    uint64_t mid_addr;      /* FFN1 中间激活地址 (Tensor Arena) */
-    uint64_t out_addr;      /* Block 最终输出地址 */
+    uint32_t seq_len;       /* Sequence length S, mapped to spatial grid (H, W) */
+    uint32_t d_model;       /* Hidden dimension D, mapped to channel count C */
+    uint32_t d_ff;          /* FFN intermediate dimension, mapped to kernel count K */
+    uint64_t x_addr;        /* LayerNorm2 output address (Feature Cube) */
+    uint64_t res_addr;      /* Residual skip-connection input address (Feature Cube) */
+    uint64_t w1_addr;       /* FFN1 weight address (Weight Cube) */
+    uint64_t w2_addr;       /* FFN2 weight address (Weight Cube) */
+    uint64_t mid_addr;      /* FFN1 intermediate activation address (Tensor Arena) */
+    uint64_t out_addr;      /* Final block output address */
 };
 
 int nvdla_submit_ffn_block(struct nvdla_ctx *ctx, const struct nvdla_ffn_desc *d)
@@ -328,7 +328,7 @@ int nvdla_submit_ffn_block(struct nvdla_ctx *ctx, const struct nvdla_ffn_desc *d
     op1.wt_addr    = d->w1_addr;
     op1.dst_addr   = d->mid_addr;
     op1.sdp_fly    = true;
-    op1.sdp_lut_en = true;                 /* 启用 256 项 GELU 查找表 */
+    op1.sdp_lut_en = true;                 /* Enable 256-entry GELU lookup table */
     op1.sdp_ew_en  = false;
 
     /* 2. FFN2: [S, d_ff] x [d_ff, D] + Residual -> 1x1 Conv + SDP EW ADD */
@@ -343,29 +343,29 @@ int nvdla_submit_ffn_block(struct nvdla_ctx *ctx, const struct nvdla_ffn_desc *d
     op2.dst_addr   = d->out_addr;
     op2.sdp_fly    = true;
     op2.sdp_lut_en = false;
-    op2.sdp_ew_en  = true;                 /* 启用 EW 残差加法融合 */
+    op2.sdp_ew_en  = true;                 /* Enable EW residual addition fusion */
     op2.sdp_ew_op  = NVDLA_SDP_EW_ADD;
     op2.ew_addr    = d->res_addr;
 
-    /* 编码为同一份 Command List 批量提交，减少 CPU 中断切换 */
+    /* Encode into a single Command List to minimize CPU interrupt overhead */
     return nvdla_submit_cmd_chain(ctx, &op1, &op2);
 }
 ```
 
-## 5. 软件可编程边界与硬件原语演进
+## 5. Software Programmability Boundaries and Hardware Primitive Evolution
 
-从上述算子映射过程可以明确一条架构边界：NVDLA 不具备通用指令集（ISA）、标量/向量寄存器堆及任意控制流跳转能力，无法像 GPU（如 CUDA）那样通过编写通用内核代码让硬件原生执行任意新算子。流片定型之后，硬件层面仅提供有限数量的固定功能原语，软件能够"实现"哪些算子完全取决于目标算子的数学语义能否归约到这些预留原语上，具体可分为三类边界：
+The mapping exercises above establish a clear architectural boundary: NVDLA lacks a general-purpose ISA, scalar/vector register files, and arbitrary control-flow branching, so it cannot execute arbitrary new kernels natively like a GPU (e.g., CUDA). Post-tapeout silicon provides a fixed set of primitives; whether software can "implement" an operator depends strictly on whether its mathematical semantics reduce to those primitives, falling into three categories:
 
-1. **软件可等价组合类（无需改动硬件）**：只要目标算子能够拆解为点积、256 项分段线性查表、逐元素加/减/乘及窗口池化的组合，即可由驱动与编译器在纯软件层面完成映射。例如将线性投影与动态矩阵乘映射为 $1 \times 1$ 卷积、通过重填 `SDP LUT` 表项支持任意单变量光滑激活函数（SiLU、GELU、Sigmoid、Tanh、Mish），以及组合 `1×1 Conv + LUT + EW` 实现 SwiGLU 与残差融合。其本质是硬件预留了可配置的基础算术原语，软件负责等价变换与参数编排。
-2. **硬件能力盲区类（必须回退 CPU 或协处理器）**：凡是涉及跨像素/跨通道全局统计归约（如 `Softmax` 的行级最大值与指数求和、`LayerNorm` / `RMSNorm` 的均值与方差统计）或不规则动态索引访存（如 `NMS`、`TopK`、`Gather/Scatter`、动态 `K/V` 的 `Feature Cube → Weight Cube` 转置重排）的算子，由于 NVDLA 缺乏全局归约电路与散聚访存（Gather/Scatter）DMA，软件无法仅靠配置寄存器在 NVDLA 内部闭环完成，必须回退至 CPU 或外部协处理器执行。
-3. **现代 NPU 的硬件预留演进**：针对纯固定功能管线在 Transformer 与新兴算子面前频繁回退 CPU 的架构局限，新一代 NPU 通常在芯片设计阶段采用两类扩展方案。其一是在数据通路中增设专用硬化辅助模块（如硬件转置 DMA 或专用 `Softmax`/`LayerNorm` 引擎）；其二是采用 **Cube（矩阵乘阵列）+ 可编程 Vector（通用 SIMD 向量核）** 的双引擎异构架构——由类似 `CMAC` 的大矩阵阵列承担主体密集乘加，同时在片上集成具备通用指令集的向量处理单元，使新出现的归一化、位置编码（如 RoPE）或自定义激活算子均可通过编写微码在片上完成，避免回退主 CPU 与反复刷新 D-Cache。
+1. **Software-composable operators (no hardware changes required)**: Any operator decomposable into dot products, 256-entry piecewise-linear lookup tables, elementwise add/sub/mul, and window pooling can be mapped purely in software by the compiler and driver. Examples include mapping linear projections and dynamic matrix multiplications to $1 \times 1$ convolutions, reloading `SDP LUT` entries to support arbitrary univariate smooth activations (SiLU, GELU, Sigmoid, Tanh, Mish), and combining `1×1 Conv + LUT + EW` for SwiGLU and residual fusion.
+2. **Hardware capability blind spots (mandatory CPU or coprocessor fallback)**: Operators involving cross-pixel/cross-channel global statistical reductions (e.g., row-wise max/exp-sum in `Softmax`, mean/variance in `LayerNorm` / `RMSNorm`) or irregular dynamic indexed memory access (e.g., `NMS`, `TopK`, `Gather/Scatter`, dynamic `K/V` `Feature Cube → Weight Cube` transpose repacking) cannot close inside NVDLA via register configuration alone due to the lack of reduction circuits and gather/scatter DMA, requiring fallback to a CPU or external coprocessor.
+3. **Hardware extensions in modern NPUs**: To overcome frequent CPU fallbacks on Transformers and emerging operators, newer NPUs adopt two design strategies at RTL stage: either adding dedicated hardwired auxiliary blocks in the datapath (such as hardware transpose DMA or dedicated `Softmax`/`LayerNorm` engines), or adopting a **Cube (matrix array) + programmable Vector (general SIMD vector core)** dual-engine architecture—keeping a `CMAC`-like matrix array for dense MACs while integrating an ISA-programmable vector processor on-chip so new normalizations, positional encodings (such as RoPE), and custom activations run via on-chip microcode without bouncing back to the host CPU and flushing D-Cache.
 
-### 5.1 硬件扩展架构：硬化归约旁路与 Cube + Vector 双引擎
+### 5.1 Hardware Extension Paths: Hardwired Reduction Bypass vs. Cube + Vector Dual Engine
 
-若要在 NVDLA 架构基础上通过 RTL 修改消除 Transformer 归约算子的 CPU 回退，工程上对应两种微架构改造路径（如下图所示）：
+Eliminating CPU fallbacks for Transformer reductions on an NVDLA-derived RTL design corresponds to two microarchitectural paths (shown below):
 
-- **路径 A（局部硬化扩展）**：在 `SDP` 内部增加一路流式归约旁路（`Reduction Unit`）与小容量行缓存（`Row SRAM`，仅需缓存单行序列长度 $S$ 或隐藏维度 $D$ 的数据）。第一遍扫描（Pass 1）统计行最大值 $z_{\max}$、指数和 $\sum \exp$ 或平方和 $\sum x_i^2$；第二遍扫描（Pass 2）从片上 `Row SRAM` 读回原值并利用 `SDP` 既有的 `LUT` 与乘法器完成归一化输出，无需经过片外 DRAM。
-- **路径 B（Cube + Vector 紧耦合双引擎）**：保持 `CMAC + CACC` 作为高密度矩阵引擎（Cube），在片上共享 SRAM（Shared Buffer）另一侧挂载具备通用 SIMD 指令集的可编程向量核（VPU）。Cube 产出的中间激活直接驻留于片上共享 SRAM，VPU 就地执行 `Softmax`、`RMSNorm`、`RoPE` 或动态 `K/V` 转置重排后，再交还 Cube 执行下一层矩阵乘，彻底消除 CPU 同步与 D-Cache 一致性开销。
+- **Path A (local hardwired extension)**: Add a streaming reduction bypass (`Reduction Unit`) and a small row buffer (`Row SRAM`, sized for a single row of sequence length $S$ or hidden dimension $D$) inside `SDP`. Pass 1 computes row maximum $z_{\max}$, exponential sum $\sum \exp$, or sum of squares $\sum x_i^2$; Pass 2 reads the row back from on-chip `Row SRAM` and uses existing `SDP` LUT and multipliers to emit the normalized result without touching off-chip DRAM.
+- **Path B (tightly coupled Cube + Vector dual engine)**: Retain `CMAC + CACC` as a high-density matrix engine (Cube) and attach a programmable SIMD vector core (VPU) to the opposite port of a shared on-chip SRAM (Shared Buffer). Intermediate activations from Cube stay resident in shared SRAM while the VPU executes `Softmax`, `RMSNorm`, `RoPE`, or dynamic `K/V` repacking in place before handing back to Cube, completely eliminating CPU synchronization and D-Cache coherency overhead.
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 292" width="920" height="292" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -381,50 +381,50 @@ int nvdla_submit_ffn_block(struct nvdla_ctx *ctx, const struct nvdla_ffn_desc *d
     </marker>
   </defs>
   <rect x="14" y="14" width="436" height="264" rx="8" fill="rgba(16,185,129,0.04)" stroke="#10b981" stroke-width="1.3"/>
-  <text x="232" y="36" text-anchor="middle" font-size="12" font-weight="600" fill="#10b981">路径 A：NVDLA SDP 增设硬化归约旁路（最小面积改动）</text>
+  <text x="232" y="36" text-anchor="middle" font-size="11.5" font-weight="600" fill="#10b981">Path A: Hardwired Reduction Bypass in NVDLA SDP (Minimal Area)</text>
   <rect x="28" y="54" width="92" height="50" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.2"/>
   <text x="74" y="76" text-anchor="middle" font-size="11" font-weight="600" fill="#3b82f6">CACC / RDMA</text>
-  <text x="74" y="92" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">流式输入 x_i</text>
+  <text x="74" y="92" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Stream x_i</text>
   <rect x="150" y="54" width="136" height="50" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.2"/>
-  <text x="218" y="75" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">原 SDP 流水线</text>
+  <text x="218" y="75" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Orig SDP Pipe</text>
   <text x="218" y="91" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">BS → BN → LUT → CVT</text>
   <rect x="316" y="54" width="118" height="50" rx="5" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
   <text x="375" y="76" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">SDP Output</text>
-  <text x="375" y="92" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">写回 int8 结果</text>
+  <text x="375" y="92" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Write int8</text>
   <rect x="150" y="138" width="136" height="60" rx="6" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="1.4"/>
-  <text x="218" y="160" text-anchor="middle" font-size="10.5" font-weight="600" fill="#10b981">新增: Reduction Unit</text>
+  <text x="218" y="160" text-anchor="middle" font-size="10.5" font-weight="600" fill="#10b981">New: Reduction Unit</text>
   <text x="218" y="176" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-primary, #1f2937)">MAX / SUM / SUM_SQ</text>
-  <text x="218" y="190" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Pass 1 实时归约统计</text>
+  <text x="218" y="190" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Pass 1 stream stats</text>
   <rect x="316" y="138" width="118" height="60" rx="6" fill="rgba(245,158,11,0.10)" stroke="#d97706" stroke-width="1.3"/>
-  <text x="375" y="160" text-anchor="middle" font-size="10.5" font-weight="600" fill="#d97706">新增: Row SRAM</text>
-  <text x="375" y="176" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-primary, #1f2937)">单行缓存 (4~16 KB)</text>
-  <text x="375" y="190" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">供 Pass 2 原地重读</text>
+  <text x="375" y="160" text-anchor="middle" font-size="10.5" font-weight="600" fill="#d97706">New: Row SRAM</text>
+  <text x="375" y="176" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-primary, #1f2937)">Row buf (4~16 KB)</text>
+  <text x="375" y="190" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Pass 2 in-place read</text>
   <rect x="28" y="218" width="406" height="44" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1"/>
-  <text x="231" y="237" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">优点：面积开销极小，直接闭环 Softmax / RMSNorm</text>
-  <text x="231" y="253" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">局限：仍属固定模式，难以覆盖未来任意新算子（如自定义稀疏索引）</text>
+  <text x="231" y="237" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Pro: Minimal area overhead; closes Softmax / RMSNorm loop</text>
+  <text x="231" y="253" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Con: Still fixed-mode; cannot cover arbitrary future ops</text>
   <line x1="120" y1="79" x2="148" y2="79" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-op5)"/>
   <line x1="286" y1="79" x2="314" y2="79" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-op5)"/>
   <path d="M 134 79 L 134 168 L 148 168" fill="none" stroke="#10b981" stroke-width="1.4" marker-end="url(#arr-op5-g)"/>
   <line x1="286" y1="168" x2="314" y2="168" stroke="#10b981" stroke-width="1.4" marker-end="url(#arr-op5-g)"/>
   <path d="M 375 138 L 375 120 L 218 120 L 218 106" fill="none" stroke="#d97706" stroke-width="1.3" stroke-dasharray="4 2" marker-end="url(#arr-op5)"/>
   <rect x="468" y="14" width="438" height="264" rx="8" fill="rgba(139,92,246,0.04)" stroke="#8b5cf6" stroke-width="1.3"/>
-  <text x="687" y="36" text-anchor="middle" font-size="12" font-weight="600" fill="#8b5cf6">路径 B：Cube (CMAC) + 可编程 Vector (VPU) 双引擎架构</text>
+  <text x="687" y="36" text-anchor="middle" font-size="11.5" font-weight="600" fill="#8b5cf6">Path B: Dual-Engine Cube (CMAC) + Programmable Vector (VPU)</text>
   <rect x="486" y="54" width="150" height="84" rx="6" fill="rgba(59,130,246,0.10)" stroke="#3b82f6" stroke-width="1.3"/>
   <text x="561" y="78" text-anchor="middle" font-size="11.5" font-weight="600" fill="#3b82f6">Cube Engine</text>
-  <text x="561" y="96" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">CMAC + CACC 阵列</text>
-  <text x="561" y="114" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">专攻 Conv / GEMM / QKᵀ</text>
-  <text x="561" y="129" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">90%+ 密集乘加算力</text>
+  <text x="561" y="96" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">CMAC + CACC Array</text>
+  <text x="561" y="114" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Conv / GEMM / QKᵀ</text>
+  <text x="561" y="129" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">90%+ dense MAC compute</text>
   <rect x="738" y="54" width="150" height="84" rx="6" fill="rgba(139,92,246,0.12)" stroke="#8b5cf6" stroke-width="1.3"/>
-  <text x="813" y="78" text-anchor="middle" font-size="11.5" font-weight="600" fill="#8b5cf6">Vector Engine (VPU)</text>
-  <text x="813" y="96" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">通用 SIMD 指令核</text>
-  <text x="813" y="114" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">软件微码实现任意新算子</text>
-  <text x="813" y="129" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Softmax / Norm / RoPE / Repack</text>
+  <text x="813" y="78" text-anchor="middle" font-size="11" font-weight="600" fill="#8b5cf6">Vector Engine (VPU)</text>
+  <text x="813" y="96" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">General SIMD Core</text>
+  <text x="813" y="114" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">SW microcode for new ops</text>
+  <text x="813" y="129" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Softmax / Norm / RoPE / Pack</text>
   <rect x="526" y="156" width="322" height="46" rx="6" fill="rgba(245,158,11,0.12)" stroke="#d97706" stroke-width="1.4"/>
-  <text x="687" y="177" text-anchor="middle" font-size="11" font-weight="600" fill="#d97706">片上共享缓冲区 (Shared On-Chip SRAM / Unified Buffer)</text>
-  <text x="687" y="193" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Cube 与 VPU 通过乒乓 Bank 直接交接激活张量，零 DRAM 往返</text>
+  <text x="687" y="177" text-anchor="middle" font-size="10.5" font-weight="600" fill="#d97706">Shared On-Chip SRAM / Unified Buffer</text>
+  <text x="687" y="193" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Cube &amp; VPU exchange via ping-pong banks, zero DRAM</text>
   <rect x="486" y="218" width="402" height="44" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1"/>
-  <text x="687" y="237" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">优点：算法演进无需重新流片，兼顾高算力密度与软件灵活性</text>
-  <text x="687" y="253" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">代价：需设计 VPU 指令集、编译器后端与双核片上同步信号量</text>
+  <text x="687" y="237" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Pro: Survives algorithm evolution without respin; dense + flexible</text>
+  <text x="687" y="253" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Con: Requires VPU ISA, compiler backend &amp; dual-core sync</text>
   <line x1="561" y1="138" x2="561" y2="154" stroke="#3b82f6" stroke-width="1.4" marker-end="url(#arr-op5)"/>
   <line x1="600" y1="156" x2="600" y2="140" stroke="#3b82f6" stroke-width="1.4" marker-end="url(#arr-op5)"/>
   <line x1="774" y1="138" x2="774" y2="154" stroke="#8b5cf6" stroke-width="1.4" marker-end="url(#arr-op5-p)"/>
@@ -432,9 +432,9 @@ int nvdla_submit_ffn_block(struct nvdla_ctx *ctx, const struct nvdla_ffn_desc *d
 </svg>
 </div>
 
-### 5.2 面向 SDP 的流式归约硬件扩展实现（Verilog RTL）
+### 5.2 Streaming Reduction Hardware Extension for SDP (Verilog RTL)
 
-以路径 A 为例，在原有 NVDLA `SDP` 内部增加一个支持单周期流式归约的模块 `sdp_reduce_unit`，即可硬件加速 `Softmax`（求最大值与指数和）以及 `RMSNorm`（求平方和）。以下可综合 Verilog 代码展示了该模块的核心状态更新逻辑（支持每拍输入 1 个 `int16` 元素的单路流式归约，工程中可按原子宽度并行展开为归约树）：
+Taking Path A as an example, adding a single-cycle streaming reduction module `sdp_reduce_unit` inside NVDLA's `SDP` accelerates `Softmax` (maximum and exponential sum) and `RMSNorm` (sum of squares) directly in hardware. The synthesizable Verilog below illustrates the core state-update logic (processing one `int16` element per cycle; in production it can be unrolled into a parallel reduction tree matching the atomic channel width):
 
 ```verilog
 `timescale 1ns / 1ps
@@ -446,23 +446,23 @@ module sdp_reduce_unit #(
     input  wire                         clk,
     input  wire                         rst_n,
 
-    // 控制配置：2'b00=MAX (Softmax Pass1), 2'b01=SUM (Softmax Pass2),
-    //          2'b10=SUM_SQ (RMSNorm Pass1)
+    // Mode config: 2'b00=MAX (Softmax Pass1), 2'b01=SUM (Softmax Pass2),
+    //              2'b10=SUM_SQ (RMSNorm Pass1)
     input  wire [1:0]                   cfg_mode,
     input  wire                         in_pvld,
-    input  wire                         in_first,   // 当前行首元素，重置累加器
-    input  wire                         in_last,    // 当前行末元素，触发统计结果输出
+    input  wire                         in_first,   // First element in row: reset accumulator
+    input  wire                         in_last,    // Last element in row: latch output stat
     input  wire signed [DATA_W-1:0]     in_data,
 
     output reg                          out_pvld,
-    output reg  signed [ACC_W-1:0]      out_stat    // 输出 max / sum / sum_sq
+    output reg  signed [ACC_W-1:0]      out_stat    // Outputs max / sum / sum_sq
 );
 
     localparam [1:0] MODE_MAX    = 2'b00;
     localparam [1:0] MODE_SUM    = 2'b01;
     localparam [1:0] MODE_SUM_SQ = 2'b10;
 
-    // Stage 1：根据模式预处理当前输入（求平方或符号扩展）
+    // Stage 1: Preprocess input according to mode (square or sign-extend)
     reg                         st1_pvld;
     reg                         st1_first;
     reg                         st1_last;
@@ -490,7 +490,7 @@ module sdp_reduce_unit #(
         end
     end
 
-    // Stage 2：跨周期行级归约累加器
+    // Stage 2: Cross-cycle row-level reduction accumulator
     reg  signed [ACC_W-1:0] acc_reg;
     wire signed [ACC_W-1:0] st1_ext = {{(ACC_W-2*DATA_W){st1_val[2*DATA_W-1]}}, st1_val};
     reg  signed [ACC_W-1:0] next_acc;
@@ -526,28 +526,28 @@ module sdp_reduce_unit #(
 endmodule
 ```
 
-在完整 `SDP` 集成时，仅需将 `out_stat`（例如 `RMSNorm` 产出的 $\sum x_i^2$）送入现有 `SDP LUT` 查表求取倒数平方根 $1/\sqrt{\text{mean} + \epsilon}$，随后启动 Pass 2 从 `Row SRAM` 读出该行数据并与该标量因子相乘，即可在硬件内部闭环完成整个归一化算子。
+When integrated into `SDP`, `out_stat` (such as $\sum x_i^2$ from `RMSNorm`) simply feeds the existing `SDP LUT` to compute $1/\sqrt{\text{mean} + \epsilon}$; Pass 2 then reads the row back from `Row SRAM` and multiplies by this scalar factor to complete normalization entirely inside hardware.
 
-### 5.3 Cube + Vector 双引擎下的片上微码实现示例
+### 5.3 On-Chip Microcode Example Under the Cube + Vector Dual-Engine Model
 
-相比路径 A 需要为特定归约模式增设固定状态机，在路径 B（Cube + 可编程 Vector 核）架构下，硬件只需预留通用 SIMD 向量指令（向量加载、乘加、水平归约 `vredsum`、倒数平方根 `vrsqrt` 与缩放存储）。此时实现 `RMSNorm` 无需修改任何 RTL，只需编写如下向量微码并在片上共享 SRAM（`ub_x` / `ub_y`）中原地执行：
+Unlike Path A, which adds dedicated state machines per reduction mode, Path B (Cube + programmable Vector core) only requires general-purpose SIMD vector instructions (vector load, FMA, horizontal reduction `vredsum`, reciprocal square root `vrsqrt`, and scaled store). Implementing `RMSNorm` then requires zero RTL changes—only vector microcode executing in place on shared on-chip SRAM (`ub_x` / `ub_y`):
 
 ```c
-/* 运行于片上 Vector Engine (VPU)，假设向量宽度 VL = 16 个 fp16/int16 元素 */
+/* Runs on the on-chip Vector Engine (VPU); assumes vector width VL = 16 fp16/int16 elements */
 void vpu_rmsnorm_row(const int16_t *ub_x, const int16_t *ub_gamma,
                      int16_t *ub_y, uint32_t d_model, float inv_d, float eps)
 {
     vfloat32_t v_sq_acc = vdup_f32(0.0f);
 
-    /* Pass 1: 片上 SRAM 向量化求平方和，零 DRAM 访存 */
+    /* Pass 1: Vectorized sum of squares in on-chip SRAM, zero DRAM traffic */
     for (uint32_t i = 0; i < d_model; i += 16) {
         vfloat32_t vx = vcvt_s16_f32(vload_ub_s16(ub_x + i));
         v_sq_acc = vfma_f32(v_sq_acc, vx, vx);      /* v_sq_acc += vx * vx */
     }
-    float mean_sq = vredsum_f32(v_sq_acc) * inv_d;  /* 硬件水平规约求和 */
+    float mean_sq = vredsum_f32(v_sq_acc) * inv_d;  /* Hardware horizontal reduction sum */
     vfloat32_t v_inv_rms = vdup_f32(vrsqrt_f32(mean_sq + eps));
 
-    /* Pass 2: 乘以 inv_rms 与仿射参数 gamma，写回共享 SRAM 供下一层 Cube 直接读取 */
+    /* Pass 2: Multiply by inv_rms and affine gamma; write back to shared SRAM for next Cube layer */
     for (uint32_t i = 0; i < d_model; i += 16) {
         vfloat32_t vx = vcvt_s16_f32(vload_ub_s16(ub_x + i));
         vfloat32_t vg = vcvt_s16_f32(vload_ub_s16(ub_gamma + i));
@@ -557,12 +557,12 @@ void vpu_rmsnorm_row(const int16_t *ub_x, const int16_t *ub_gamma,
 }
 ```
 
-当未来出现旋转位置编码（RoPE）、新型稀疏注意力或动态门控算子时，基于路径 B 的 NPU 仅需更新编译器生成的 VPU 微码即可完成片上支持，这正是现代 AI 加速器普遍从纯固定功能管线演进为"固定矩阵核 + 可编程向量核"的根本原因。
+When rotary position embeddings (RoPE), novel sparse attention variants, or dynamic gating operators emerge, a Path B NPU supports them on-chip simply by updating compiler-generated VPU microcode—explaining why modern AI accelerators have broadly converged on a "fixed matrix core + programmable vector core" architecture.
 
-## 6. 算子实现中的工程权衡与性能约束
+## 6. Engineering Trade-Offs and Performance Constraints in Operator Deployment
 
-在实际芯片上部署上述 CNN 与 Transformer 算子时，有三项硬件约束直接决定端到端性能与精度：
+Deploying these CNN and Transformer operators on physical silicon exposes three hardware constraints that govern end-to-end throughput and accuracy:
 
-1. **维度对齐与原子粒度约束**：Transformer 的每头维度 $d_k$（通常为 32 或 64）与隐藏维度 $D$ 天然是 $C_{\text{atom}}$ 的整数倍，在线性投影与 FFN 阶段可取得极高的 `CMAC` 空间利用率；但在视觉 Transformer（ViT）的 Patch Embedding 首层或序列长度 $S$（如 $S = 197$ 包含 `[CLS]` Token）无法整除硬件对齐粒度时，适当补齐至 16/32 的整数倍可显著简化分块逻辑并避免尾块低效。
-2. **异构同步与 Cache 一致性开销**：Transformer Block 中 `LayerNorm`、`Repack` 与 `Softmax` 均需在 CPU 与 NVDLA 之间来回切换所有权。由于 NVDLA DMA 直接访问物理 DRAM 而绕过处理器 D-Cache，每次 CPU–NPU 交接均需执行精确地址范围的 `Clean` 或 `Invalidate`。将相邻的纯 NPU 算子（如 `PV → OutProj + Res1` 或 `FFN1(GELU) → FFN2 + Res2`）打包为单份命令列表（Command List）连续提交，是压低系统调度延迟的关键手段。
-3. **激活离群值与量化敏感度**：与 CNN 相比，Transformer 的 `LayerNorm` 输出及 `FFN` 中间激活往往存在显著的通道离群值（Outliers）。在纯 `int8` 配置的 NVDLA 上，对权重采用逐输出通道量化（Per-Channel Quantization），并在离线校准阶段结合平滑量化（SmoothQuant）将激活的动态范围迁移至权重侧，可在不改变底层硬件映射结构的前提下有效抑制精度退化。
+1. **Dimension alignment and atomic granularity**: Transformer per-head dimensions $d_k$ (typically 32 or 64) and hidden dimensions $D$ are natural multiples of $C_{\text{atom}}$, yielding high `CMAC` spatial utilization in linear projections and FFNs. However, when a Vision Transformer (ViT) patch embedding layer or sequence length $S$ (such as $S = 197$ with a `[CLS]` token) is not divisible by the hardware alignment granularity, padding up to a multiple of 16 or 32 substantially simplifies tiling logic and avoids inefficient tail tiles.
+2. **Heterogeneous synchronization and cache coherency overhead**: Within a Transformer block, `LayerNorm`, `Repack`, and `Softmax` repeatedly transfer buffer ownership between the CPU and NVDLA. Because NVDLA DMA accesses physical DRAM directly while bypassing the CPU D-Cache, every CPU–NPU boundary requires exact-range `Clean` or `Invalidate` operations. Batching consecutive NPU-only operators (such as `PV → OutProj + Res1` or `FFN1(GELU) → FFN2 + Res2`) into single Command List submissions is critical to curbing system scheduling latency.
+3. **Activation outliers and quantization sensitivity**: Compared with CNNs, Transformer `LayerNorm` outputs and `FFN` intermediate activations frequently exhibit pronounced channel-wise outliers. On an `int8`-only NVDLA configuration, applying per-channel quantization to weights combined with offline SmoothQuant calibration—migrating activation dynamic range into the weights—effectively suppresses accuracy degradation without altering the underlying hardware mapping.

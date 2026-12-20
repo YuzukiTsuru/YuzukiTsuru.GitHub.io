@@ -1,54 +1,54 @@
 ---
-title: OpenixCLI 刷机请求与执行流程重构分析
+title: Refactoring Analysis of the OpenixCLI Flashing Request and Execution Pipeline
 date: 2026-05-30 00:00:00
 tags: [Rust, OpenixCLI]
 ---
 
-本文记录并分析 OpenixCLI（提交 `f0ce24a`）中刷机请求与执行管线的架构重构工作。在重构前，命令行接口（CLI）与终端用户界面（TUI）两套入口分别维护独立的类型定义、固件加载逻辑及状态传递通道，导致边界模糊与行为不一致。通过引入强类型请求模型、统一固件加载层、独立分区计划器及事件广播机制，本文阐述了如何在保持底层 USB/FEL/FES 协议与用户接口兼容的前提下，建立清晰的模块职责边界。
+This article documents and analyzes the architectural refactoring of the flashing request and execution pipeline in OpenixCLI (commit `f0ce24a`). Prior to this refactoring, the command-line interface (CLI) and terminal user interface (TUI) entry points maintained separate type definitions, firmware loading paths, and status propagation channels, resulting in blurred boundaries and inconsistent behavior. By introducing a strongly typed request model, a unified firmware loading layer, a standalone partition planner, and an event broadcast mechanism, this work establishes clear module boundaries while preserving full compatibility with the underlying USB/FEL/FES protocols and user interfaces.
 
-## 1. 重构背景与既有架构问题
+## 1. Background and Issues in the Legacy Architecture
 
-本次重构的直接诱因源于命令行参数解析与文档行为不一致。在既有实现中，`--verify` 被定义为 `clap` 布尔标志而非显式布尔参数，导致用户执行如下命令时 `false` 被误判为多余位置参数并触发解析错误：
+The immediate trigger for this refactoring was a mismatch between command-line argument parsing and documented behavior. In the original implementation, `--verify` was defined as a `clap` boolean flag rather than an explicit boolean argument, causing `false` to be misinterpreted as an unexpected positional argument and triggering a parse error when running:
 
 ```bash
 openixcli flash firmware.img --verify false
 ```
 
-针对该问题的排查进一步暴露出刷机管线中更深层的结构性耦合。重构前的数据流与模块依赖关系如下图所示。
+Investigating this issue uncovered deeper structural coupling in the flashing pipeline. The pre-refactoring data flow and module dependencies are shown below.
 
 ```mermaid
 flowchart TD
-    CLI[CLI flash args] --> Main[main.rs 解析 mode/partitions/post_action]
+    CLI[CLI flash args] --> Main[main.rs parses mode/partitions/post_action]
     Main --> CmdFlash[commands::flash::execute]
     CmdFlash --> CmdMode[commands::FlashMode]
-    CmdMode --> ConvertMode[转换为 flash::FlashMode]
+    CmdMode --> ConvertMode[Convert to flash::FlashMode]
 
     TUI[TUI FirmwareState] --> Bridge[tui::bridge::run_flash]
-    Bridge --> TuiConvert[转换 CmdFlashMode 到 flash::FlashMode]
+    Bridge --> TuiConvert[Convert CmdFlashMode to flash::FlashMode]
 
-    CmdFlash --> PackerA[OpenixPacker 加载固件]
-    Bridge --> PackerB[OpenixPacker 加载固件和分区名]
+    CmdFlash --> PackerA[OpenixPacker loads firmware]
+    Bridge --> PackerB[OpenixPacker loads firmware and partition names]
 
     ConvertMode --> Options[FlashOptions]
     TuiConvert --> Options
     Options --> Flasher[Flasher::execute]
 
-    Flasher --> GlobalProgress[GlobalProgress 全局进度]
-    GlobalProgress --> CLIProgress[CLI indicatif 进度条]
-    GlobalProgress --> TUIPoll[TUI 轮询 snapshot]
+    Flasher --> GlobalProgress[GlobalProgress]
+    GlobalProgress --> CLIProgress[CLI indicatif progress bar]
+    GlobalProgress --> TUIPoll[TUI polls snapshot]
 
     Flasher --> FES[FesHandler::handle]
-    FES --> InlinePlanner[内联生成分区下载列表]
-    FES --> PartitionDownload[写入分区]
+    FES --> InlinePlanner[Build partition download list inline]
+    FES --> PartitionDownload[Write partitions]
 
-    TerminalGlobal[terminal 全局 TUI log sender] --> TUILog[TUI 日志窗口]
+    TerminalGlobal[terminal global TUI log sender] --> TUILog[TUI log window]
 ```
 
-由上述调用拓扑可见，既有实现存在五项主要缺陷。首先，模型定义存在重复，`FlashMode` 在命令层与刷机核心层各有一份枚举定义，TUI 桥接层须进行二次类型转换。其次，刷机后动作 `post_action` 以弱类型字符串沿调用链传递，非法值无法在参数解析阶段被拦截，仅能在刷机收尾阶段暴露。第三，固件解包、镜像元数据读取与 MBR 分区名提取逻辑在 CLI 与 TUI 两条路径中重复实现。第四，TUI 日志依赖全局发送通道，进度状态依赖轮询全局对象 `GlobalProgress`，引入了隐式全局状态。最后，`FesHandler` 同时承担协议交互与分区下载列表规划职责，违背单一职责原则。
+As shown in this call topology, the legacy implementation suffered from five primary defects. First, model definitions were duplicated: `FlashMode` had separate enum definitions in the command layer and the core flashing layer, forcing the TUI bridge to perform redundant conversions. Second, `post_action` was passed along the call chain as a weakly typed string, preventing invalid values from being caught during argument parsing and exposing typos only at the end of flashing. Third, firmware unpacking, image metadata reading, and MBR partition name extraction were duplicated across the CLI and TUI paths. Fourth, TUI logging relied on a global sender channel and progress reporting relied on polling a global `GlobalProgress` object, introducing implicit global state. Finally, `FesHandler` handled both protocol interaction and partition download list planning, violating the single-responsibility principle.
 
-## 2. 目标架构设计
+## 2. Target Architecture Design
 
-重构后的刷机架构将所有入口收敛至统一的请求模型与事件输出机制，其数据流如下图所示。
+The refactored flashing architecture converges all entry points onto a unified request model and event output mechanism, as illustrated below.
 
 ```mermaid
 flowchart TD
@@ -63,93 +63,93 @@ flowchart TD
     SharedRequest --> Flasher[Flasher]
     Packer --> Flasher
 
-    Flasher --> OpenDevice[打开指定设备或首个设备]
-    OpenDevice --> DetectMode[检测 FEL/FES]
+    Flasher --> OpenDevice[Open target or first device]
+    OpenDevice --> DetectMode[Detect FEL/FES]
 
     DetectMode -->|FEL| FelPrep[prepare_fel_mode]
-    FelPrep --> Reconnect[重连到 FES]
+    FelPrep --> Reconnect[Reconnect to FES]
     Reconnect --> FesRun[run_fes_mode]
 
     DetectMode -->|FES| FesRun
     FesRun --> FesHandler[FesHandler::handle]
     FesHandler --> Planner[PartitionPlanner]
     Planner --> DownloadList[PartitionDownloadInfo list]
-    DownloadList --> PartitionDownload[写入 raw/sparse 分区]
+    DownloadList --> PartitionDownload[Write raw/sparse partitions]
 
-    Flasher --> PostAction[强类型 PostAction]
-    PostAction --> DeviceMode[设置 reboot/poweroff/shutdown]
+    Flasher --> PostAction[Strongly typed PostAction]
+    PostAction --> DeviceMode[Set reboot/poweroff/shutdown]
 
     Flasher --> Logger[Logger]
     Logger --> FlashEvent[FlashEvent]
-    FlashEvent --> CLIOutput[CLI 终端输出/进度条]
+    FlashEvent --> CLIOutput[CLI terminal output / progress bar]
     FlashEvent --> TUIChannel[TUI app channel]
     TUIChannel --> TUIState[TUI UI state]
 ```
 
-在新架构中，CLI 与 TUI 仅负责构造共享的 `FlashRequest` 并经由 `LoadedFirmware::load` 加载固件，实际烧录执行由 `Flasher` 统一驱动，所有阶段变更、进度与日志均抽象为 `FlashEvent` 向外广播，从而消除了 TUI 对全局状态的轮询依赖。
+In the new architecture, the CLI and TUI only construct a shared `FlashRequest` and load firmware via `LoadedFirmware::load`. Actual flashing execution is driven uniformly by `Flasher`, while all stage transitions, progress updates, and log messages are emitted as `FlashEvent` broadcasts, eliminating the TUI's polling dependency on global state.
 
-## 3. 核心组件重构实现
+## 3. Core Component Refactoring
 
-### 3.1 强类型请求模型
+### 3.1 Strongly Typed Request Model
 
-新建 `src/flash/request.rs` 模块，将刷机操作相关的核心参数聚合为强类型定义，涵盖 `FlashMode`、`PostAction`、`DeviceSelector` 及顶层结构 `FlashRequest`。其中，原有的 `post_action` 字符串被替换为枚举类型 `PostAction`，可直接映射至底层 FES 工具模式：
+A new `src/flash/request.rs` module consolidates core flashing parameters into strongly typed definitions, including `FlashMode`, `PostAction`, `DeviceSelector`, and the top-level `FlashRequest`. In particular, the original `post_action` string is replaced by the `PostAction` enum, which maps directly to the underlying FES tool mode:
 
 ```rust
 let tool_mode = self.request.post_action.fes_tool_mode();
 ```
 
-借由编译期类型约束与参数解析阶段的提前校验，任何非法枚举值均在命令入口处被拒绝，避免刷机完成后因参数拼写错误导致收尾失败。
+Through compile-time type constraints and early validation during argument parsing, any invalid enum value is rejected at the command entry point rather than failing during finalization after flashing completes.
 
-### 3.2 统一固件加载层
+### 3.2 Unified Firmware Loading Layer
 
-新增 `LoadedFirmware` 结构体，将原本分散于 CLI 与 TUI 的固件解析过程收敛至单一入口，统一封装 `OpenixPacker` 实例、镜像基础元数据及 MBR 分区名列表的提取。CLI 借助该对象输出镜像摘要，TUI 则直接复用其分区信息渲染选择界面，消除了重复读取与解析逻辑。
+A new `LoadedFirmware` struct consolidates the firmware parsing logic previously split between the CLI and TUI into a single entry point, encapsulating the `OpenixPacker` instance, basic image metadata, and MBR partition name extraction. The CLI uses this object to display image summaries, while the TUI reuses its partition metadata directly to render the selection UI, eliminating duplicated read and parse logic.
 
-### 3.3 阶段化刷机执行流程
+### 3.3 Staged Flashing Execution Flow
 
-原有的单一过程函数 `Flasher::execute` 被拆解为职责明确的四个顺序执行阶段，形成接近状态机的控制结构：
+The monolithic `Flasher::execute` function is decomposed into four sequential stages with clear responsibilities, forming a state-machine-like control flow:
 
 ```rust
 open_device()
-prepare_fel_mode()  // 仅当设备处于 FEL 模式时执行
+prepare_fel_mode()  // Executed only when the device is in FEL mode
 run_fes_mode()
 apply_post_action()
 ```
 
-### 3.4 独立分区计划器与事件广播机制
+### 3.4 Standalone Partition Planner and Event Broadcasting
 
-为解耦协议传输与业务规划，引入独立的 `PartitionPlanner` 组件，专门负责读取 MBR 分区表、解析 `sys_partition` 配置、依据 `FlashMode` 与用户过滤条件筛选目标分区并生成 `PartitionDownloadInfo` 列表；`FesHandler` 由此仅保留底层协议交互与数据写入职责。
+To decouple protocol transport from business planning, a standalone `PartitionPlanner` component was introduced to read the MBR partition table, parse the `sys_partition` configuration, filter target partitions according to `FlashMode` and user criteria, and generate the `PartitionDownloadInfo` list. `FesHandler` now focuses exclusively on low-level protocol interactions and data writes.
 
-在状态观测方面，定义 `FlashEvent` 枚举以统一表达日志输出、阶段切换、单分区传输起止与进度以及整体完成事件。`Logger` 作为统一分发器，在 CLI 模式下将事件映射至标准终端输出与 `indicatif` 进度条，在 TUI 模式下直接推送至应用内部消息通道，彻底移除原有的全局日志发送器与进度轮询状态。
+For observability, the `FlashEvent` enum uniformly represents log output, stage transitions, per-partition transfer start/progress/completion, and overall completion events. Acting as a unified dispatcher, `Logger` maps events to standard terminal output and `indicatif` progress bars in CLI mode, and pushes them directly into the application's internal message channel in TUI mode, removing the legacy global log sender and polled progress state.
 
-### 3.5 参数与解析器边界缺陷修复
+### 3.5 CLI Argument and Parser Edge-Case Fixes
 
-伴随架构重构，同步修正了两项边界行为缺陷。其一，将 `--verify` 参数调整为显式接收布尔值（`--verify true/false`），使命令行行为与文档描述保持一致。其二，修复 `OpenixPartition` 配置解析器在遭遇非分区节（section）头时直接中止循环、导致末尾有效分区条目丢失的缺陷；新实现在退出前先行提交当前已累积的分区记录：
+Alongside the architectural refactoring, two edge-case defects were resolved. First, `--verify` was changed to accept an explicit boolean value (`--verify true/false`), aligning CLI behavior with the documentation. Second, a bug in the `OpenixPartition` configuration parser was fixed where encountering a non-partition section header terminated the loop immediately and dropped the final valid partition entry; the updated implementation commits any accumulated partition record before exiting:
 
 ```ini
 [partition]
 name = vendor
 downloadfile = vendor.img
 
-[other]  ; 修复前此节之前的最后一个分区会被丢弃
+[other]  ; Before the fix, the last partition before this section was discarded
 ...
 ```
 
-## 4. 重构对比与验证
+## 4. Comparison and Verification
 
-下表汇总了本次重构前后各核心子系统的实现差异。
+The table below summarizes the differences across core subsystems before and after the refactoring.
 
-| 维度         | 重构前                                  | 重构后                         |
-| ------------ | --------------------------------------- | ------------------------------ |
-| 刷机模式定义 | `FlashMode` 存在两份定义且需在 TUI 转换 | 统一定义于 `flash::request`    |
-| 刷机后动作   | `post_action` 以字符串传递              | `PostAction` 强类型枚举        |
-| 固件加载     | CLI 与 TUI 各自独立解包与解析           | `LoadedFirmware` 统一入口      |
-| 分区计划     | 内联耦合于 FES 处理器内部               | 独立抽离为 `PartitionPlanner`  |
-| 日志输出     | TUI 依赖全局 channel                    | 基于 `FlashEvent` 统一广播     |
-| 进度反馈     | TUI 轮询全局快照                        | 基于事件订阅驱动状态更新       |
-| 校验参数     | 文档与参数解析行为不一致                | 支持显式 `--verify true/false` |
+| Dimension             | Before Refactoring                               | After Refactoring                       |
+| --------------------- | ------------------------------------------------ | --------------------------------------- |
+| Flash mode definition | `FlashMode` defined twice and converted in TUI   | Unified in `flash::request`             |
+| Post-flash action     | `post_action` passed as a string                 | Strongly typed `PostAction` enum        |
+| Firmware loading      | Unpacked and parsed independently in CLI and TUI | Unified via `LoadedFirmware`            |
+| Partition planning    | Coupled inline inside the FES handler            | Extracted into `PartitionPlanner`       |
+| Log output            | TUI relied on a global channel                   | Unified broadcast via `FlashEvent`      |
+| Progress feedback     | TUI polled a global snapshot                     | Event-subscription-driven state updates |
+| Verify flag           | Mismatch between docs and argument parsing       | Supports explicit `--verify true/false` |
 
-此外，本次变更补充了请求参数解析、分区过滤规则及配置文件边界条件的单元测试，以保障核心逻辑的回归安全性。
+In addition, unit tests covering request argument parsing, partition filtering rules, and configuration parser boundary conditions were added to safeguard core logic against regressions.
 
-## 5. 结语
+## 5. Conclusion
 
-本次重构的核心原则是将隐式的代码约定显式固化为类型与模块边界，分别以 `FlashRequest`、`LoadedFirmware`、`PartitionPlanner` 与 `FlashEvent` 界定输入契约、资源抽象、规划逻辑与可观测性输出。该重构未改变底层 USB、FEL 与 FES 协议的交互时序，对外保持完全兼容，同时为后续扩展演练模式（dry-run）、任务取消与结构化刷机报告等功能奠定了可扩展的架构基础。项目源码详见 [OpenixCLI](https://github.com/YuzukiTsuru/OpenixCLI)。
+The guiding principle of this refactoring was to turn implicit code conventions into explicit type and module boundaries, using `FlashRequest`, `LoadedFirmware`, `PartitionPlanner`, and `FlashEvent` to define input contracts, resource abstraction, planning logic, and observable output respectively. The changes preserve the interaction sequences of the underlying USB, FEL, and FES protocols and remain fully compatible externally, while establishing an extensible foundation for future features such as dry-run mode, task cancellation, and structured flashing reports. The source code is available at [OpenixCLI](https://github.com/YuzukiTsuru/OpenixCLI).

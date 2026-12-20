@@ -1,131 +1,131 @@
 ---
-title: 'DELL R730 服务器安装 AMD 显卡风扇狂转问题'
+title: 'Resolving High Fan Speed with AMD GPUs on DELL R730 Servers'
 tags: [Windows, DevOps, Toolchain]
 date: 2025-11-30 00:00:00
 ---
 
-在某些情况下，当在DELL 730服务器上测试新到的不支持的PCIE设备时，开机后风扇狂转，尽管 CPU 和主板温度正常。这通常是由于未被服务器认证的 PCIE 设备导致的。为了解决这个问题，我们可以通过调整服务器的 IPMI 配置来禁用第三方 PCIe 卡的风扇响应，从而降低风扇转速。
+In some cases, when testing newly installed, unsupported PCIe devices on a DELL R730 server, the system fans ramp up to full speed after power-on even though the CPU and motherboard temperatures remain normal. This is typically triggered by an uncertified third-party PCIe card. To resolve this issue, you can adjust the server's IPMI configuration to disable the thermal fan response for third-party PCIe cards, reducing fan speed back to normal levels.
 
-## 前提条件
+## Prerequisites
 
-1. 需要具备 **root** 或管理员权限。
-2. 服务器上已安装 IPMI Tools（如果没有安装，请参见下面的安装步骤）。
-3. 需要配置 iDRAC 访问权限（对于 Windows 系统）。
+1. **Root** or administrator privileges on the server.
+2. IPMI Tools installed on the server (see the installation steps below if not already installed).
+3. Configured iDRAC access (for Windows systems).
 
-## 解决方法
+## Solution
 
-### 安装 IPMI Tools
+### Installing IPMI Tools
 
-#### Linux 系统
+#### Linux
 
-在 Linux 系统上，首先需要安装 OpenIPMI 和 IPMI-tools。
+On Linux systems, install OpenIPMI and IPMI-tools first.
 
-执行以下命令：
+Run the following commands:
 
 ```bash
-# 安装 OpenIPMI 和 IPMI-tools
+# Install OpenIPMI and IPMI-tools
 yum install OpenIPMI OpenIPMI-tools
 
-# 可选：设置 IPMI 在启动时自动运行
+# Optional: enable IPMI to start automatically at boot
 chkconfig ipmi on
 
-# 可选：手动启动 IPMI 服务
+# Optional: start the IPMI service manually
 service ipmi start
 ```
 
-#### Windows 系统
+#### Windows
 
-在 Windows 系统上，你需要安装 Dell EMC iDRAC 工具包。你可以从 Dell 官方网站下载并安装 [Dell EMC iDRAC Tools for Microsoft Windows Server®](https://www.dell.com/support/home)（版本 v9.4.0）。
+On Windows systems, install the Dell EMC iDRAC Tools package. You can download and install [Dell EMC iDRAC Tools for Microsoft Windows Server®](https://www.dell.com/support/home) (v9.4.0) from the official Dell support site.
 
-1. 下载并安装 iDRAC 工具。
-2. 确保你的 Windows 服务器可以连接到 iDRAC 控制台。
+1. Download and install the iDRAC tools.
+2. Ensure your Windows server can reach the iDRAC console.
 
-### 查询系统默认针对第三方 PCIe 设备的风扇配置
+### Querying the Default Fan Configuration for Third-Party PCIe Devices
 
-通过 `ipmitool` 查询当前的风扇配置，确定是否已经禁用了对第三方 PCIe 设备的响应。
+Use `ipmitool` to query the current fan configuration and check whether the thermal response for third-party PCIe devices is already disabled.
 
-#### Linux 查询命令
+#### Linux Query Command
 
-执行以下命令来查询系统默认针对第三方 PCIe 设备的风扇配置：
+Run the following command to query the default fan configuration for third-party PCIe devices:
 
 ```bash
 ipmitool raw 0x30 0xce 0x01 0x16 0x05 0x00 0x00 0x00
 ```
 
-#### Windows 查询命令
+#### Windows Query Command
 
-如果你使用的是 Windows 系统，可以通过以下命令查询风扇配置：
+On Windows, query the fan configuration with the following command:
 
 ```bash
 ipmitool.exe –I lanplus -H <iDRAC’s IP> -U <User Name> -P <Password> raw 0x30 0xce 0x01 0x16 0x05 0x00 0x00 0x00
 ```
 
-#### 解释响应
+#### Interpreting the Response
 
-- **Disabled (禁用)**： 如果响应如下，表示风扇响应已经被禁用。
+- **Disabled**: If the output matches the following, the fan response is disabled:
 
   ```bash
   16 05 00 00 00 05 00 01 00 00
   ```
 
-- **Enabled (启用)**： 如果响应如下，表示风扇响应处于启用状态。
+- **Enabled**: If the output matches the following, the fan response is enabled:
 
   ```bash
   16 05 00 00 00 05 00 00 00 00
   ```
 
-### 关闭第三方 PCIe 卡的响应
+### Disabling the Response for Third-Party PCIe Cards
 
-如果系统默认启用了风扇响应，我们可以通过 IPMI 工具来关闭第三方 PCIe 卡的风扇响应。
+If the fan response is enabled by default, use the IPMI command to disable the thermal fan response for third-party PCIe cards.
 
-#### Linux 关闭响应命令
+#### Linux Disable Command
 
-执行以下命令来关闭第三方 PCIe 卡的风扇响应：
+Run the following command to disable the fan response for third-party PCIe cards:
 
 ```bash
 ipmitool raw 0x30 0xce 0x00 0x16 0x05 0x00 0x00 0x00 0x05 0x00 0x01 0x00 0x00
 ```
 
-#### Windows 关闭响应命令
+#### Windows Disable Command
 
-如果你在 Windows 系统上操作，请使用以下命令：
+On Windows, use the following command:
 
 ```bash
 ipmitool.exe –I lanplus -H <iDRAC’s IP> -U <User Name> -P <Password> raw 0x30 0xce 0x00 0x16 0x05 0x00 0x00 0x00 0x05 0x00 0x01 0x00 0x00
 ```
 
-### 打开第三方 PCIe 卡的响应
+### Enabling the Response for Third-Party PCIe Cards
 
-如果你需要重新启用风扇响应，可以使用以下命令。
+If you need to re-enable the fan response, use the following commands.
 
-#### Linux 打开响应命令
+#### Linux Enable Command
 
-执行以下命令来启用风扇响应：
+Run the following command to enable the fan response:
 
 ```bash
 ipmitool raw 0x30 0xce 0x00 0x16 0x05 0x00 0x00 0x00 0x05 0x00 0x00 0x00 0x00
 ```
 
-#### Windows 打开响应命令
+#### Windows Enable Command
 
-在 Windows 系统上执行以下命令来启用响应：
+On Windows, run the following command to enable the response:
 
 ```bash
 ipmitool.exe –I lanplus -H <iDRAC’s IP> -U <User Name> -P <Password> raw 0x30 0xce 0x00 0x16 0x05 0x00 0x00 0x00 0x05 0x00 0x00 0x00 0x00
 ```
 
-### 验证配置
+### Verifying the Configuration
 
-在完成修改后，可以重新运行查询命令，验证风扇响应是否已经成功关闭或启用。
+After applying the change, re-run the query command to verify that the fan response has been disabled or enabled as expected:
 
 ```bash
 ipmitool raw 0x30 0xce 0x01 0x16 0x05 0x00 0x00 0x00
 ```
 
-如果系统响应为禁用状态（`00 00`），说明操作成功。
+If the output indicates the disabled state (`01 00 00` in the trailing bytes, or `00 00` for enabled as noted in the response bytes above), the operation has succeeded.
 
-## 注意事项
+## Notes
 
-1. 进行这些操作时，确保 iDRAC 控制台已正确配置，并且能通过 IP 进行远程访问。
-2. 确保操作过程中系统不会突然关机或重启，以免影响硬件配置的稳定性。
-3. 在 Windows 系统中，`ipmitool.exe` 需要正确配置 iDRAC 的 IP 地址以及管理员凭证。
+1. Before performing these operations, confirm that the iDRAC console is properly configured and reachable remotely over IP.
+2. Ensure the server is not powered off or rebooted unexpectedly during configuration to avoid hardware state instability.
+3. On Windows, provide the correct iDRAC IP address and administrator credentials to `ipmitool.exe`.

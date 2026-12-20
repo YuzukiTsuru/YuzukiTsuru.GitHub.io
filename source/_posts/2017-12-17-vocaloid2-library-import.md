@@ -1,26 +1,26 @@
 ---
-title: 「VOCALOID2 ライブラリインポート」について
+title: About "VOCALOID2 Library Import"
 tags: [UTAU]
 date: 2017-12-17 00:00:00
 ---
 
-「VOCALOID2 ライブラリインポート」について
+About "VOCALOID2 Library Import"
 
-ダウンロード販売がSONICWIRE へ完全移行したことに伴い、SONICWIRE にて「ライブラリインポートシリアル」と「ライブラリインポートツール」をご提供しています。
+Following the complete migration of digital download sales to SONICWIRE, the "Library Import Serial" and "Library Import Tool" are now provided through SONICWIRE.
 
-1 [SONICWIRE アカウントの開設](https://sonicwire.com/mypage/signin)<br>
-2「クリプトンサイト」と「SONICWIRE アカウント」[のアカウントを統合](https://www.crypton.co.jp/mp/do/mypage/user)
+1 [Create a SONICWIRE account](https://sonicwire.com/mypage/signin)<br>
+2 [Link your "Crypton Site" and "SONICWIRE Account"](https://www.crypton.co.jp/mp/do/mypage/user)
 
-をお済ませのうえ、SONICWIRE より「ライブラリインポートシリアル」と「ライブラリインポートツール」をご入手ください。
+After completing the steps above, obtain your "Library Import Serial" and "Library Import Tool" from SONICWIRE.
 
-> [「ライブラリインポートシリアル」と「ライブラリインポートツール」のご入手はこちら>>](http://sonicwire.com/support/faq/answer?id=553)
+> [Click here to obtain the "Library Import Serial" and "Library Import Tool" >>](http://sonicwire.com/support/faq/answer?id=553)
 
-3 選んで購入する対応バージョンのVOCALOID2ライブラリインポート（私のは鏡音ACT２)
+3 Select and purchase the compatible version of the VOCALOID2 Library Import (mine is Kagamine ACT2)
 
-4 メールを（もしなかったら、再送信）
+4 Check your email (if it has not arrived, resend it)
 
-5 ダウンロードファイルをダウンロード
+5 Download the file
 
-6 ライセンスを授権して使用する
+6 Authorize the license and start using it
 
-### （ちょうど日本語を学び始めた、もっと間違いかもしれない，申し訳ありません QwQ）
+### (I just started learning Japanese, so there may be many mistakes, sorry QwQ)

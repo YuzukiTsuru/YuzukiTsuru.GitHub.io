@@ -1,82 +1,82 @@
 ---
-title: 'V85x E907 小核开发与使用'
+title: 'Developing and Using the V85x E907 Coprocessor Core'
 tags: [SoC, Allwinner, 'Tina Linux']
 date: 2023-02-15 00:00:00
 ---
 
-v85x 平台包括了 `V853`, `V853s`, `V851s`, `V851se`。 `s`后缀代表芯片内封了DDR内存，`e`后缀代表芯片内封 `ephy`。拥有 `Cortex-A7 core@900MHz`, `RISC-V@600MHz` 和一个 0.5TOPS（`VIP9000PICO_PID0XEE`, `567MACS`, `576 x 348M x 2 ≈ 500GOPS`） 的 NPU。其中的 RISC-V 小核心为 平头哥玄铁E907
+The V85x series includes `V853`, `V853s`, `V851s`, and `V851se`. The `s` suffix denotes integrated SiP DDR memory, and the `e` suffix denotes an integrated `ephy`. The SoC integrates a `Cortex-A7 core@900MHz`, a `RISC-V@600MHz` core, and a 0.5 TOPS NPU (`VIP9000PICO_PID0XEE`, `567MACS`, `576 x 348M x 2 ≈ 500GOPS`). The RISC-V coprocessor core is the T-Head XuanTie E907.
 
-# E907 平台
+# The E907 Platform
 
-玄铁E907 是一款完全可综合的高端 MCU 处理器。它兼容 RV32IMAC 指令集，提供可观的整型性能提升以及高能效的浮点性能。E907 的主要特性包括：单双精度浮点单元，以及快速中断响应。
+XuanTie E907 is a fully synthesizable high-end MCU processor compatible with the RV32IMAC instruction set, delivering substantial integer performance gains and energy-efficient floating-point execution. Key features of the E907 include single- and double-precision floating-point units and fast interrupt response.
 
 ![img](/images/post/2023-02-15-v85x-e907-core-development/E907特性.jpg)
 
-在V85x平台中使用的E907为RV32IMAC，不包括 P 指令集。
+On the V85x platform, the E907 implements RV32IMAC without the P (packed-SIMD) extension.
 
-# V85x 平台框图
+# V85x Platform Block Diagrams
 
 ## V851s
 
 ![image-20230215121222899](/images/post/2023-02-15-v85x-e907-core-development/image-20230215121222899.png)
 
-## 芯片架构图
+## SoC Architecture Diagram
 
 ![image-20230215122305111](/images/post/2023-02-15-v85x-e907-core-development/image-20230215122305111.png)
 
-## 相关内存分布
+## Memory Map
 
 ![image-20230215122626778](/images/post/2023-02-15-v85x-e907-core-development/image-20230215122626778.png)
 
 ![image-20230215122648192](/images/post/2023-02-15-v85x-e907-core-development/image-20230215122648192.png)
 
-## E907 子系统框图
+## E907 Subsystem Block Diagram
 
 ![image-20230215122832524](/images/post/2023-02-15-v85x-e907-core-development/image-20230215122832524.png)
 
-具体的寄存器配置项这里就不过多介绍了，具体可以参考数据手册《[V851S&V851SE_Datasheet_V1.0.pdf](https://github.com/YuzukiHD/Yuzukilizard/blob/master/Hardware/Datasheets/V851S%26V851SE_Datasheet_V1.0.pdf)》
+Specific register configurations are not covered in detail here; refer to the datasheet [V851S&V851SE_Datasheet_V1.0.pdf](https://github.com/YuzukiHD/Yuzukilizard/blob/master/Hardware/Datasheets/V851S%26V851SE_Datasheet_V1.0.pdf).
 
-V853 的异构系统通讯在硬件上使用的是 MSGBOX，在软件层面上使用的是 AMP 与 RPMsg 通讯协议。其中 A7 上基于 Linux 标准的 RPMsg 驱动框架，E907基于 OpenAMP 异构通信框架。
+Heterogeneous inter-core communication on V853 uses MSGBOX in hardware and AMP with the RPMsg protocol in software. The A7 core uses the standard Linux RPMsg driver framework, while the E907 core runs the OpenAMP heterogeneous communication framework.
 
-### AMP 与 RPMsg
+### AMP and RPMsg
 
-V853 所带有的 A7 主核心与 E907 辅助核心是完全不同的两个核心，为了最大限度的发挥他们的性能，协同完成某一任务，所以在不同的核心上面运行的系统也各不相同。这些不同架构的核心以及他们上面所运行的软件组合在一起，就成了 AMP 系统 （Asymmetric Multiprocessing System, 异构多处理系统）。
+The A7 main core and the E907 auxiliary core on V853 have completely different architectures. To maximize their capabilities and collaborate on tasks, each core runs a different operating system. Combining cores of different architectures and their respective software stacks forms an AMP (Asymmetric Multiprocessing) system.
 
-由于两个核心存在的目的是协同的处理，因此在异构多处理系统中往往会形成 Master - Remote 结构。主核心启动后启动从核心。当两个核心上的系统都启动完成后，他们之间就通过 IPC（Inter Processor Communication）方式进行通信，而 RPMsg 就是 IPC 中的一种。
+Because the two cores collaborate, heterogeneous multiprocessing systems typically adopt a Master–Remote topology: the master core boots first and then brings up the remote core. Once both operating systems are running, they communicate via IPC (Inter-Processor Communication), of which RPMsg is one implementation.
 
-在AMP系统中，两个核心通过共享内存的方式进行通信。两个核心通过 AMP 中断来传递讯息。内存的管理由主核负责。
+In an AMP system, the two cores communicate through shared memory and signal events via AMP interrupts. Memory management is handled by the master core.
 
 ![image-20220704155816774](/images/post/2023-02-15-v85x-e907-core-development/image-20220704155816774.png)
 
-# 软件适配
+# Software Adaptation
 
-这部分使用BSP开发包即可，配置设备树如下：
+Using the BSP package, configure the Device Tree as follows:
 
 ```
-reserved-memory {                               // 配置预留内存区间
-	e907_dram: riscv_memserve {                 // riscv 核心使用的内存
-		reg = <0x0 0x43c00000 0x0 0x00400000>;  // 起始地址 0x43c00000 长度 4MB
+reserved-memory {                               // Configure reserved memory regions
+	e907_dram: riscv_memserve {                 // Memory used by the RISC-V core
+		reg = <0x0 0x43c00000 0x0 0x00400000>;  // Start address 0x43c00000, size 4MB
 		no-map;
 	};
 
-	vdev0buffer: vdev0buffer@0x43000000 {       // vdev设备buffer预留内存
+	vdev0buffer: vdev0buffer@0x43000000 {       // Reserved memory for vdev buffer
 		compatible = "shared-dma-pool";
 		reg = <0x0 0x43000000 0x0 0x40000>;
 		no-map;
 	};
 
-	vdev0vring0: vdev0vring0@0x43040000 {       // 通讯使用的vring设备0
+	vdev0vring0: vdev0vring0@0x43040000 {       // Communication vring0
 		reg = <0x0 0x43040000 0x0 0x20000>;
 		no-map;
 	};
 
-	vdev0vring1: vdev0vring1@0x43060000 {       // 通讯使用的vring设备1
+	vdev0vring1: vdev0vring1@0x43060000 {       // Communication vring1
 		reg = <0x0 0x43060000 0x0 0x20000>;
 		no-map;
 	};
 };
 
-e907_rproc: e907_rproc@0 {                      // rproc相关配置
+e907_rproc: e907_rproc@0 {                      // rproc configuration
 	compatible = "allwinner,sun8iw21p1-e907-rproc";
 	clock-frequency = <600000000>;
 	memory-region = <&e907_dram>, <&vdev0buffer>,
@@ -95,7 +95,7 @@ e907_rproc: e907_rproc@0 {                      // rproc相关配置
 	status = "okay";
 };
 
-rpbuf_controller0: rpbuf_controller@0 {        // rpbuf配置
+rpbuf_controller0: rpbuf_controller@0 {        // rpbuf controller configuration
 	compatible = "allwinner,rpbuf-controller";
 	remoteproc = <&e907_rproc>;
 	ctrl_id = <0>;	/* index of /dev/rpbuf_ctrl */
@@ -109,7 +109,7 @@ rpbuf_sample: rpbuf_sample@0 {
 	status = "okay";
 };
 
-msgbox: msgbox@3003000 {                       // msgbox配置
+msgbox: msgbox@3003000 {                       // msgbox configuration
 	compatible = "allwinner,sunxi-msgbox";
 	#mbox-cells = <1>;
 	reg = <0x0 0x03003000 0x0 0x1000>,
@@ -133,40 +133,40 @@ e907_standby: e907_standby@0 {
 };
 ```
 
-## 内存划分
+## Memory Partitioning
 
-在设备树配置小核心使用的内存，包括小核自己使用的内存，设备通信内存，回环内存等等，这里E907 运行在 DRAM 内。内存起始地址可以在数据手册查到。
+Configure the memory regions for the coprocessor in the Device Tree, including its own execution memory, device communication buffers, and vring buffers. Here, the E907 executes in DRAM, whose base address can be found in the datasheet:
 
 ![image-20230215131405440](/images/post/2023-02-15-v85x-e907-core-development/image-20230215131405440.png)
 
-通常来说我们把内存地址设置到末尾，例如这里使用的 V851s，拥有 64MByte 内存，则内存范围为 `0x40000000 - 0x44000000`，这里配置到 `0x43c00000` 即可。对于 V853s 拥有 128M 内存则可以设置到 `0x47C00000`，以此类推。对于交换区内存则可以配置在附近。
+Typically, we place the coprocessor's memory at the end of DRAM. For example, the V851s has 64 MiB of DRAM spanning `0x40000000 - 0x44000000`, so we place the 4 MiB E907 region at `0x43c00000`. Similarly, on the V853s with 128 MiB of RAM, it can be placed at `0x47C00000`, and so on. Shared buffer regions can be placed nearby.
 
 ```
-reserved-memory {                               // 配置预留内存区间
-	e907_dram: riscv_memserve {                 // riscv 核心使用的内存
-		reg = <0x0 0x43c00000 0x0 0x00400000>;  // 起始地址 0x43c00000 长度 4MB
+reserved-memory {                               // Configure reserved memory regions
+	e907_dram: riscv_memserve {                 // Memory used by the RISC-V core
+		reg = <0x0 0x43c00000 0x0 0x00400000>;  // Start address 0x43c00000, size 4MB
 		no-map;
 	};
 
-	vdev0buffer: vdev0buffer@0x43000000 {       // vdev设备buffer预留内存
+	vdev0buffer: vdev0buffer@0x43000000 {       // Reserved memory for vdev buffer
 		compatible = "shared-dma-pool";
 		reg = <0x0 0x43000000 0x0 0x40000>;
 		no-map;
 	};
 
-	vdev0vring0: vdev0vring0@0x43040000 {       // 通讯使用的vring设备0
+	vdev0vring0: vdev0vring0@0x43040000 {       // Communication vring0
 		reg = <0x0 0x43040000 0x0 0x20000>;
 		no-map;
 	};
 
-	vdev0vring1: vdev0vring1@0x43060000 {       // 通讯使用的vring设备1
+	vdev0vring1: vdev0vring1@0x43060000 {       // Communication vring1
 		reg = <0x0 0x43060000 0x0 0x20000>;
 		no-map;
 	};
 };
 ```
 
-然后需要配置下 `e907` 的链接脚本，找到 `e907_rtos/rtos/source/projects/v851-e907-lizard/kernel.lds` 将 `ORIGIN` 配置为上面预留的内存。
+Next, update the `e907` linker script at `e907_rtos/rtos/source/projects/v851-e907-lizard/kernel.lds` so `ORIGIN` matches the reserved memory address above:
 
 ```
 MEMORY
@@ -176,7 +176,7 @@ MEMORY
 }
 ```
 
-然后配置小核的 `defconfig` 位于 `e907_rtos/rtos/source/projects/v851-e907-lizard/configs/defconfig` 配置与其对应即可。
+Then configure the coprocessor's `defconfig` at `e907_rtos/rtos/source/projects/v851-e907-lizard/configs/defconfig` to match:
 
 ```
 CONFIG_DRAM_PHYBASE=0x43c00000
@@ -184,30 +184,30 @@ CONFIG_DRAM_VIRTBASE=0x43c00000
 CONFIG_DRAM_SIZE=0x0400000
 ```
 
-# 配置启动小核
+# Booting the Coprocessor
 
-配置启动小核的流程如下，这里只讨论使用 linux 启动小核的情况，不讨论快启相关。
+The boot sequence for starting the coprocessor from Linux is illustrated below (fast-boot scenarios are not covered here):
 
 ![img](/images/post/2023-02-15-v85x-e907-core-development/2022-07-19-15-33-28-image.png)
 
-1. 加载固件
-   1. 调用 `firmware` 接口获取文件系统中的固件
-   2. 解析固件的 `resource_table` 段，该段有如下内容
-      1. 声明需要的内存（`Linux` 为其分配，设备树配置）
-      2. 声明使用的 `vdev`（固定为一个）
-      3. 声明使用的 `vring`（固定为两个）
-   3. 将固件加载到指定地址
-2. 注册 `rpmsg virtio` 设备
-   1. 提供 `vdev->ops`（基于 `virtio` 接口实现的）
-   2. 与 `rpmsg_bus` 驱动匹配，完成 `rpmsg` 初始化
-3. 启动小核
-   1. 调用 `rproc->ops->start`
+1. Load firmware
+   1. Call the `firmware` interface to retrieve the firmware image from the filesystem.
+   2. Parse the firmware's `resource_table` section, which specifies:
+      1. Required memory regions (allocated by `Linux` and configured via Device Tree)
+      2. The `vdev` device used (fixed to one)
+      3. The `vring` queues used (fixed to two)
+   3. Load the firmware segments to the target physical addresses.
+2. Register the `rpmsg virtio` device
+   1. Provide `vdev->ops` (implemented on top of the `virtio` interface).
+   2. Match with the `rpmsg_bus` driver to complete `rpmsg` initialization.
+3. Start the coprocessor
+   1. Invoke `rproc->ops->start`.
 
-## 1. 加载固件
+## 1. Loading the Firmware
 
-驱动位于 `kernel/linux-4.9/drivers/remoteproc/sunxi_rproc_firmware.c`
+The driver is located at `kernel/linux-4.9/drivers/remoteproc/sunxi_rproc_firmware.c`.
 
-首先调用 `sunxi_request_firmware` 函数
+First, `sunxi_request_firmware` is called:
 
 ```c
 int sunxi_request_firmware(const struct firmware **fw, const char *name, struct device *dev)
@@ -244,7 +244,7 @@ out:
 }
 ```
 
-驱动会从固件的特定位置读取，使用函数 `sunxi_find_firmware_storage`，这里会去固定的位置查找固件，位置包括 `lib/firmware`，`/dev/mtd0`. `/dev/mtd1`, `/dev/mmcblk0` 等位置。对于Linux启动我们只需要放置于 `lib/firmware ` 即可。
+The driver searches fixed storage locations via `sunxi_find_firmware_storage`, including `lib/firmware`, `/dev/mtd0`, `/dev/mtd1`, and `/dev/mmcblk0`. When booting from Linux, placing the firmware in `/lib/firmware` is sufficient.
 
 ```c
 static int sunxi_find_firmware_storage(void)
@@ -291,9 +291,9 @@ static int sunxi_find_firmware_storage(void)
 }
 ```
 
-## 2. 配置时钟
+## 2. Configuring Clocks and Boot
 
-配置`clk`与小核的 `boot` 选项，驱动位于`kernel/linux-4.9/drivers/remoteproc/sunxi_rproc_boot.c ` 可以自行参考
+Clock setup and coprocessor boot routines are implemented in `kernel/linux-4.9/drivers/remoteproc/sunxi_rproc_boot.c` for reference:
 
 ```c
 struct sunxi_core *sunxi_remote_core_find(const char *name);
@@ -313,26 +313,26 @@ void sunxi_core_set_start_addr(struct sunxi_core *core, u32 addr);
 void sunxi_core_set_freq(struct sunxi_core *core, u32 freq);
 ```
 
-### 使用 debugfs 加载固件
+### Loading Firmware via debugfs
 
-由于已经对外注册了接口，这里只需要使用命令即可启动小核心。假设小核的`elf`名字叫`e907.elf` 并且已经放置进 `lib/firmware` 文件夹
+Because the remoteproc sysfs/debugfs interfaces are registered, you can start the coprocessor directly from the shell. Assuming the ELF image is named `e907.elf` and placed in `/lib/firmware`:
 
 ```
 echo e907.elf > /sys/kernel/debug/remoteproc/remoteproc0/firmware
 echo start > /sys/kernel/debug/remoteproc/remoteproc0/state
 ```
 
-# E907 小核开发
+# E907 Coprocessor Development
 
-这里提供了一个 `RTOS` 以供开发使用，此 `RTOS` 基于 RTT 内核。地址 [https://github.com/YuzukiHD/Yuzukilizard/tree/master/Software/BSP/e907_rtos](https://github.com/YuzukiHD/Yuzukilizard/tree/master/Software/BSP/e907_rtos)
+An RTOS SDK based on the RT-Thread (RTT) kernel is available at [https://github.com/YuzukiHD/Yuzukilizard/tree/master/Software/BSP/e907_rtos](https://github.com/YuzukiHD/Yuzukilizard/tree/master/Software/BSP/e907_rtos).
 
-同时，`docker` 镜像内也已包含此开发包，可以直接使用。
+This development package is also pre-installed in the provided Docker image for direct use.
 
-## 搭建开发环境
+## Setting Up the Development Environment
 
-### 使用 docker
+### Using Docker
 
-直接拉取 `gloomyghost/yuzukilizard` 即可
+Pull the `gloomyghost/yuzukilizard` image directly:
 
 ```
  docker pull gloomyghost/yuzukilizard
@@ -340,9 +340,9 @@ echo start > /sys/kernel/debug/remoteproc/remoteproc0/state
 
 ![image-20230215133501502](/images/post/2023-02-15-v85x-e907-core-development/image-20230215133501502.png)
 
-### 独立搭建开发环境
+### Manual Environment Setup
 
-使用 git 命令下载（不可以直接到 Github 下载 zip，会破坏超链接与文件属性）
+Clone the repository with `git` (do not download the ZIP archive from GitHub, as it breaks symlinks and file permissions):
 
 ```
 git clone --depth=1 https://github.com/YuzukiHD/Yuzukilizard.git
@@ -350,13 +350,13 @@ git clone --depth=1 https://github.com/YuzukiHD/Yuzukilizard.git
 
 ![image-20230215133017293](/images/post/2023-02-15-v85x-e907-core-development/image-20230215133017293.png)
 
-然后复制到当前目录下
+Copy `e907_rtos` to the current working directory:
 
 ```
  cp -rf Yuzukilizard/Software/BSP/e907_rtos/ . && cd e907_rtos
 ```
 
-下载编译工具链到指定目录
+Download the compiler toolchain into the target directory:
 
 ```
 cd rtos/tools/xcompiler/on_linux/compiler/ && wget https://github.com/YuzukiHD/Yuzukilizard/releases/download/Compiler.0.0.1/riscv64-elf-x86_64-20201104.tar.gz && cd -
@@ -364,9 +364,9 @@ cd rtos/tools/xcompiler/on_linux/compiler/ && wget https://github.com/YuzukiHD/Y
 
 ![image-20230215133709126](/images/post/2023-02-15-v85x-e907-core-development/image-20230215133709126.png)
 
-## 编译第一个 elf 系统
+## Building Your First ELF Image
 
-进入 `rtos/source` 文件夹
+Enter the `rtos/source` directory:
 
 ```
 cd rtos/source/
@@ -374,7 +374,7 @@ cd rtos/source/
 
 ![image-20230215133820910](/images/post/2023-02-15-v85x-e907-core-development/image-20230215133820910.png)
 
-应用环境变量并加载方案
+Source the environment script and select the board target with `lunch`:
 
 ```
 source melis-env.sh;lunch
@@ -382,7 +382,7 @@ source melis-env.sh;lunch
 
 ![image-20230215133922058](/images/post/2023-02-15-v85x-e907-core-development/image-20230215133922058.png)
 
-然后直接编译即可，他会自动解压配置工具链。编译完成后可以在 `ekernel/melis30.elf` 找到固件。
+Run `make -j` to build; the build script automatically extracts and configures the toolchain. Once complete, the firmware ELF is output at `ekernel/melis30.elf`.
 
 ```
 make -j
@@ -390,19 +390,19 @@ make -j
 
 ![image-20230215134015333](/images/post/2023-02-15-v85x-e907-core-development/image-20230215134015333.png)
 
-## 配置小核系统
+## Configuring the Coprocessor System
 
-小核的编译框架与 `kernel` 类似，使用 `kconfig` 作为配置项。使用 `make menuconfig` 进入配置页。
+The coprocessor build system uses `kconfig` just like the Linux kernel. Run `make menuconfig` to open the configuration menu:
 
 ![image-20230215134155560](/images/post/2023-02-15-v85x-e907-core-development/image-20230215134155560.png)
 
-其余使用与标准 `menuconfig` 相同这里不过多赘述。
+Usage is identical to standard `menuconfig` and needs no further elaboration.
 
-# 小核使用
+# Using the Coprocessor
 
-## 小核使用 UART 输出 console
+## Using UART for the Coprocessor Console
 
-首先配置小核的 `PINMUX` 编辑文件 `e907_rtos/rtos/source/projects/v851-e907-lizard/configs/sys_config.fex` 这里使用 `UART3` , 引脚为`PE12`, `PE13` , `mux` 为 7
+First, configure the `PINMUX` settings in `e907_rtos/rtos/source/projects/v851-e907-lizard/configs/sys_config.fex`. Here we use `UART3` on pins `PE12` and `PE13` with `mux` function `7`:
 
 ```
 [uart3]
@@ -410,7 +410,7 @@ uart_tx         = port:PE12<7><1><default><default>
 uart_rx         = port:PE13<7><1><default><default>
 ```
 
-然后配置使用 `uart3` 作为输出，运行 `make menuconfig` 居进入配置
+Next, run `make menuconfig` to select `uart3` as the console output:
 
 ```
  Kernel Setup  --->
@@ -419,27 +419,27 @@ uart_rx         = port:PE13<7><1><default><default>
  			[*] Support Serial Driver
  		SoC HAL Drivers  --->
  			Common Option  --->
- 				[*] enable sysconfig                // 启用读取解析 sys_config.fex 功能
+ 				[*] enable sysconfig                // Enable reading and parsing sys_config.fex
  			UART Devices  --->
- 				[*] enable uart driver              // 启用驱动
- 				[*]   support uart3 device          // 使用 uart3
- 				(3)   cli uart port number          // cli 配置到 uart3
+ 				[*] enable uart driver              // Enable UART driver
+ 				[*]   support uart3 device          // Enable uart3
+ 				(3)   cli uart port number          // Assign CLI to uart3
  Subsystem support  --->
  	devicetree support  --->
- 		[*] support traditional fex configuration method parser. // 启用 sys_config.fex 解析器
+ 		[*] support traditional fex configuration method parser. // Enable sys_config.fex parser
 ```
 
-到 `linux` 中配置设备树，将设备树配置相应的引脚与 `mux`
+Configure the corresponding pins and `mux` in the Linux Device Tree:
 
 ![2](/images/post/2023-02-15-v85x-e907-core-development/2.png)
 
-如果设备树不做配置引脚和 `mux`，kernel会很贴心的帮你把没使用的 Pin 设置 `io_disable` 。由于使用的是 `iommu` 操作 `UART` 设备，会导致 `io` 不可使用。如下所示。
+If the pins and `mux` are omitted from the Device Tree, the Linux kernel helpfully puts unused pins into `io_disable` state. Because `UART` is accessed via `iommu`, this renders the I/O pins unusable, as shown below:
 
 ![4BBXHRX_1T@MH7K}{4TXNKY](/images/post/2023-02-15-v85x-e907-core-development/4BBXHRX_1T@MH7K}{4TXNKY.png)
 
 ![222](/images/post/2023-02-15-v85x-e907-core-development/222.png)
 
-此外，还需要将 `uart3` 的节点配置 `disable`，否则 `kernel` 会优先占用此设备。
+In addition, set the `uart3` node status to `"disabled"` in the Linux Device Tree so the kernel does not claim the peripheral first:
 
 ```
 &uart3 {
@@ -450,7 +450,7 @@ uart_rx         = port:PE13<7><1><default><default>
 };
 ```
 
-如果配置 `okay` 会出现以下提示。
+If left as `"okay"`, the following errors will appear:
 
 ```
 uart: create mailbox fail
@@ -458,19 +458,19 @@ uart: irq for uart3 already enabled
 uart: create mailbox fail
 ```
 
-启动小核固件后就可以看到输出了
+After booting the coprocessor firmware, console output appears on UART3:
 
 ![image-20230215131216802](/images/post/2023-02-15-v85x-e907-core-development/image-20230215131216802.png)
 
-## 核心通讯
+## Inter-Core Communication
 
-### 建立通讯节点
+### Creating Communication Endpoints
 
-启动小核后，使用 `eptdev_bind test 2` 建立两个通讯节点的监听，可以用 `rpmsg_list_listen` 命令查看监听节点。
+After booting the coprocessor, run `eptdev_bind test 2` on the E907 console to create two listening endpoints. You can inspect active listeners with `rpmsg_list_listen`:
 
 ![image-20230215135619996](/images/post/2023-02-15-v85x-e907-core-development/image-20230215135619996.png)
 
-然后在 `Linux` 内创建通讯节点，由于我们上面启用了两个监听所以这里也开两个节点
+Next, open the corresponding endpoints on the Linux side. Since two listeners were created above, open two nodes here as well:
 
 ```
 echo test > /sys/class/rpmsg/rpmsg_ctrl0/open
@@ -479,19 +479,19 @@ echo test > /sys/class/rpmsg/rpmsg_ctrl0/open
 
 ![image-20230215135802471](/images/post/2023-02-15-v85x-e907-core-development/image-20230215135802471.png)
 
-然后就可以在 `/dev/` 下看到通讯节点 `/dev/rpmsg0`，`/dev/rpmsg1`
+Device nodes `/dev/rpmsg0` and `/dev/rpmsg1` will now appear under `/dev/`:
 
 ![image-20230215135907700](/images/post/2023-02-15-v85x-e907-core-development/image-20230215135907700.png)
 
-也可以在小核控制台看到节点的建立
+Endpoint creation is also logged on the coprocessor console:
 
 ![image-20230215140011440](/images/post/2023-02-15-v85x-e907-core-development/image-20230215140011440.png)
 
-### 核心通讯
+### Sending and Receiving Messages
 
-#### Linux -> e907
+#### Linux -> E907
 
-可以直接操作 Linux 端的节点，使用 `echo` 写入数据
+Write directly to the device nodes on the Linux side using `echo`:
 
 ```
 echo "Linux Message 0" > /dev/rpmsg0
@@ -500,13 +500,13 @@ echo "Linux Message 0" > /dev/rpmsg1
 
 ![image-20230215140146824](/images/post/2023-02-15-v85x-e907-core-development/image-20230215140146824.png)
 
-小核即可收到数据
+The coprocessor receives the messages immediately:
 
 ![image-20230215140239518](/images/post/2023-02-15-v85x-e907-core-development/image-20230215140239518.png)
 
-#### e907 -> Linux
+#### E907 -> Linux
 
-使用命令 `eptdev_send` 用法 `eptdev_send <id> <data>`
+Use `eptdev_send` with syntax `eptdev_send <id> <data>`:
 
 ```
 eptdev_send 0 "E907 Message"
@@ -515,7 +515,7 @@ eptdev_send 1 "E907 Message"
 
 ![image-20230215140457024](/images/post/2023-02-15-v85x-e907-core-development/image-20230215140457024.png)
 
-在 Linux 侧直接可以读取出来
+Read the messages on the Linux side:
 
 ```
 cat /dev/rpmsg0
@@ -524,17 +524,17 @@ cat /dev/rpmsg1
 
 ![image-20230215140548983](/images/post/2023-02-15-v85x-e907-core-development/image-20230215140548983.png)
 
-可以一直监听，例如多次发送数据
+You can keep listening continuously; for instance, sending multiple messages from the E907:
 
 ![image-20230215140641612](/images/post/2023-02-15-v85x-e907-core-development/image-20230215140641612.png)
 
-Linux 侧获得的数据也会增加
+results in each incoming message appearing on the Linux side:
 
 ![image-20230215140704356](/images/post/2023-02-15-v85x-e907-core-development/image-20230215140704356.png)
 
-### 关闭通讯
+### Closing Endpoints
 
-Linux 侧关闭，操作控制节点，`echo <id>` 给节点即可
+To close endpoints from the Linux side, write `<id>` to the `close` sysfs node:
 
 ```
 echo 0 > /sys/class/rpmsg/rpmsg_ctrl0/close
@@ -543,24 +543,20 @@ echo 1 > /sys/class/rpmsg/rpmsg_ctrl0/close
 
 ![image-20230215140946705](/images/post/2023-02-15-v85x-e907-core-development/image-20230215140946705.png)
 
-同时 E907 也会打印链接关闭
+The E907 console logs the link closure as well:
 
 ![image-20230215140935523](/images/post/2023-02-15-v85x-e907-core-development/image-20230215140935523.png)
 
-## rpmsg 需知
+## RPMsg Notes
 
-1. 端点是 `rpmsg` 通信的基础；每个端点都有自己的 `src` 和 `dst` 地址，范围（1 - 1023，除了
-   `0x35`）
-2. `rpmsg` 每次发送数据最大为512 -16 字节；（数据块大小为 512，头部占用 16 字节）
-3. `rpmsg` 使用 `name server` 机制，当 `E907` 创建的端点名，和 `linux` 注册的 `rpmsg` 驱动名一
-   样的时候，`rpmsg bus` 总线会调用其 `probe` 接口。所以如果需要 `Linux `端主动发起创建端
-   点并通知 `e907`，则需要借助上面提到的 `rpmsg_ctrl` 驱动。
-4. `rpmsg` 是串行调用回调的，故建议 `rpmsg_driver` 的回调中不要调用耗时长的函数，避免影
-   响其他 `rpmsg` 驱动的运行
+1. Endpoints are the foundation of `rpmsg` communication; each endpoint has `src` and `dst` addresses ranging from `1` to `1023` (excluding `0x35`).
+2. Each `rpmsg` packet carries up to `512 - 16` bytes of payload (512-byte buffer minus a 16-byte header).
+3. `rpmsg` uses a `name server` mechanism: when an endpoint name created by the `E907` matches an `rpmsg` driver registered in `Linux`, the `rpmsg bus` invokes its `probe` callback. Therefore, if the `Linux` side needs to initiate endpoint creation and notify the `e907`, use the `rpmsg_ctrl` driver described above.
+4. `rpmsg` invokes callbacks serially, so avoid long-running operations inside an `rpmsg_driver` callback to prevent blocking other `rpmsg` drivers.
 
-## 自定义小核 APP
+## Custom Coprocessor Application
 
-小核的程序入口位于 `e907_rtos/rtos/source/projects/v851-e907-lizard/src/main.c`
+The coprocessor application entry point is located at `e907_rtos/rtos/source/projects/v851-e907-lizard/src/main.c`:
 
 ```
 #include <stdio.h>
@@ -572,17 +568,17 @@ int app_entry(void *param)
 }
 ```
 
-可以自定义小核所运行的程序。
+You can implement your custom firmware logic inside `app_entry`.
 
-## 自定义小核命令
+## Custom Coprocessor Shell Commands
 
-SDK 提供了 `FINSH_FUNCTION_EXPORT_ALIAS` 绑定方法，具体为
+The SDK provides the `FINSH_FUNCTION_EXPORT_ALIAS` macro for exporting shell commands:
 
 ```
-FINSH_FUNCTION_EXPORT_ALIAS(<函数名称>, <命令>, <命令的描述>)
+FINSH_FUNCTION_EXPORT_ALIAS(<function_name>, <command>, <command_description>)
 ```
 
-例如编写一个 hello 命令，功能是输出 `Hello World`，描述为 `Show Hello World`
+For example, to register a `hello` command that prints `Hello World` with the description `Show Hello World`:
 
 ```c
 int hello_cmd(int argc, const char **argv)
@@ -592,6 +588,6 @@ int hello_cmd(int argc, const char **argv)
 FINSH_FUNCTION_EXPORT_ALIAS(hello_cmd, hello, Show Hello World)
 ```
 
-即可在小核找到命令与输出。
+The command and its output will then be available on the coprocessor shell:
 
 ![image-20230215142007978](/images/post/2023-02-15-v85x-e907-core-development/image-20230215142007978.png)

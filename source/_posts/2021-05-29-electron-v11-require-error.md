@@ -1,10 +1,10 @@
 ---
-title: electron v11后，已经使用 nodeIntegration 但是报错未定义require
+title: 'Electron v11+: "require is not defined" Error Even with nodeIntegration Enabled'
 tags: [JavaScript]
 date: 2021-05-29 00:00:00
 ---
 
-自从 `electron` 更新 11 后，`contextIsolation:` 被设置成默认 `true`, 需要配合使用。
+Since `electron` v11, `contextIsolation` is set to `true` by default, so it must be configured accordingly:
 
 ```javascript
 function createWindow() {

@@ -9,11 +9,11 @@ date: 2019-09-30 00:00:00
 
 Speech synthesis is the artificial production of human speech. A computer system used for this purpose is called a speech computer or speech synthesizer, and can be implemented in software or hardware products. A text-to-speech (TTS) system converts normal language text into speech; other systems render symbolic linguistic representations like phonetic transcriptions into speech.
 
-And for **Unit** **selection** **synthesis** is using large databases of recorded speech. During database creation, each recorded utterance is segmented into some or all of the following: individual phones, diphones, half-phones, syllables, morphemes, words, phrases, and sentences.
+**Unit selection synthesis** uses large databases of recorded speech. During database creation, each recorded utterance is segmented into some or all of the following: individual phones, diphones, half-phones, syllables, morphemes, words, phrases, and sentences.
 
 ## 2. Unit-selection Speech Synthesis
 
-In Unit-selection Speech Synthesis, we use a large speech database which provides all syllable in. Like Japanese, Use those pronunciation:
+In Unit-selection Speech Synthesis, we use a large speech database that covers all syllables in a language. For Japanese, the following pronunciations are used:
 
 | あ   | か   | さ   | た   | な   | あ   | ま   | や  | ら   | わ  | ん  | が   | ざ   | だ  | ば   | ぱ   |
 | ---- | ---- | ---- | ---- | ---- | ---- | ---- | --- | ---- | --- | --- | ---- | ---- | --- | ---- | ---- |
@@ -32,7 +32,7 @@ In Unit-selection Speech Synthesis, we use a large speech database which provide
 | ずぃ | でぃ | でゅ | どぅ |      |      |      |     |      |     |     |      |      |     |      |      |
 | ゔぁ | ゔぃ | ゔ   | ゔぇ | ゔぉ |      |      |     |      |     |     |      |      |     |      |      |
 
-We need collect all pronounce of those words and record it. After that, we need add label for the $Initials$ and $finals$,than, do $prosodic\ parameter\ extraction$ and $spectral\ parameter\ extraction$. After that load into the Unit-selection Synthesis model which waiting for synthesis.
+We collect and record all pronunciations of these units. Afterward, we label the $Initials$ and $finals$, then perform $prosodic\ parameter\ extraction$ and $spectral\ parameter\ extraction$, and finally load the data into the Unit-selection Synthesis model for speech generation.
 
 ## The Unit-selection Speech Synthesis Algorithm
 

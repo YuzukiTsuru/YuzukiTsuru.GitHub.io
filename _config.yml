@@ -5,10 +5,12 @@
 # Site
 title: 柚木鉉の空間
 subtitle: "Ne me plaignez pas C'est pour cela que je suis née"
-description: GloomyGhost Blog - Singing Voice Synthesis | Operating System | Web Develop | IoT
-keywords: GloomyGhost, C++, CPP, JavaScript, Web, Blog
+description: GloomyGhost Blog - Singing Voice Synthesis | Operating Systems | Embedded & NPU | Web Development
+keywords: GloomyGhost, YuzukiTsuru, C++, Embedded, NPU, RISC-V, Linux, Blog
 author: 柚木 鉉
-language: zh-CN
+language:
+  - en
+  - zh-CN
 timezone: Asia/Shanghai
 
 # URL

@@ -1,20 +1,20 @@
 ---
-title: 'TinyMaix 在 XR806 上移植适配'
+title: 'Porting and Adapting TinyMaix on the XR806'
 tags: [Allwinner, Arm, FreeRTOS]
 date: 2022-09-19 00:00:00
 ---
 
-## 基础库移植
+## Porting the Core Library
 
-首先移植一下基础结构，按照SDK的结构编辑修改。把头文件放置于`include/tinymaix` 文件夹里
+First, integrate the TinyMaix source tree according to the XR806 SDK directory structure. Place the header files in `include/tinymaix`:
 
 ![image-20220920112216471](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220920112216471.png)
 
-源文件放置于 `src/tinymaix` 文件夹里
+Place the source files in `src/tinymaix`:
 
 ![image-20220920112355878](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220920112355878.png)
 
-编辑 `Makefile` 增加引索
+Edit `Makefile` to add the build target:
 
 ```makefile
 #
@@ -45,7 +45,7 @@ CC_FLAGS += -Wno-unused-variable -Wno-error=unused-but-set-variable -Wno-error=m
 include $(LIB_MAKE_RULES)
 ```
 
-在 `project/Kconfig` 里增加 `Kconfig` 引索
+Add the `Kconfig` entry in `project/Kconfig`:
 
 ```
 # Sipeed lib TinyMaix
@@ -58,23 +58,23 @@ config TINYMAIX
 
 ![image-20220920112728387](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220920112728387.png)
 
-同样吧`project/project.mk`加入引索
+Similarly, register the library in `project/project.mk`:
 
 ![image-20220920112812583](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220920112812583.png)
 
-## mnist demo 移植
+## Porting the MNIST Demo
 
-先复制一份`hello_world`，重命名为 `tinymaix_mnist`
+Duplicate the `hello_world` sample project and rename it to `tinymaix_mnist`:
 
 ![image-20220920113145964](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220920113145964.png)
 
-在 `defconfig` 里加入使用的包
+Enable the TinyMaix package in `defconfig`:
 
 ![image-20220920113013035](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220920113013035.png)
 
-## 运行错误，`exception:6 happen!!`
+## Runtime Error: `exception:6 happen!!`
 
-烧录板子上运行之后发现不能正常使用，报错如下：
+After flashing and running the firmware on the board, the application crashed with the following error log:
 
 ```c
 use default flash chip mJedec 0x0
@@ -212,18 +212,17 @@ stack info:
 [0x20a430]: 0xa5a5a5a5 0xa5a5a5a5 0xa5a5a5a5 0xa5a5a5a5
 [0x20a440]: 0xa5a5a5a5 0xa5a5a5a5 0xa5a5a5a5 0xa5a5a5a5
 [0x20a450]: 0xa5a5a5a5 0xa5a5a5a5 0xa5a5a5a5 0xa5a5a5a5
-[0x20a460]: 0xa5a5a5a5 0xa5a5a5a5 0xa5a5a5a5 0xa5a5a5a5
-[0x20a470]: 0xa5a5a5a5 0xa5a5a5a5 0x0020a2c8 0xfffffffd
-[0x20a480]: 0x04040404 0x05050505 0x06060606 0x07070707
-[0x20a490]: 0x08080808 0x09090909 0x10101010 0x11111111
-[0x20a4a0]: 0x00000000 0x01010101 0x02020202 0x03030303
-[0x20a4b0]: 0x12121212 0x0002141d 0x00203ad9 0x01000000
-[0x20a4c0]: 0xa5a5a5a5 0xa5a5a5a5 0x00000068 0xfffffffc
-[0x20a4d0]: 0x0020a478 0x310bfe93 0x002008c4 0x002008c4
-[0x20a4e0]: 0x0020a4d0 0x002008bc 0x00000007 0xf668acd2
-[0x20a4f0]: 0x504cf2d4 0x0020a4d0 0x00000000 0x00000000
-[0x20a500]: 0x0020a2c8 0x454c4449 0x58e29900 0xe9499e84
-[0x20a510]: 0x000f851c 0x00000002 0x88208fae 0x00000000
+[0x20a460]: 0xa5a5a5a5 0xa5a5a5a5 0x0020a2c8 0xfffffffd
+[0x20a470]: 0x04040404 0x05050505 0x06060606 0x07070707
+[0x20a480]: 0x08080808 0x09090909 0x10101010 0x11111111
+[0x20a490]: 0x00000000 0x01010101 0x02020202 0x03030303
+[0x20a4a0]: 0x12121212 0x0002141d 0x00203ad9 0x01000000
+[0x20a4b0]: 0xa5a5a5a5 0xa5a5a5a5 0x00000068 0xfffffffc
+[0x20a4c0]: 0x0020a478 0x310bfe93 0x002008c4 0x002008c4
+[0x20a4d0]: 0x0020a4d0 0x002008bc 0x00000007 0xf668acd2
+[0x20a4e0]: 0x504cf2d4 0x0020a4d0 0x00000000 0x00000000
+[0x20a4f0]: 0x0020a2c8 0x454c4449 0x58e29900 0xe9499e84
+[0x20a500]: 0x000f851c 0x00000002 0x88208fae 0x00000000
 
 [LR]:0x204063
 [0x203e60]: 0x83f0e8bd 0x68ab696c 0x4621b142 0xf85168a2
@@ -411,7 +410,7 @@ console         B     4   6   0x20ce90   0x20c738   1880    1880
 pm              B     3   4   0x20b6f0   0x20afb8   1848    1848
 ```
 
-这里具体看这一部分
+Focus on this portion of the crash dump:
 
 ```
 exception:6 happen!!
@@ -439,27 +438,27 @@ SHCSR:0x00070008 step:0
 FPSCR:0xe000ed38
 ```
 
-参考[Arm® Cortex®-M33 Devices Generic User Guide](https://documentation-service.arm.com/static/5f16e93d20b7cf4bc524af1d)，查阅到 `exception:6` 为 `usage fault`
+According to the [Arm® Cortex®-M33 Devices Generic User Guide](https://documentation-service.arm.com/static/5f16e93d20b7cf4bc524af1d), `exception:6` corresponds to a `UsageFault`:
 
 ![image-20220919211856598](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220919211856598.png)
 
-继续追踪，查看 `UFSR` 寄存器定义，结合上面报错 `usage fault happen, UFSR:0x100` 可以得出这里的错误是 `UNALIGNED` ，也就是 `Illegal unaligned load or store`
+Checking the `UFSR` register definition alongside `usage fault happen, UFSR:0x100`, bit 8 (`0x100`) indicates an `UNALIGNED` fault (`Illegal unaligned load or store`):
 
 ![image-20220919212006673](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220919212006673.png)
 
-对于 Cortex M33 平台，仅仅支持如下的部分访问方式，其他的访问方法均会触发`UNALIGNED`错误
+On Cortex-M33, only the specific aligned access types shown below are permitted; other unaligned accesses trigger an `UNALIGNED` fault when unaligned access trapping is enabled:
 
 ![image-20220919212150146](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220919212150146.png)
 
-那么看一下是哪一行代码触发了这个错误，看最后一个PC指向的地址：`0x00204062`
+Let's look up which line of code corresponds to the faulting PC address `0x00204062`:
 
 ![image-20220919212452817](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220919212452817.png)
 
-位于 `tm_stat.c`，看上去只是一行普普通通的 `printf` ，注释了看看效果。
+It points to a seemingly ordinary `printf` call in `tm_stat.c`. Commenting it out lets us see what happens next:
 
 ![image-20220919212533825](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220919212533825.png)
 
-虽然也出错了，但是代码已经运行到后面去了，现在继续上面的操作。
+It still crashes, though execution progresses further before faulting. Let's inspect the new trace:
 
 ```c
 use default flash chip mJedec 0x0
@@ -566,33 +565,33 @@ SHCSR:0x00070008 step:0
 FPSCR:0xe000ed38
 ```
 
-找到 `PC->0x0020420e` 果然又是`printf`
+Checking `PC->0x0020420e`, it hits yet another `printf`:
 
 ![image-20220919212907799](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220919212907799.png)
 
-注释掉
+Comment it out as well:
 
 ![image-20220919212950482](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220919212950482.png)
 
-然后终于不是死在`printf` 上了，死在 `switch` 上了
+This time it no longer crashes on `printf`, but instead faults inside a `switch` statement:
 
 ![20220920111005](/images/post/2022-09-19-tinymaix-xr806-porting/20220920111005.png)
 
-这就没招了，询问群里大佬
+At this point, there was nothing obvious left in the C code, so I asked experienced developers in the community chat for advice:
 
 ![image-20220920111521799](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220920111521799.png)
 
-那行，换一个编译器看看，换一个 `gcc-arm-none-eabi-10.3-2021.07-x86_64-linux.tar.bz2`，测试完全正常。
+Following their suggestion, switching the toolchain to `gcc-arm-none-eabi-10.3-2021.07-x86_64-linux.tar.bz2` resolved the issue completely, and all tests passed normally:
 
 ![image-20220920112422463](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220920112422463.png)
 
-## Kconfig 增加选项
+## Adding Kconfig Options
 
-每一次修改模型类型，优化都要修改头文件，太不优雅了，加入 `Kconfig` 里直接配置比较好
+Having to edit header files every time we change the model data type or optimization level is cumbersome. Exposing these settings in `Kconfig` is much cleaner:
 
 ![image-20220920114727802](/images/post/2022-09-19-tinymaix-xr806-porting/image-20220920114727802.png)
 
-编写 `Kconfig`
+Write the `Kconfig` rules:
 
 ```
 # Sipeed lib TinyMaix
@@ -657,7 +656,7 @@ config TINYMAIX_TM_TM_OPT1
 endchoice
 ```
 
-头文件里加一下就ok了
+Then map the Kconfig macros in the header file:
 
 ```c
 #if defined(CONFIG_TINYMAIX_TM_ARCH_CPU)

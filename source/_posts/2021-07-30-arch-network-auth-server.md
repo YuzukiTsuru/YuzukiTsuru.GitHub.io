@@ -1,30 +1,30 @@
 ---
-title: 'Arch Linux 修改网络验证服务器与强制禁用网络验证'
+title: 'Arch Linux: Modifying the Network Connectivity Check Server and Disabling Connectivity Checking'
 tags: [Linux]
 date: 2021-07-30 00:00:00
 ---
 
-### 修改网络验证服务器
+### Modifying the Network Connectivity Check Server
 
 ```bash
 nano /etc/NetworkManager/conf.d/20-connectivity.conf
 ```
 
-将网址`uri`替换
+Replace the `uri` URL:
 
 ```bash
 [connectivity]
 uri=http://nmcheck.gnome.org/check_network_status.txt
 ```
 
-### 强制关闭网络验证
+### Force-Disabling Network Connectivity Checking
 
 ```bash
 [connectivity]
 enabled=false
 ```
 
-### Refer
+### References
 
 - https://wiki.archlinux.org/title/NetworkManager#Checking_connectivity
 

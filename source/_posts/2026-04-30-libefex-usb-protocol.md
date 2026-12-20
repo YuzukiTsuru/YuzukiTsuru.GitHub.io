@@ -1,19 +1,19 @@
 ---
-title: libefex USB 通信协议：帧结构与事务流程
+title: 'libefex USB Communication Protocol: Frame Structure and Transaction Flow'
 tags: [Embedded, Allwinner, USB, C, libefex]
 date: 2026-04-30 00:00:00
 permalink: /posts/libefex-usb-protocol/
 ---
 
-本文分析 libefex 底层 USB 协议层的数据帧格式、命令编码体系及事务收发实现。libefex 与全志芯片之间的全部通信均构建于 USB 批量传输（Bulk Transfer）之上，协议层（`src/efex-usb.c` 与 `includes/efex-protocol.h`）定义了基于 `AWUC`/`AWUS` 魔数的请求-数据-状态三阶段事务模型，为上层 FEL 内存操作与 FES 闪存烧录提供可靠的字节流封装。
+This article analyzes the frame formats, command encoding scheme, and transaction implementation of the low-level USB protocol layer in libefex. All communication between libefex and Allwinner SoCs is built on USB Bulk Transfers. The protocol layer (`src/efex-usb.c` and `includes/efex-protocol.h`) defines a three-phase request-data-status transaction model anchored by the `AWUC` and `AWUS` magic numbers, providing a reliable byte-stream encapsulation for upper-layer FEL memory operations and FES flash programming.
 
-## 1. 协议数据帧结构
+## 1. Protocol Data Frame Structures
 
-协议层使用紧缩对齐结构体（`EFEX_PACKED`）精确映射字节流，确保跨编译器与跨平台下不存在结构体填充字节差异。
+The protocol layer uses packed structures (`EFEX_PACKED`) to map directly onto wire bytes, eliminating compiler- and platform-dependent padding discrepancies.
 
-### 1.1 USB 传输请求头与状态响应包
+### 1.1 USB Transfer Request Header and Status Response Packet
 
-每次通用 USB 读写事务均以 `sunxi_usb_request_t`（`includes/efex-protocol.h:115-127`）起始，携带 4 字节魔数 `"AWUC"`（Allwinner USB Command）、事务标签、数据长度及 16 字节嵌入式命令包；事务结束时由设备返回 `sunxi_usb_response_t`（`includes/efex-protocol.h:130-141`），携带 `"AWUS"`（Allwinner USB Status）魔数、匹配标签、未传输剩余字节数及状态码：
+Each generic USB read/write transaction starts with `sunxi_usb_request_t` (`includes/efex-protocol.h:115-127`), carrying the 4-byte magic `"AWUC"` (Allwinner USB Command), a transaction tag, a data length, and a 16-byte embedded command packet. Upon completion, the device returns `sunxi_usb_response_t` (`includes/efex-protocol.h:130-141`), containing the `"AWUS"` (Allwinner USB Status) magic, a matching tag, the residual byte count, and a status code:
 
 ```c
 EFEX_PACKED_BEGIN
@@ -22,12 +22,12 @@ struct sunxi_usb_request_t {
         char magic[4];           // "AWUC" (Allwinner USB Command)
         uint32_t magics;
     };
-    uint32_t tab;                // 标签/序列号
-    uint32_t data_length;        // 数据长度
-    uint16_t resvered1;          // 保留字段
-    uint8_t resvered2;           // 保留字段
-    uint8_t cmd_length;          // 命令长度
-    uint8_t cmd_package[16];     // 命令包
+    uint32_t tab;                // Tag / sequence number
+    uint32_t data_length;        // Data length
+    uint16_t resvered1;          // Reserved
+    uint8_t resvered2;           // Reserved
+    uint8_t cmd_length;          // Command length
+    uint8_t cmd_package[16];     // Command packet
 } EFEX_PACKED;
 EFEX_PACKED_END
 
@@ -37,44 +37,44 @@ struct sunxi_usb_response_t {
         char magic[4];           // "AWUS" (Allwinner USB Status)
         uint32_t magics;
     };
-    uint32_t tag;                // 标签 (与请求匹配)
-    uint32_t residue;            // 剩余数据
-    uint8_t status;              // 操作状态码
+    uint32_t tag;                // Tag (matches request)
+    uint32_t residue;            // Residual data
+    uint8_t status;              // Operation status code
 } EFEX_PACKED;
 EFEX_PACKED_END
 ```
 
-### 1.2 EFEX 命令包与 FES 传输包
+### 1.2 EFEX Command Packet and FES Transfer Packet
 
-上层 FEL 命令载荷采用 16 字节的 `sunxi_efex_request_t`（`includes/efex-protocol.h:143-151`），编码命令号、标签、32 位目标地址、长度与标志位；FES 模式事务则采用 20 字节的 `sunxi_fes_xfer_t`（`includes/efex-protocol.h:214-224`），在结构体内部直接携带 12 字节参数缓冲区与 `AWUC` 魔数：
+Upper-layer FEL command payloads use the 16-byte `sunxi_efex_request_t` (`includes/efex-protocol.h:143-151`), which encodes the command ID, tag, 32-bit target address, length, and flags. FES-mode transactions use the 20-byte `sunxi_fes_xfer_t` (`includes/efex-protocol.h:214-224`), carrying a 12-byte parameter buffer alongside the `AWUC` magic inside the structure itself:
 
 ```c
 EFEX_PACKED_BEGIN
 struct sunxi_efex_request_t {
-    uint16_t cmd;       // 命令类型
-    uint16_t tag;       // 标签
-    uint32_t address;   // 内存地址
-    uint32_t len;       // 数据长度
-    uint32_t flags;     // 标志位
+    uint16_t cmd;       // Command type
+    uint16_t tag;       // Tag
+    uint32_t address;   // Memory address
+    uint32_t len;       // Data length
+    uint32_t flags;     // Flags
 } EFEX_PACKED;
 EFEX_PACKED_END
 
 EFEX_PACKED_BEGIN
 struct sunxi_fes_xfer_t {
-    uint16_t cmd;       // 命令类型
-    uint16_t tag;       // 标签
-    char buf[12];       // 参数缓冲区
+    uint16_t cmd;       // Command type
+    uint16_t tag;       // Tag
+    char buf[12];       // Parameter buffer
     union {
-        char magic[4];  // 魔数
+        char magic[4];  // Magic number
         uint32_t magics;
     };
 } EFEX_PACKED;
 EFEX_PACKED_END
 ```
 
-## 2. 命令码定义
+## 2. Command Code Definitions
 
-EFEX 协议命令码（`includes/efex-protocol.h:62-95`）按高字节空间划分为公共握手命令（`0x00xx`）、FEL 内存操作命令（`0x01xx`）与 FES 闪存烧录命令（`0x02xx`）三类：
+EFEX protocol command codes (`includes/efex-protocol.h:62-95`) are partitioned by their high byte into common handshake commands (`0x00xx`), FEL memory operation commands (`0x01xx`), and FES flash programming commands (`0x02xx`):
 
 ```c
 enum sunxi_efex_cmd_t {
@@ -106,29 +106,29 @@ enum sunxi_efex_cmd_t {
 };
 ```
 
-此外，`includes/efex-protocol.h:227` 定义单次协议数据块上限为 64 KB（`#define EFEX_CODE_MAX_SIZE (64 * 1024)`），超出该长度的读写操作由上层 FEL/FES 模块负责分块。
+In addition, `includes/efex-protocol.h:227` caps each protocol data block at 64 KB (`#define EFEX_CODE_MAX_SIZE (64 * 1024)`). Reads and writes exceeding this limit are chunked by the upper-layer FEL/FES modules.
 
-## 3. 事务收发机制实现
+## 3. Transaction Mechanism Implementation
 
-### 3.1 通用读写事务流程
+### 3.1 Generic Read/Write Transaction Flow
 
-通用 USB 读写事务严格遵循“下发 `AWUC` 请求头 → 批量发送或接收数据载荷 → 读取并校验 `AWUS` 状态包”的三阶段时序，如下图所示。
+Generic USB read and write transactions follow a strict three-phase sequence: issue the `AWUC` request header, bulk-send or bulk-receive the data payload, and read and validate the `AWUS` status packet, as shown below.
 
 ```mermaid
 sequenceDiagram
-    participant Host as 主机
-    participant USB as USB 协议层
-    participant Device as Sunxi 设备
+    participant Host as Host
+    participant USB as USB Protocol Layer
+    participant Device as Sunxi Device
 
-    Host->>USB: 构建 sunxi_usb_request_t (magic="AWUC")
-    USB->>Device: Bulk OUT Transfer (请求包)
-    USB->>Device: Bulk OUT/IN Transfer (数据载荷)
-    Device-->>USB: Bulk IN Transfer (响应包 magic="AWUS")
-    USB->>USB: 校验魔数与 status
-    USB-->>Host: 返回执行状态
+    Host->>USB: Build sunxi_usb_request_t (magic="AWUC")
+    USB->>Device: Bulk OUT Transfer (Request Packet)
+    USB->>Device: Bulk OUT/IN Transfer (Data Payload)
+    Device-->>USB: Bulk IN Transfer (Response Packet magic="AWUS")
+    USB->>USB: Verify magic and status
+    USB-->>Host: Return execution status
 ```
 
-请求发送、响应校验及通用读写接口（`src/efex-usb.c:14-97`）实现如下：
+Request transmission, response validation, and generic read/write interfaces (`src/efex-usb.c:14-97`) are implemented as follows:
 
 ```c
 int sunxi_send_usb_request(const struct sunxi_efex_ctx_t *ctx,
@@ -191,9 +191,9 @@ int sunxi_usb_read(const struct sunxi_efex_ctx_t *ctx,
 }
 ```
 
-### 3.2 FES 专用事务函数
+### 3.2 FES-Specific Transaction Function
 
-`sunxi_usb_fes_xfer`（`src/efex-usb.c:99-149`）面向 FES 模式封装了统一的命令-数据-状态交互：首先校验设备模式为 `DEVICE_MODE_SRV`，随后将最长 12 字节的命令参数拷入 `sunxi_fes_xfer_t.buf` 并通过 Bulk OUT 发送；依据方向枚举 `type`（`FES_XFER_SEND`、`FES_XFER_RECV` 或 `FES_XFER_NONE`）执行可选的数据阶段传输；最终调用 `sunxi_read_usb_response` 确认事务完成：
+`sunxi_usb_fes_xfer` (`src/efex-usb.c:99-149`) encapsulates unified command-data-status interaction for FES mode. It first verifies that the device mode is `DEVICE_MODE_SRV`, then copies up to 12 bytes of command parameters into `sunxi_fes_xfer_t.buf` and sends it via Bulk OUT. Depending on the direction enum `type` (`FES_XFER_SEND`, `FES_XFER_RECV`, or `FES_XFER_NONE`), it performs an optional data-stage transfer, and finally calls `sunxi_read_usb_response` to confirm transaction completion:
 
 ```c
 int sunxi_usb_fes_xfer(const struct sunxi_efex_ctx_t *ctx,
@@ -234,6 +234,6 @@ int sunxi_usb_fes_xfer(const struct sunxi_efex_ctx_t *ctx,
 }
 ```
 
-## 4. 与底层后端的衔接
+## 4. Integration with Underlying Backends
 
-上述协议原语仅调用 `usb_layer.c` 暴露的 `sunxi_usb_bulk_send` 与 `sunxi_usb_bulk_recv`，从而与 `libusb_bulk_transfer`（libusb 后端）及 `WinUsb_WritePipe`/`WinUsb_ReadPipe`（WinUSB 后端）完全解耦，保证协议逻辑在全部受支持操作系统上保持一致。
+These protocol primitives only invoke `sunxi_usb_bulk_send` and `sunxi_usb_bulk_recv` exposed by `usb_layer.c`. As a result, the protocol logic remains completely decoupled from `libusb_bulk_transfer` (the libusb backend) and `WinUsb_WritePipe`/`WinUsb_ReadPipe` (the WinUSB backend), ensuring consistent behavior across all supported operating systems.

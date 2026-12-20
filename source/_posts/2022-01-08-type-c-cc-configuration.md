@@ -1,165 +1,165 @@
 ---
-title: 'Type C 的 CC 到底该怎么C'
+title: 'How to Configure USB Type-C CC Pins'
 tags: [Hardware, USB]
 mathjax: true
 date: 2022-01-08 00:00:00
 ---
 
-人生苦短，我用Type C。
+Life is short; use Type-C.
 
-USB Type-C是在2013年底公布，2014年开始有量产产品推出，经过多年的发展，如今已经成为了主流的USB接口。
+Announced in late 2013 and entering mass production in 2014, USB Type-C has evolved over the years into the mainstream USB connector.
 
-其双向正反插与较小的8.3×2.5mm接口，大电流高速度的特点。现在许多设备都在使用。
+With reversible orientation, a compact 8.3 × 2.5 mm footprint, high current delivery, and high-speed data transfer, it is now widely adopted across modern devices.
 
-## USB TYPE-C 24Pin 母头定义
+## USB Type-C 24-Pin Receptacle Pinout
 
-![TYPE-C母头](/images/post/2022-01-08-type-c-cc-configuration/20210508230603660879.png)
+![Type-C Receptacle](/images/post/2022-01-08-type-c-cc-configuration/20210508230603660879.png)
 
-## USB TYPE-C 24Pin 公头定义
+## USB Type-C 24-Pin Plug Pinout
 
-![TYPE-C公头](/images/post/2022-01-08-type-c-cc-configuration/20210508230654145762.png)
+![Type-C Plug](/images/post/2022-01-08-type-c-cc-configuration/20210508230654145762.png)
 
-当然，如果设备只需要充电或者只采用USB2.0传输速率，也有多种接口可选。目前可以买到的Type C其区别如下：
+Of course, if a device only needs power or operates at USB 2.0 speeds, simpler connector variants are available. The differences among commonly available Type-C receptacles are summarized below:
 
-| 名称 | 2Pin   | 6Pin     | 8Pin       | 10Pin  | 12Pin  | 14Pin  | 16Pin  | 24Pin |
-| ---- | ------ | -------- | ---------- | ------ | ------ | ------ | ------ | ----- |
-| GND  | ✅     | ✅       | ✅         | ✅     | ✅     | ✅     | ✅     | ✅    |
-| VBUS | ✅     | ✅       | ✅         | ✅     | ✅     | ✅     | ✅     | ✅    |
-| TX1+ |        |          |            |        |        |        |        | ✅    |
-| TX1- |        |          |            |        |        |        |        | ✅    |
-| CC1  |        | ✅       | ✅         | ✅     | ✅     | ✅     | ✅     | ✅    |
-| D1+  |        |          |            | ✅     | ✅     | ✅     | ✅     | ✅    |
-| D1-  |        |          |            | ✅     | ✅     | ✅     | ✅     | ✅    |
-| SBU1 |        |          | ✅         |        | ✅     | ✅     | ✅     | ✅    |
-| RX2- |        |          |            |        |        |        |        | ✅    |
-| RX2+ |        |          |            |        |        |        |        | ✅    |
-| TX2+ |        |          |            |        |        |        |        | ✅    |
-| TX2- |        |          |            |        |        |        |        | ✅    |
-| CC2  |        | ✅       |            | ✅     | ✅     | ✅     | ✅     | ✅    |
-| D2+  |        |          | ✅         | ✅     | ✅     | ✅     | ✅     | ✅    |
-| D2-  |        |          | ✅         | ✅     | ✅     | ✅     | ✅     | ✅    |
-| SBU2 |        |          |            |        | ✅     | ✅     | ✅     | ✅    |
-| RX1- |        |          |            |        |        |        |        | ✅    |
-| RX1+ |        |          |            |        |        |        |        | ✅    |
-| USB  | 仅供电 | 仅CC供电 | 单面USB2.0 | USB2.0 | USB2.0 | USB2.0 | USB2.0 | USB 4 |
+| Pin  | 2-Pin      | 6-Pin         | 8-Pin               | 10-Pin  | 12-Pin  | 14-Pin  | 16-Pin  | 24-Pin |
+| ---- | ---------- | ------------- | ------------------- | ------- | ------- | ------- | ------- | ------ |
+| GND  | ✅         | ✅            | ✅                  | ✅      | ✅      | ✅      | ✅      | ✅     |
+| VBUS | ✅         | ✅            | ✅                  | ✅      | ✅      | ✅      | ✅      | ✅     |
+| TX1+ |            |               |                     |         |         |         |         | ✅     |
+| TX1- |            |               |                     |         |         |         |         | ✅     |
+| CC1  |            | ✅            | ✅                  | ✅      | ✅      | ✅      | ✅      | ✅     |
+| D1+  |            |               |                     | ✅      | ✅      | ✅      | ✅      | ✅     |
+| D1-  |            |               |                     | ✅      | ✅      | ✅      | ✅      | ✅     |
+| SBU1 |            |               | ✅                  |         | ✅      | ✅      | ✅      | ✅     |
+| RX2- |            |               |                     |         |         |         |         | ✅     |
+| RX2+ |            |               |                     |         |         |         |         | ✅     |
+| TX2+ |            |               |                     |         |         |         |         | ✅     |
+| TX2- |            |               |                     |         |         |         |         | ✅     |
+| CC2  |            | ✅            |                     | ✅      | ✅      | ✅      | ✅      | ✅     |
+| D2+  |            |               | ✅                  | ✅      | ✅      | ✅      | ✅      | ✅     |
+| D2-  |            |               | ✅                  | ✅      | ✅      | ✅      | ✅      | ✅     |
+| SBU2 |            |               |                     |         | ✅      | ✅      | ✅      | ✅     |
+| RX1- |            |               |                     |         |         |         |         | ✅     |
+| RX1+ |            |               |                     |         |         |         |         | ✅     |
+| USB  | Power only | CC power only | Single-side USB 2.0 | USB 2.0 | USB 2.0 | USB 2.0 | USB 2.0 | USB 4  |
 
-# Type C CC：配置通道
+# Type-C CC: Configuration Channel
 
-Type C 这么好，画了板子新鲜出炉，发现USB A 转 C的线正常工作，USB C 转 C的线完全不工作。这是CC配置的问题。Type C 接口可以看到有一堆比较奇怪的引脚，其中CC的意思是 Configuration Channel 配置通道。其主要作用为传输PD数据，判断UFP设备类型。
+When a freshly fabricated Type-C board works fine with a USB-A to USB-C cable but fails completely with a USB-C to USB-C cable, the cause is almost always CC configuration. On a Type-C connector, there is a pair of less familiar pins labeled `CC`, which stands for Configuration Channel. Their primary functions are carrying USB PD communication and identifying the attached UFP device type.
 
-## 为了供电
+## For Power Delivery
 
-总所周知，USB是主从模式，有一个主机就有一个从机。例如电脑是主机，U盘是从机。我们定义下行端口（Downstream Facing Port，DFP）为DFP端，为从机供电；上行端口（Upstream Facing Port，UFP）为UFP端。在DFP的CC Pin会有上拉电阻Rp，在UFP有下拉电阻Rd。在DFP与UFP未连接之前，DFP的VBUS是没有输出的。当DFP与UFP连接后，CC Pin相接，DFP的CC Pin侦测到UFP的下拉电阻 Rd，表示接到UFP，DFP便打开VBUS的FET开关，输出VBUS电源给UFP。
+USB follows a host/device architecture with one host and one peripheral (for example, a PC as host and a USB flash drive as device). We define the Downstream Facing Port (DFP) as the source side that supplies power, and the Upstream Facing Port (UFP) as the sink side. The DFP places pull-up resistors `Rp` on its CC pins, while the UFP places pull-down resistors `Rd` on its CC pins. Before a DFP and UFP are connected, VBUS on the DFP has no output. Once connected, the CC line completes the circuit, the DFP detects the UFP's `Rd` pull-down resistor, and the DFP enables its VBUS FET switch to supply VBUS power to the UFP.
 
 ![20210512152120246798](/images/post/2022-01-08-type-c-cc-configuration/20210512152120246798.png)
 
-那为什么需要两根CC线而不是一根，主要是因为Type C支持正反插，不会自动翻转线序，CC1用来检测正插，CC2用来检测反插。
+Two CC lines are required rather than one because Type-C supports reversible insertion without mechanically flipping wire order: `CC1` detects normal orientation and `CC2` detects flipped orientation.
 
-## 还能配置设备类型
+## Device Type Identification
 
-由于CC有两根，而且CC可以设置为不同的电平，所以CC也被用作识别UFP设备的功能。如下表。
+Because there are two CC pins that can present different termination states, CC is also used to identify UFP capabilities, as shown below:
 
-| CC1  | CC2  | 状态                  |
-| ---- | ---- | --------------------- |
-| 开路 | 开路 | 未连接设备            |
-| 下拉 | 开路 | 连接设备，进行供电    |
-| 开路 | 下拉 | 连接设备，进行供电    |
-| 开路 | 上拉 | 只充电，不访问UFP数据 |
-| 上拉 | 开路 | 只充电，不访问UFP数据 |
-| 上拉 | 下拉 | 充电，并访问UFP数据   |
-| 下拉 | 上拉 | 充电，并访问UFP数据   |
-| 下拉 | 下拉 | 测试模式（DAM）       |
-| 上拉 | 上拉 | 音频设备连接          |
+| CC1       | CC2       | State                             |
+| --------- | --------- | --------------------------------- |
+| Open      | Open      | No device connected               |
+| Pull-down | Open      | Device connected, power supplied  |
+| Open      | Pull-down | Device connected, power supplied  |
+| Open      | Pull-up   | Charging only, no UFP data access |
+| Pull-up   | Open      | Charging only, no UFP data access |
+| Pull-up   | Pull-down | Charging with UFP data access     |
+| Pull-down | Pull-up   | Charging with UFP data access     |
+| Pull-down | Pull-down | Debug Accessory Mode (DAM)        |
+| Pull-up   | Pull-up   | Audio accessory connected         |
 
-## 还有检测正反插
+## Orientation Detection
 
-由于Type C是支持正反插，CC Pin被用来侦测正反插，从DFP的角度来看，当CC1接到下拉电阻就是正插，如果是CC2接到下拉电阻就是反插。在侦测完正反插后，就会输出相对应的USB信号，例如CC1对应的是TX1与RX1。下图的右边整合了MUX，由于USB 3.1的传输速率高达10 Gbps，为了避免PCB的走线出现分支，所以正反插进来的信号会由MUX来切换，正插时，切换到RX1&TX1，反插时，切换到RX2&TX2。
+Since Type-C is reversible, CC pins detect plug orientation. From the DFP's perspective, a pull-down on `CC1` indicates normal orientation, whereas a pull-down on `CC2` indicates flipped orientation. Once orientation is detected, the corresponding high-speed USB lanes are routed—for instance, `CC1` corresponds to `TX1` and `RX1`. As shown on the right side of the diagram below, a MUX is integrated so that 10 Gbps USB 3.1 signals do not split into PCB trace stubs: in normal orientation, the MUX selects `RX1` & `TX1`, and in flipped orientation, it switches to `RX2` & `TX2`.
 
 ![20210512152325326856](/images/post/2022-01-08-type-c-cc-configuration/20210512152325326856.png)
 
-## OTG去哪里了？
+## Where Did OTG Go?
 
-USB 2.0 On-The-Go（OTG）主要应用在可携式装置，例如手机或平板上，可做为USBDFP或USB周边装置使用。所有USB 2.0 OTG产品都必须使用Micro-A/B插座，不能使用Type C插座。Micro-A/B插座提供了一个OTG专用的引脚：ID脚，用于分辨OTG设备模式。
+USB 2.0 On-The-Go (OTG) is commonly used in portable devices such as smartphones and tablets, allowing them to act as either a USB DFP (host) or a USB peripheral. Legacy USB 2.0 OTG products use a Micro-A/B receptacle rather than Type-C, relying on a dedicated `ID` pin to determine the OTG role.
 
-那我们先来说说USB 2.0 OTG，如果ID脚位接地，OTG产品可做为USBDFP使用，并为所连接的USB周边设备提供电力。反之，OTG装置则将做为USB周边设备使用。表显示插座与插头的脚位输出。插头的ID脚位有接地或未连接两种模式，以供选择DFP或周边设备功能。
+In USB 2.0 OTG, if the `ID` pin is grounded, the OTG device operates as a USB host (DFP) and supplies power to the attached peripheral; otherwise, it acts as a USB peripheral. The plug's `ID` pin is either grounded or left floating to select host or peripheral operation.
 
-但是在USB Type C插座中，明显消失的是之前Type-A和Type-B接头的ID引脚。在Type-C中，使用CC引脚这种不同的处理方式来决定设备是作为DFP，还是作为外设。CC引脚所执行的功能与ID引脚之前执行的功能一样；这就是USB Type C的DRP（Dual Role Port）。
+In the USB Type-C receptacle, however, the `ID` pin from Type-A/Type-B/Micro-AB connectors is gone. Instead, Type-C uses the CC pins to negotiate whether a port acts as a DFP or a peripheral. This role-swapping capability is known as a Dual Role Port (DRP) in USB Type-C.
 
-DRP使USB可以做为DFP也可以做为UFP，可以供电，也可以受电。当DPR接到UFP装置，DRP会转换为DFP模式。当DRP接到DFP装置，DRP会转换为UFP模式。当两个DRP装置接在一起，两个装置会随机握手，一方为DFP，一方为UFP。这时候就需要软件定义或者专用芯片进行通讯协商了。
+A DRP can act as either a DFP or a UFP, sourcing or sinking power. When a DRP connects to a UFP device, the DRP transitions to DFP mode; when connected to a DFP, it transitions to UFP mode. When two DRP devices are connected together, they perform role negotiation so that one becomes the DFP and the other becomes the UFP, coordinated via software or a dedicated controller IC.
 
-## 精准供电
+## Current and Power Advertisement
 
-USB IF 定义了一个表格，描述了不同接口的供电能力，如下表。
+The USB-IF defines the power capabilities of different USB interfaces in the table below:
 
-| 模式              | 最大电压 | 最大电流 | 备注           |
-| ----------------- | -------- | -------- | -------------- |
-| USB 2.0           | 5V       | 500ma    |                |
-| USB 3.1           | 5V       | 900ma    |                |
-| USB BC 1.2        | 5V       | 1.5A     | 老款手机充电用 |
-| USB Type C @ 1.5A | 5V       | 1.5A     |                |
-| USB Type C @ 3A   | 5V       | 3A       |                |
-| USB PD            | 48V      | 5A       | 需要芯片握手   |
+| Mode              | Max Voltage | Max Current | Notes                            |
+| ----------------- | ----------- | ----------- | -------------------------------- |
+| USB 2.0           | 5V          | 500mA       |                                  |
+| USB 3.1           | 5V          | 900mA       |                                  |
+| USB BC 1.2        | 5V          | 1.5A        | Used for legacy phone charging   |
+| USB Type-C @ 1.5A | 5V          | 1.5A        |                                  |
+| USB Type-C @ 3A   | 5V          | 3A          |                                  |
+| USB PD            | 48V         | 5A          | Requires controller IC handshake |
 
-其中USB 2.0，USB3.1，USB BC1.2是先前USB协会定义的标准，可以跟Type C兼容。USB Type C 1.5A与3A是Type C专用的，需要有CC Pin来做侦测。USB PD的功能还需要有USB PD专用芯片来完成协议握手。而握手信号是载在两端连接的CC Pin上。
+USB 2.0, USB 3.1, and USB BC 1.2 are legacy USB-IF standards that remain compatible with Type-C. Type-C 1.5A and 3A modes are specific to Type-C and require CC pin detection. USB PD additionally requires a dedicated USB PD controller IC to perform protocol handshaking over the connected CC line.
 
-Type C如何去决定要执行那个模式呢？这也需要靠CC Pin。先前提到DFP会有上拉电阻Rp，UFP会有下拉电阻Rd，当DFP与UFP相接，CC Pin上就会有分压，Rd是固定5.1k，而Rp就会依照DFP的类别，而有不一样的阻值。有一些UFP会检测 CC Pin上的分压来知道DFP的VBUS种类。另外DFP也用不同大小的定电流源来供给CC Pin，当电流流到Rd，同样可以产生电压，让UFP知道DFP的VBUS模式
+How does Type-C determine which power mode to use? Again, through the CC pins. As noted earlier, the DFP has a pull-up resistor `Rp` and the UFP has a pull-down resistor `Rd`. When connected, they form a voltage divider on the CC pin: `Rd` is fixed at 5.1 kΩ, while `Rp` takes different resistance values depending on the DFP's current capability. Some UFPs measure the voltage on the CC pin to determine the DFP's VBUS capability. Alternatively, the DFP can drive a specific constant-current source onto the CC pin; flowing through `Rd`, it produces a voltage that likewise informs the UFP of the available VBUS current.
 
 ![20210512152419799503](/images/post/2022-01-08-type-c-cc-configuration/20210512152419799503.png)
 
-Type C 规范定义了DFP在不同模式下，在CC Pin要供多大的电流或是要用多大的上拉电阻Rp的阻值。
+The Type-C specification defines the exact constant-current source values or `Rp` pull-up resistor values a DFP must present on the CC pin for each advertisement mode:
 
 ![20210512152438504686](/images/post/2022-01-08-type-c-cc-configuration/20210512152438504686.png)
 
-## 除了供电呢
+## Beyond Power Delivery
 
-### 来点PCIe
+### PCIe Tunneling
 
-USB PD提供了的VDM（Vendor defined message）功能，可以让主机与从机认到对方的ID，而进到 Alternate mode。VDM也是透过CC Pin来传输的。下面为一个扩展坞例子，主机（System）认到扩展坞（Dock）装置，知道扩展坞有PCIe装置，于是主机利用Type C的SBU1/SBU2、Tx2/Rx2来传输PCIe信号。
+USB PD supports Vendor Defined Messages (VDMs), enabling the host and device to identify each other and enter Alternate Mode. VDMs are also transmitted over the CC pin. In the docking-station example below, once the host (System) detects that the dock contains a PCIe device, it repurposes the Type-C `SBU1`/`SBU2` and `TX2`/`RX2` lines to carry PCIe signals.
 
 ![20210512152544309187](/images/post/2022-01-08-type-c-cc-configuration/20210512152544309187.png)
 
-### 插个耳机
+### Audio Accessories
 
-及其先进的3.5mm插孔很少见，于是有线耳机使用Type C传输音频。只要CC1和CC2都上拉，系统就会认到这是一个耳机，然后让DP/DN输出耳机的左右声道。SBU1/SBU2用来作MIC/AGND。
+With 3.5 mm jacks increasingly omitted from modern devices, wired headphones often use Type-C for audio. When both `CC1` and `CC2` are pulled up, the system recognizes an audio accessory and routes the left and right audio channels onto `DP`/`DN`, while `SBU1`/`SBU2` serve as `MIC`/`AGND`.
 
 ![20210512152602807967](/images/post/2022-01-08-type-c-cc-configuration/20210512152602807967.png)
 
-CC还有很多作用，不过因为成本因素，用的芯片方案不同什么的，可能你的Type C设备并没有输出PCIe，输出音频的功能（主要是给的不够多）
+CC supports many other features as well, though due to BOM cost and controller selection, not every Type-C port implements Alternate Modes such as PCIe or analog audio.
 
-# 绘制Type C相关电路
+# Designing Type-C Schematics and PCBs
 
-### 我只是替代USB 2.0 Micro B接口
+### Replacing a USB 2.0 Micro-B Port
 
-#### 14Pin
+#### 14-Pin
 
-那很简单，无脑两个CC接一个5.1k电阻下拉就行了。SBU空着不用。
+This is straightforward: simply pull each CC pin down to ground through an individual 5.1 kΩ resistor, and leave `SBU` unconnected.
 
 ![image-20220108232930232](/images/post/2022-01-08-type-c-cc-configuration/image-20220108232930232.png)
 
-白线画的是CC下拉电阻。
+The white outline highlights the CC pull-down resistors.
 
 ![image-20220108233958514](/images/post/2022-01-08-type-c-cc-configuration/image-20220108233958514.png)
 
-#### 16Pin
+#### 16-Pin
 
-16Pin 也是一样的
+The 16-pin variant follows the exact same approach:
 
 ![image-20220108233113752](/images/post/2022-01-08-type-c-cc-configuration/image-20220108233113752.png)
 
-沉板只要这样画就可以了，白圈圈住的是CC下拉电阻
+For a mid-mount (sink-plate) receptacle, route it as shown below; the white circles mark the CC pull-down resistors.
 
 ![image-20220108233821630](/images/post/2022-01-08-type-c-cc-configuration/image-20220108233821630.png)
 
-24Pin 也是一样的（真的这么富有吗
+The 24-pin receptacle works the same way (if your BOM budget allows it):
 
 ![image-20220108233356844](/images/post/2022-01-08-type-c-cc-configuration/image-20220108233356844.png)
 
-### 替代那个丑爆了的USB 3.0 Micro B
+### Replacing USB 3.0 Micro-B
 
-那就麻烦了，Type C需要专用芯片来支持正反插，例如这里用的VL160
+That requires more work: Type-C needs a dedicated MUX/CC controller IC to support reversible SuperSpeed orientation, such as the `VL160` shown here.
 
 ![image-20220108233533535](/images/post/2022-01-08-type-c-cc-configuration/image-20220108233533535.png)
 
-USB3.0高速布线就需要多研究研究了，这里给一个参考
+USB 3.0 high-speed differential routing requires careful layout; here is a reference design:
 
 ![image-20220108234232981](/images/post/2022-01-08-type-c-cc-configuration/image-20220108234232981.png)

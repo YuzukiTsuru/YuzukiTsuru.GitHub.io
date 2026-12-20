@@ -1,19 +1,19 @@
 ---
-title: JUCE 使用内部字库显示中文等字体
+title: Using Embedded Fonts in JUCE to Render Chinese and Other Scripts
 tags: [C++, JUCE]
 date: 2019-09-18 00:00:00
 ---
 
-1.将字体文件放入项目内
+1. Add the font file to your project.
 
-2.在项目的`initialise`中加入
+2. Add the following to your project's `initialise` method:
 
 ```cpp
 Typeface::Ptr getTypefaceForFont(const Font &f);
 LookAndFeel::setDefaultLookAndFeel(&customLookAndFeel);
 ```
 
-EG:
+Example:
 
 ```cpp
 void initialise (const String& commandLine) override
@@ -25,7 +25,7 @@ void initialise (const String& commandLine) override
 }
 ```
 
-然后在Main文件中的私有类加入
+Next, add the following class as a private member in your `Main` file:
 
 ```cpp
 class CustomFontLookAndFeel : public LookAndFeel_V4 {
@@ -45,4 +45,4 @@ class CustomFontLookAndFeel : public LookAndFeel_V4 {
 } customLookAndFeel;
 ```
 
-其中`SiHei_otf`是字体文件文件名称
+Here, `SiHei_otf` is the name of the embedded font file resource.

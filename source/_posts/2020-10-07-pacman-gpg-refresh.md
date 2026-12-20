@@ -1,5 +1,5 @@
 ---
-title: Pacman gpg 刷新
+title: Refreshing Pacman GPG Keys
 tags: [Linux, DevOps]
 date: 2020-10-07 00:00:00
 ---

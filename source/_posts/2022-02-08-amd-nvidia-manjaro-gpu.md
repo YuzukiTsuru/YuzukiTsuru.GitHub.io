@@ -1,16 +1,16 @@
 ---
-title: 'AMD + Nvidia 在 Manjaro 上配置显卡使得可以在独显模式下使用？'
+title: 'Configuring AMD + Nvidia Graphics on Manjaro for Discrete GPU Mode'
 tags: [Linux, Hardware]
 date: 2022-02-08 00:00:00
 ---
 
-安装 `optimus-manager`
+Install `optimus-manager`:
 
 ```
 yay -S optimus-manager
 ```
 
-按照官方教程修改配置文件文件
+Modify the configuration files according to the official guide:
 
 [Askannz/optimus-manager](https://github.com/Askannz/optimus-manager)
 
@@ -25,13 +25,13 @@ yay -S optimus-manager
 >
 > Manjaro ships with a default configuration for SDDM (the default login manager for KDE) which overrides some keys needed by optimus-manager. To use optimus-manager, you need to edit the file /etc/sddm.conf and simply put a # before the line starting with DisplayCommandand the one starting with DisplayStopCommand.
 
-增加自定义配置文件
+Create a custom configuration file:
 
 ```
 nano /etc/optimus-manager/optimus-manager.conf
 ```
 
-添加以下内容
+Add the following content:
 
 ```
 [amd]
@@ -66,27 +66,27 @@ startup_mode=nvidia
 switching=none
 ```
 
-然后编辑
+Next, edit:
 
 ```
 nano /etc/default/grub
 ```
 
-在`GRUB_CMDLINE_LINUX_DEFAULT`增加以下内容（...表示其他配置）
+Append the following parameter to `GRUB_CMDLINE_LINUX_DEFAULT` (`...` represents existing options):
 
 `GRUB_CMDLINE_LINUX_DEFAULT="... nvidia-drm.modeset=1"`
 
-然后运行命令
+Then run:
 
 ```
 grub-mkconfig
 update-grub
 ```
 
-注意，启用外接显示器后若KDE无法使用桌面动画。建议安装
+Note: If KDE desktop animations stop working after enabling an external monitor, consider installing:
 
 ```
 yay -S optimus-manager-qt
 ```
 
-快速修改主要使用的显卡
+This allows quick switching of the primary GPU.

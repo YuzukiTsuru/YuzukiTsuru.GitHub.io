@@ -1,165 +1,165 @@
 ---
-title: 'RISC-V 基础体系架构'
+title: 'RISC-V Basic Architecture'
 tags: [RISC-V]
 date: 2026-04-19 00:00:00
 ---
 
-本文整理 RISC-V 体系结构的基础知识，涵盖指令集组成、通用寄存器与函数调用约定、特权级与异常中断机制、CSR 寄存器、PLIC/CLINT 中断控制器、Cache 维护（以 Andes A27L2 为例）、机器定时器以及编译工具链命名。文中的代码流程以 Linux 内核、OpenSBI 与 U-Boot 的实现为参照。
+This article summarizes the foundational concepts of the RISC-V architecture, covering instruction set composition, general-purpose registers and calling conventions, privilege levels and exception/interrupt handling, Control and Status Registers (CSRs), PLIC/CLINT interrupt controllers, cache maintenance (using Andes A27L2 as an example), the machine timer, and toolchain naming conventions. Code flows referenced throughout are based on implementations in the Linux kernel, OpenSBI, and U-Boot.
 
-## 1. 架构概述、寄存器、调用约定与栈
+## 1. Architecture Overview, Registers, Calling Convention, and Stack
 
-### 1.1 架构介绍
+### 1.1 Architecture Introduction
 
-#### 1.1.1 RISC-V由来
+#### 1.1.1 Origins of RISC-V
 
-RISC（Reduced Instruction Set Computer，精简指令集计算机）通过减少指令数量与复杂度来提高执行效率。RISC-V 由加州大学伯克利分校提出，是一种开源指令集架构，其特点如下：
+RISC (Reduced Instruction Set Computer) improves execution efficiency by reducing the number and complexity of instructions. Proposed by the University of California, Berkeley, RISC-V is an open-source instruction set architecture characterized by the following properties:
 
-| 特性     | 说明                    |
-| -------- | ----------------------- |
-| 开放性   | BSD开源协议，无需授权费 |
-| 简洁性   | 指令集精简，易于理解    |
-| 可扩展   | 支持自定义扩展指令      |
-| 商业可用 | 可应用于商业场景        |
+| Feature              | Description                                     |
+| -------------------- | ----------------------------------------------- |
+| Openness             | BSD open-source license; no licensing fees      |
+| Simplicity           | Streamlined instruction set, easy to understand |
+| Extensibility        | Supports custom instruction extensions          |
+| Commercial Viability | Suitable for commercial deployment              |
 
-#### 1.1.2 RISC与CISC对比
+#### 1.1.2 RISC vs. CISC
 
-| 特性       | RISC（精简指令集） | CISC（复杂指令集） |
-| ---------- | ------------------ | ------------------ |
-| 指令数量   | 少，固定长度       | 多，可变长度       |
-| 指令复杂度 | 低，单周期执行     | 高，多周期执行     |
-| 寄存器数量 | 多                 | 少                 |
-| 硬件复杂度 | 低                 | 高                 |
-| 编译器优化 | 容易               | 困难               |
+| Feature                | RISC (Reduced Instruction Set) | CISC (Complex Instruction Set) |
+| ---------------------- | ------------------------------ | ------------------------------ |
+| Instruction Count      | Small, fixed length            | Large, variable length         |
+| Instruction Complexity | Low, single-cycle execution    | High, multi-cycle execution    |
+| Register Count         | Many                           | Few                            |
+| Hardware Complexity    | Low                            | High                           |
+| Compiler Optimization  | Straightforward                | Difficult                      |
 
-#### 1.1.3 RISC-V与ARM对比
+#### 1.1.3 RISC-V vs. ARM
 
-| 特性         | RISC-V             | ARM                  |
-| ------------ | ------------------ | -------------------- |
-| 指令集数量   | 精简               | 丰富                 |
-| 指令集宽度   | 支持128位扩展      | 最高64位（v8-A）     |
-| 指令复杂度   | 汇编简单易懂       | 相对复杂             |
-| 执行效率     | 注重效率和功耗优化 | 注重通用性和兼容性   |
-| 微操作数量   | 一般单微操作       | 不固定，部分多微操作 |
-| 开放程度     | BSD开源，无需授权  | 需授权，闭源         |
-| 功耗性能优化 | 发展阶段，逐步完善 | 已广泛优化           |
+| Feature                        | RISC-V                           | ARM                                     |
+| ------------------------------ | -------------------------------- | --------------------------------------- |
+| Instruction Set Size           | Streamlined                      | Rich                                    |
+| Instruction Set Width          | Supports 128-bit extensions      | Up to 64-bit (v8-A)                     |
+| Instruction Complexity         | Simple, readable assembly        | Relatively complex                      |
+| Execution Efficiency           | Focused on efficiency and power  | Focused on generality and compatibility |
+| Micro-operation Count          | Typically single micro-op        | Variable; some multi-micro-op           |
+| Openness                       | BSD open-source, royalty-free    | Licensed, closed-source                 |
+| Power/Performance Optimization | Evolving, progressively maturing | Broadly optimized                       |
 
-#### 1.1.4 RISC-V指令集模块
+#### 1.1.4 RISC-V Instruction Set Modules
 
-RISC-V 采用模块化 ISA 设计，处理器可按需选择实现的扩展模块；与之相对，传统的增量型 ISA 要求新处理器实现全部历史扩展以保持向后兼容。RISC-V 的指令集模块划分如下：
+RISC-V adopts a modular ISA design, allowing processor implementations to select only the required extension modules. In contrast, traditional incremental ISAs require newer processors to implement all historical extensions to preserve backward compatibility. The RISC-V instruction set modules are partitioned as follows:
 
-| 类别           | 标识 | 说明           |
-| -------------- | ---- | -------------- |
-| 基本整数指令集 | I    | 完整整数指令集 |
-| 精简整数指令集 | E    | 嵌入式场景     |
-| 整数整除指令集 | M    | 乘除运算       |
-| 原子操作指令集 | A    | 原子内存操作   |
-| 单精度浮点     | F    | 32位浮点       |
-| 双精度浮点     | D    | 64位浮点       |
-| 压缩指令集     | C    | 16位压缩指令   |
+| Category                  | Identifier | Description                      |
+| ------------------------- | ---------- | -------------------------------- |
+| Base Integer ISA          | I          | Complete integer instruction set |
+| Embedded Integer ISA      | E          | Embedded scenarios               |
+| Integer Multiply/Divide   | M          | Multiplication and division      |
+| Atomic Operations         | A          | Atomic memory operations         |
+| Single-Precision Floating | F          | 32-bit floating point            |
+| Double-Precision Floating | D          | 64-bit floating point            |
+| Compressed Instructions   | C          | 16-bit compressed instructions   |
 
-例如，`rv64imac` 表示 64 位架构并包含 I、M、A、C 扩展。
+For example, `rv64imac` denotes a 64-bit architecture implementing the I, M, A, and C extensions.
 
-#### 1.1.5 玄铁系列处理器实例
+#### 1.1.5 XuanTie Processor Series Examples
 
-| 系列              | 特点        | 代表型号                 |
-| ----------------- | ----------- | ------------------------ |
-| C系列（高性能）   | 高性能处理  | C906/C907/C908/C910/C920 |
-| E系列（超低能耗） | MCU级低功耗 | E902/E906/E907           |
-| R系列（可靠实时） | 实时增强    | R910                     |
+| Series                        | Characteristics     | Representative Models    |
+| ----------------------------- | ------------------- | ------------------------ |
+| C Series (High Performance)   | High-performance    | C906/C907/C908/C910/C920 |
+| E Series (Ultra-Low Power)    | MCU-level low power | E902/E906/E907           |
+| R Series (Reliable Real-Time) | Real-time enhanced  | R910                     |
 
-### 1.2 寄存器
+### 1.2 Registers
 
-#### 1.2.1 通用寄存器
+#### 1.2.1 General-Purpose Registers
 
-64位架构提供**32个64位通用寄存器**（x0-x31），32位架构为32个32位寄存器。
+A 64-bit architecture provides **32 64-bit general-purpose registers** (`x0`–`x31`), whereas a 32-bit architecture provides 32 32-bit registers.
 
-| 寄存器 | 别名  | 用途                | 备注                            |
-| ------ | ----- | ------------------- | ------------------------------- |
-| x0     | zero  | 固定为0             | 编译器优化用途                  |
-| x1     | ra    | 返回地址            | 保存函数返回地址（类似ARM的LR） |
-| x2     | sp    | 栈指针              | 指向栈顶地址                    |
-| x3     | gp    | 全局指针            | 编译器优化，指向全局数据区      |
-| x4     | tp    | 线程指针            | 存放task_struct指针             |
-| x5     | t0    | 临时寄存器          | 函数调用不需保存                |
-| x6     | t1    | 临时寄存器          | 函数调用不需保存                |
-| x7     | t2    | 临时寄存器          | 函数调用不需保存                |
-| x8     | s0/fp | 保存寄存器/栈帧指针 | 函数调用需保存，类似ARM的FP     |
-| x9     | s1    | 保存寄存器          | 函数调用需保存                  |
-| x10    | a0    | 参数/返回值         | 第1个参数，函数返回值           |
-| x11    | a1    | 参数/返回值         | 第2个参数，函数返回值           |
-| x12    | a2    | 参数寄存器          | 第3个参数                       |
-| x13    | a3    | 参数寄存器          | 第4个参数                       |
-| x14    | a4    | 参数寄存器          | 第5个参数                       |
-| x15    | a5    | 参数寄存器          | 第6个参数                       |
-| x16    | a6    | 参数寄存器          | 第7个参数                       |
-| x17    | a7    | 参数寄存器          | 第8个参数                       |
-| x18    | s2    | 保存寄存器          | 函数调用需保存                  |
-| x19    | s3    | 保存寄存器          | 函数调用需保存                  |
-| x20    | s4    | 保存寄存器          | 函数调用需保存                  |
-| x21    | s5    | 保存寄存器          | 函数调用需保存                  |
-| x22    | s6    | 保存寄存器          | 函数调用需保存                  |
-| x23    | s7    | 保存寄存器          | 函数调用需保存                  |
-| x24    | s8    | 保存寄存器          | 函数调用需保存                  |
-| x25    | s9    | 保存寄存器          | 函数调用需保存                  |
-| x26    | s10   | 保存寄存器          | 函数调用需保存                  |
-| x27    | s11   | 保存寄存器          | 函数调用需保存                  |
-| x28    | t3    | 临时寄存器          | 函数调用不需保存                |
-| x29    | t4    | 临时寄存器          | 函数调用不需保存                |
-| x30    | t5    | 临时寄存器          | 函数调用不需保存                |
-| x31    | t6    | 临时寄存器          | 函数调用不需保存                |
+| Register | Alias | Purpose                        | Notes                                              |
+| -------- | ----- | ------------------------------ | -------------------------------------------------- |
+| x0       | zero  | Hardwired to 0                 | Used for compiler optimizations                    |
+| x1       | ra    | Return address                 | Stores function return address (similar to ARM LR) |
+| x2       | sp    | Stack pointer                  | Points to the top of the stack                     |
+| x3       | gp    | Global pointer                 | Compiler optimization, points to global data       |
+| x4       | tp    | Thread pointer                 | Holds the `task_struct` pointer                    |
+| x5       | t0    | Temporary register             | Caller-saved across function calls                 |
+| x6       | t1    | Temporary register             | Caller-saved across function calls                 |
+| x7       | t2    | Temporary register             | Caller-saved across function calls                 |
+| x8       | s0/fp | Saved register / frame pointer | Callee-saved across calls, similar to ARM FP       |
+| x9       | s1    | Saved register                 | Callee-saved across function calls                 |
+| x10      | a0    | Argument / return value        | 1st argument, function return value                |
+| x11      | a1    | Argument / return value        | 2nd argument, function return value                |
+| x12      | a2    | Argument register              | 3rd argument                                       |
+| x13      | a3    | Argument register              | 4th argument                                       |
+| x14      | a4    | Argument register              | 5th argument                                       |
+| x15      | a5    | Argument register              | 6th argument                                       |
+| x16      | a6    | Argument register              | 7th argument                                       |
+| x17      | a7    | Argument register              | 8th argument                                       |
+| x18      | s2    | Saved register                 | Callee-saved across function calls                 |
+| x19      | s3    | Saved register                 | Callee-saved across function calls                 |
+| x20      | s4    | Saved register                 | Callee-saved across function calls                 |
+| x21      | s5    | Saved register                 | Callee-saved across function calls                 |
+| x22      | s6    | Saved register                 | Callee-saved across function calls                 |
+| x23      | s7    | Saved register                 | Callee-saved across function calls                 |
+| x24      | s8    | Saved register                 | Callee-saved across function calls                 |
+| x25      | s9    | Saved register                 | Callee-saved across function calls                 |
+| x26      | s10   | Saved register                 | Callee-saved across function calls                 |
+| x27      | s11   | Saved register                 | Callee-saved across function calls                 |
+| x28      | t3    | Temporary register             | Caller-saved across function calls                 |
+| x29      | t4    | Temporary register             | Caller-saved across function calls                 |
+| x30      | t5    | Temporary register             | Caller-saved across function calls                 |
+| x31      | t6    | Temporary register             | Caller-saved across function calls                 |
 
-按调用约定，寄存器可分类如下：
+According to the calling convention, registers are categorized as follows:
 
-| 类型         | 寄存器           | 调用约定                           |
-| ------------ | ---------------- | ---------------------------------- |
-| 临时寄存器   | t0-t6            | 调用者保存，函数可随意使用         |
-| 保存寄存器   | s0-s11           | 被调用者保存，函数使用前需保存到栈 |
-| 参数寄存器   | a0-a7            | 传递函数参数                       |
-| 返回值寄存器 | a0-a1            | 保存函数返回值                     |
-| 特殊寄存器   | zero/ra/sp/gp/tp | 有固定用途                         |
+| Category     | Registers        | Calling Convention                              |
+| ------------ | ---------------- | ----------------------------------------------- |
+| Temporary    | t0–t6            | Caller-saved; freely usable inside functions    |
+| Saved        | s0–s11           | Callee-saved; must be saved to stack before use |
+| Argument     | a0–a7            | Pass function arguments                         |
+| Return Value | a0–a1            | Hold function return values                     |
+| Special      | zero/ra/sp/gp/tp | Dedicated fixed roles                           |
 
-#### 1.2.2 系统寄存器（CSR）
+#### 1.2.2 System Registers (CSRs)
 
-mepc/sepc 在 M 模式与 S 模式处理 trap 时记录原程序发生 trap 的地址。mtval（Machine Trap Value）辅助软件处理 trap：当 trap 由断点、地址未对齐、访问错误或页错误引起时，该寄存器写入出错的虚拟地址。mepc 保存导致异常的指令地址，mtval 保存被访问的虚拟地址，二者配合使用。
+When handling traps in M-mode and S-mode, `mepc`/`sepc` record the address of the instruction in the original program where the trap occurred. `mtval` (Machine Trap Value) assists software trap handling: when a trap is caused by a breakpoint, misaligned address, access fault, or page fault, the hardware writes the faulting virtual address into this register. `mepc` holds the instruction address that triggered the exception, while `mtval` holds the accessed virtual address; the two are used together.
 
-### 1.3 函数调用规范
+### 1.3 Function Calling Convention
 
-#### 1.3.1 调用规范要点
+#### 1.3.1 Key Calling Convention Rules
 
-| 序号 | 规范                                                    |
-| ---- | ------------------------------------------------------- |
-| 1    | 前8个参数使用a0-a7寄存器传递，超过8个则使用栈传递       |
-| 2    | 参数小于寄存器宽度时，先按符号扩展到32位，再扩展到64位  |
-| 3    | 128位参数使用一对寄存器传递                             |
-| 4    | 返回值保存到a0和a1寄存器                                |
-| 5    | 返回地址保存在ra寄存器                                  |
-| 6    | 使用s0-s11寄存器需先保存到栈，使用后恢复                |
-| 7    | 栈向下增长，sp需对齐到16字节边界                        |
-| 8    | 使用"-fno-omit-frame-pointer"编译选项时，s0作为栈帧指针 |
+| #   | Rule                                                                                           |
+| --- | ---------------------------------------------------------------------------------------------- |
+| 1   | The first 8 arguments are passed in `a0`–`a7`; additional arguments are passed on the stack    |
+| 2   | Arguments narrower than XLEN are sign-extended to 32 bits, then to 64 bits                     |
+| 3   | 128-bit arguments are passed in an aligned register pair                                       |
+| 4   | Return values are placed in `a0` and `a1`                                                      |
+| 5   | The return address is stored in `ra`                                                           |
+| 6   | Any `s0`–`s11` register modified by a function must be saved to the stack and restored on exit |
+| 7   | The stack grows downward, and `sp` must remain 16-byte aligned                                 |
+| 8   | When compiled with `-fno-omit-frame-pointer`, `s0` serves as the frame pointer                 |
 
-#### 1.3.2 栈帧结构
+#### 1.3.2 Stack Frame Layout
 
-函数栈布局（栈向下增长）：
+Function stack layout (the stack grows downward):
 
-| 区域     | 内容               | 位置          |
-| -------- | ------------------ | ------------- |
-| 参数区   | 超过8个的参数      | SP偏移0处开始 |
-| 保存区   | s0-s11等保存寄存器 | 参数区上方    |
-| 局部变量 | 函数局部变量       | 保存区上方    |
-| 返回地址 | ra寄存器值         | 局部变量上方  |
+| Region          | Contents                     | Location                  |
+| --------------- | ---------------------------- | ------------------------- |
+| Argument Area   | Arguments beyond the first 8 | Starts at `SP` offset 0   |
+| Saved Area      | Saved registers (`s0`–`s11`) | Above the argument area   |
+| Local Variables | Function local variables     | Above the saved area      |
+| Return Address  | Value of the `ra` register   | Above the local variables |
 
-**栈操作指令**：
+**Stack Manipulation Instructions**:
 
-RISC-V没有专门的push/pop指令，使用addi替代：
+RISC-V has no dedicated `push`/`pop` instructions and uses `addi` instead:
 
 ```asm
-addi sp, sp, -32    // 栈向下扩展32字节
-addi sp, sp, 32     // 栈向上收缩32字节
+addi sp, sp, -32    // Expand stack downward by 32 bytes
+addi sp, sp, 32     // Shrink stack upward by 32 bytes
 ```
 
-#### 1.3.3 传参示例
+#### 1.3.3 Parameter Passing Example
 
-C代码：
+C code:
 
 ```c
 #include <stdio.h>
@@ -172,7 +172,7 @@ int main(void)
 }
 ```
 
-汇编代码（GCC生成）：
+Assembly output (generated by GCC):
 
 ```asm
     .file   "test2.c"
@@ -188,39 +188,39 @@ int main(void)
     .globl  main
     .type   main, @function
 main:
-    addi    sp, sp, -48       // 分配栈空间
-    sd      ra, 40(sp)        // 保存返回地址
-    sd      s0, 32(sp)        // 保存栈帧指针
-    addi    s0, sp, 48        // 设置栈帧基址
-    li      a5, 10            // 第10个参数
-    sd      a5, 16(sp)        // 存入栈
-    li      a5, 9             // 第9个参数
-    sd      a5, 8(sp)         // 存入栈
-    li      a5, 8             // 第8个参数
-    sd      a5, 0(sp)         // 存入栈
-    li      a7, 7             // a7传递第7个参数
-    li      a6, 6             // a6传递第6个参数
-    li      a5, 5             // a5传递第5个参数
-    li      a4, 4             // a4传递第4个参数
-    li      a3, 3             // a3传递第3个参数
-    li      a2, 2             // a2传递第2个参数
-    li      a1, 1             // a1传递第1个参数
-    lui     a0, %hi(.LC0)     // a0传递字符串地址
+    addi    sp, sp, -48       // Allocate stack space
+    sd      ra, 40(sp)        // Save return address
+    sd      s0, 32(sp)        // Save frame pointer
+    addi    s0, sp, 48        // Set frame base address
+    li      a5, 10            // 10th argument
+    sd      a5, 16(sp)        // Store on stack
+    li      a5, 9             // 9th argument
+    sd      a5, 8(sp)         // Store on stack
+    li      a5, 8             // 8th argument
+    sd      a5, 0(sp)         // Store on stack
+    li      a7, 7             // Pass 7th integer argument in a7
+    li      a6, 6             // Pass 6th integer argument in a6
+    li      a5, 5             // Pass 5th integer argument in a5
+    li      a4, 4             // Pass 4th integer argument in a4
+    li      a3, 3             // Pass 3rd integer argument in a3
+    li      a2, 2             // Pass 2nd integer argument in a2
+    li      a1, 1             // Pass 1st integer argument in a1
+    lui     a0, %hi(.LC0)     // Pass format string address in a0
     addi    a0, a0, %lo(.LC0)
-    call    printf            // 调用printf
+    call    printf            // Call printf
     li      a5, 0
-    mv      a0, a5            // 返回值0
-    ld      ra, 40(sp)        // 恢复返回地址
-    ld      s0, 32(sp)        // 恢复栈帧指针
-    addi    sp, sp, 48        // 收回栈空间
-    jr      ra                // 返回
+    mv      a0, a5            // Return value 0
+    ld      ra, 40(sp)        // Restore return address
+    ld      s0, 32(sp)        // Restore frame pointer
+    addi    sp, sp, 48        // Reclaim stack space
+    jr      ra                // Return
 ```
 
-从汇编可见，前 7 个整数参数经 a1–a7 传递（a0 用于格式字符串地址），其余参数通过栈传递。
+As shown in the assembly, the first 7 integer arguments are passed via `a1`–`a7` (`a0` holds the format string address), while the remaining arguments are passed on the stack.
 
-#### 1.3.4 函数跳转示例
+#### 1.3.4 Function Call and Jump Example
 
-C代码：
+C code:
 
 ```c
 #include <stdio.h>
@@ -249,7 +249,7 @@ int main(void)
 }
 ```
 
-汇编代码：
+Assembly output:
 
 ```asm
     .file   "test.c"
@@ -262,45 +262,45 @@ int main(void)
     .globl  func2
     .type   func2, @function
 func2:
-    addi    sp, sp, -32       // 分配栈空间
-    sd      s0, 24(sp)        // 保存s0（叶函数不保存ra）
-    addi    s0, sp, 32        // 设置栈帧
-    sw      zero, -20(s0)     // 局部变量a=0
+    addi    sp, sp, -32       // Allocate stack space
+    sd      s0, 24(sp)        // Save s0 (leaf function does not save ra)
+    addi    s0, sp, 32        // Set up stack frame
+    sw      zero, -20(s0)     // Local variable a = 0
     li      a5, 0
-    mv      a0, a5            // 返回值
-    ld      s0, 24(sp)        // 恢复s0
-    addi    sp, sp, 32        // 收回栈
-    jr      ra                // 返回
+    mv      a0, a5            // Return value
+    ld      s0, 24(sp)        // Restore s0
+    addi    sp, sp, 32        // Reclaim stack
+    jr      ra                // Return
 
 func1:
     addi    sp, sp, -32
-    sd      ra, 24(sp)        // 保存ra（非叶函数需保存）
-    sd      s0, 16(sp)        // 保存s0
+    sd      ra, 24(sp)        // Save ra (required for non-leaf functions)
+    sd      s0, 16(sp)        // Save s0
     addi    s0, sp, 32
-    sw      zero, -20(s0)     // 局部变量b=0
-    call    func2             // 调用func2
+    sw      zero, -20(s0)     // Local variable b = 0
+    call    func2             // Call func2
     li      a5, 0
     mv      a0, a5
-    ld      ra, 24(sp)        // 恢复ra
-    ld      s0, 16(sp)        // 恢复s0
+    ld      ra, 24(sp)        // Restore ra
+    ld      s0, 16(sp)        // Restore s0
     addi    sp, sp, 32
     jr      ra
 
 main:
-    addi    sp, sp, -64       // 分配64字节栈空间
-    sd      ra, 56(sp)        // 保存ra
-    sd      s0, 48(sp)        // 保存s0
+    addi    sp, sp, -64       // Allocate 64 bytes of stack space
+    sd      ra, 56(sp)        // Save ra
+    sd      s0, 48(sp)        // Save s0
     addi    s0, sp, 64
-    sw      zero, -20(s0)     // a=0
+    sw      zero, -20(s0)     // a = 0
     li      a5, 1
-    sw      a5, -24(s0)       // b=1
+    sw      a5, -24(s0)       // b = 1
     li      a5, 2
-    sw      a5, -28(s0)       // c=2
-    ...                       // 其他局部变量初始化
+    sw      a5, -28(s0)       // c = 2
+    ...                       // Remaining local variable initialization
     lw      a5, -20(s0)
     slliw   a5, a5, 1         // b = a + a
     sw      a5, -24(s0)
-    call    func1             // 调用func1
+    call    func1             // Call func1
     li      a5, 0
     mv      a0, a5
     ld      ra, 56(sp)
@@ -309,329 +309,329 @@ main:
     jr      ra
 ```
 
-上述代码中，func2 为叶函数（不调用其他函数），无需保存 ra；func1 为非叶函数，必须保存 ra；main 因局部变量较多而分配了较大的栈空间。
+In this code, `func2` is a leaf function (calls no other functions) and thus does not need to save `ra`; `func1` is a non-leaf function and must save `ra`; `main` allocates a larger stack frame because it holds more local variables.
 
-## 2. RISC-V 指令集
+## 2. RISC-V Instruction Set
 
-RISC-V ISA 分为非特权指令与特权指令两部分：前者可在用户态（低权限模式）执行，用于通用计算；后者为运行现代操作系统所需，用于资源管控。
+The RISC-V ISA is divided into unprivileged and privileged instructions: the former execute in user mode (low privilege) for general computation, while the latter support modern operating systems for resource management and control.
 
-### 2.1 特权级ISA
+### 2.1 Privileged ISA
 
-#### 2.1.1 特权等级
+#### 2.1.1 Privilege Levels
 
-| 特权模式         | 缩写 | 权限级别         | 主要用途           |
-| ---------------- | ---- | ---------------- | ------------------ |
-| User/Application | U    | 最低             | 用户程序运行       |
-| Supervisor       | S    | 中等             | 操作系统内核       |
-| Reserved         | H    | -                | 虚拟化扩展         |
-| Machine          | M    | 最高（强制实现） | 启动配置、底层控制 |
-| Debug            | D    | 可高于M          | 调试模式           |
+| Privilege Mode   | Abbreviation | Privilege Level     | Primary Use                           |
+| ---------------- | ------------ | ------------------- | ------------------------------------- |
+| User/Application | U            | Lowest              | User program execution                |
+| Supervisor       | S            | Intermediate        | Operating system kernel               |
+| Reserved         | H            | -                   | Virtualization extension              |
+| Machine          | M            | Highest (mandatory) | Boot configuration, low-level control |
+| Debug            | D            | Can exceed M        | Debug mode                            |
 
-各模式的权限差异如下：
+Permission differences across modes are summarized below:
 
-| 权限类型   | U模式     | S模式     | M模式 |
-| ---------- | --------- | --------- | ----- |
-| 寄存器访问 | 受限      | 中等      | 完全  |
-| 特权指令   | 禁止      | 部分      | 完全  |
-| 内存访问   | 受PMP限制 | 受PMP限制 | 完全  |
+| Permission Type         | U-mode            | S-mode            | M-mode |
+| ----------------------- | ----------------- | ----------------- | ------ |
+| Register Access         | Restricted        | Intermediate      | Full   |
+| Privileged Instructions | Prohibited        | Partial           | Full   |
+| Memory Access           | Restricted by PMP | Restricted by PMP | Full   |
 
-在典型 Linux 系统中，用户态应用运行于 U 模式，内核运行于 S 模式，OpenSBI 与 U-Boot 运行于 M 模式。
+In a typical Linux system, user-space applications run in U-mode, the kernel runs in S-mode, and OpenSBI and U-Boot run in M-mode.
 
-#### 2.1.2 特权指令
+#### 2.1.2 Privileged Instructions
 
-| 指令       | 功能            | 说明                             |
-| ---------- | --------------- | -------------------------------- |
-| ECALL      | 产生同步异常    | 用于U/S模式陷入M模式（系统调用） |
-| EBREAK     | 产生断点异常    | 用于跳转到Debug模式              |
-| mret       | 从M模式异常返回 | 恢复M模式上下文                  |
-| sret       | 从S模式异常返回 | 恢复S模式上下文                  |
-| uret       | 从U模式异常返回 | 恢复U模式上下文                  |
-| sfence.vma | 刷新TLB         | 刷新当前hart的TLB                |
-| WFI        | 等待中断        | hart暂停直到有中断待处理         |
+| Instruction | Function                     | Description                                        |
+| ----------- | ---------------------------- | -------------------------------------------------- |
+| ECALL       | Raise synchronous exception  | Traps from U/S-mode into M-mode (system calls)     |
+| EBREAK      | Raise breakpoint exception   | Transfers control into Debug mode                  |
+| mret        | Return from M-mode exception | Restores M-mode execution context                  |
+| sret        | Return from S-mode exception | Restores S-mode execution context                  |
+| uret        | Return from U-mode exception | Restores U-mode execution context                  |
+| sfence.vma  | Flush TLB                    | Invalidates TLB entries on the current hart        |
+| WFI         | Wait for interrupt           | Stalls the hart until an interrupt becomes pending |
 
-FENCE 指令族如下：
+The FENCE instruction family:
 
-| 指令    | 功能     | 说明                               |
-| ------- | -------- | ---------------------------------- |
-| FENCE   | 内存屏障 | 保证前后内存操作顺序对外可见       |
-| FENCE.I | 指令屏障 | 保证I$和D$一致性（自修改代码场景） |
+| Instruction | Function            | Description                                        |
+| ----------- | ------------------- | -------------------------------------------------- |
+| FENCE       | Memory barrier      | Enforces ordering of memory ops visible externally |
+| FENCE.I     | Instruction barrier | Synchronizes I$ and D$ (for self-modifying code)   |
 
-CSR 读写指令如下：
+CSR read/write instructions:
 
-| 指令  | 功能              | 示例                      |
-| ----- | ----------------- | ------------------------- |
-| csrr  | 读CSR到通用寄存器 | `csrr t0, mstatus`        |
-| csrw  | 写CSR             | `csrw mstatus, t0`        |
-| csrs  | CSR指定bit置1     | `csrsi mstatus, (1 << 2)` |
-| csrc  | CSR指定bit置0     | `csrci mstatus, (1 << 2)` |
-| csrrw | 读CSR并写入新值   | `csrrw t0, mstatus, t0`   |
-| csrrs | 读CSR并置指定bit  | -                         |
-| csrrc | 读CSR并清指定bit  | -                         |
+| Instruction | Function                    | Example                   |
+| ----------- | --------------------------- | ------------------------- |
+| csrr        | Read CSR into GPR           | `csrr t0, mstatus`        |
+| csrw        | Write CSR                   | `csrw mstatus, t0`        |
+| csrs        | Set specified bits in CSR   | `csrsi mstatus, (1 << 2)` |
+| csrc        | Clear specified bits in CSR | `csrci mstatus, (1 << 2)` |
+| csrrw       | Atomic read and write CSR   | `csrrw t0, mstatus, t0`   |
+| csrrs       | Atomic read and set bits    | -                         |
+| csrrc       | Atomic read and clear bits  | -                         |
 
-### 2.2 异常与中断
+### 2.2 Exceptions and Interrupts
 
-#### 2.2.1 异常分类
+#### 2.2.1 Exception Classification
 
-| 类型             | 定义             | 示例                  |
-| ---------------- | ---------------- | --------------------- |
-| 同步异常         | 执行指令直接导致 | 非法指令、ECALL、断点 |
-| 异步异常（中断） | 与当前指令无关   | 外部中断、定时器中断  |
+| Type                     | Definition                        | Examples                               |
+| ------------------------ | --------------------------------- | -------------------------------------- |
+| Synchronous Exception    | Directly caused by executing insn | Illegal instruction, ECALL, breakpoint |
+| Asynchronous (Interrupt) | Unrelated to current instruction  | External interrupt, timer interrupt    |
 
-术语上，自陷（trap）指异常导致控制权转移给处理程序；使特权等级提升的自陷称为垂直自陷，保持原特权等级的称为水平自陷。
+Terminologically, a _trap_ refers to a transfer of control to a handler caused by an exception or interrupt. A trap that raises the privilege level is termed a _vertical trap_, whereas one that stays at the same privilege level is termed a _horizontal trap_.
 
-#### 2.2.2 异常处理流程
+#### 2.2.2 Exception Handling Flow
 
-异常发生时，CPU 硬件自动执行以下步骤：
+When an exception occurs, CPU hardware automatically performs the following steps:
 
-| 步骤 | 操作                                     |
-| ---- | ---------------------------------------- |
-| 1    | 保存当前PC到mepc寄存器                   |
-| 2    | 将异常类型写入mcause寄存器               |
-| 3    | 将异常相关虚拟地址写入mtval寄存器        |
-| 4    | 保存中断状态：MIE→MPIE（mstatus寄存器）  |
-| 5    | 保存处理器模式到MPP字段（mstatus寄存器） |
-| 6    | 关闭本地中断：设置MIE=0                  |
-| 7    | 设置处理器模式为M模式                    |
-| 8    | 跳转到异常向量表：mtvec值→PC             |
+| Step | Action                                                  |
+| ---- | ------------------------------------------------------- |
+| 1    | Save current PC to `mepc`                               |
+| 2    | Write exception cause to `mcause`                       |
+| 3    | Write exception-related virtual address to `mtval`      |
+| 4    | Save interrupt state: `MIE` → `MPIE` (in `mstatus`)     |
+| 5    | Save prior privilege mode to `MPP` field (in `mstatus`) |
+| 6    | Disable local interrupts: set `MIE = 0`                 |
+| 7    | Set processor mode to M-mode                            |
+| 8    | Jump to trap vector table: `mtvec` value → `PC`         |
 
-执行 mret 返回时，硬件自动完成：
+When executing `mret` to return, hardware automatically performs:
 
-| 步骤 | 操作                         |
-| ---- | ---------------------------- |
-| 1    | 恢复中断使能：MPIE→MIE       |
-| 2    | 恢复处理器模式：MPP→当前模式 |
-| 3    | 返回异常现场：mepc→PC        |
+| Step | Action                                       |
+| ---- | -------------------------------------------- |
+| 1    | Restore interrupt enable: `MPIE` → `MIE`     |
+| 2    | Restore privilege mode: `MPP` → current mode |
+| 3    | Return to exception site: `mepc` → `PC`      |
 
-操作系统侧的异常处理流程为：
+On the OS side, the exception handling flow is:
 
-| 步骤 | 操作                             |
-| ---- | -------------------------------- |
-| 1    | 保存上下文（通用寄存器+CSR）到栈 |
-| 2    | 查询mcause，跳转对应处理程序     |
-| 3    | 执行异常/中断处理                |
-| 4    | 恢复栈中的上下文                 |
-| 5    | 执行mret返回                     |
+| Step | Action                                    |
+| ---- | ----------------------------------------- |
+| 1    | Save context (GPRs + CSRs) onto the stack |
+| 2    | Inspect `mcause` and dispatch to handler  |
+| 3    | Execute exception/interrupt handler       |
+| 4    | Restore context from the stack            |
+| 5    | Execute `mret` to return                  |
 
-#### 2.2.3 异常向量表
+#### 2.2.3 Exception Vector Table
 
-异常处理入口：
+Trap handler registration entry:
 
 ```
 trap_init    : /arch/riscv/kernel/traps.c
     -> csr_write(CSR_STVEC, &handle_exception);
 ```
 
-异常总入口处理分支：
+Main exception dispatch branches:
 
 ```
 handle_exception    : /arch/riscv/kernel/entry.S
-    -> 根据scause判断异常类型
-        -> do_irq（中断处理）
-        -> handle_syscall（系统调用）
-        -> excp_vect_table（各类异常）
+    -> Determine exception type from scause
+        -> do_irq (interrupt handling)
+        -> handle_syscall (system call)
+        -> excp_vect_table (synchronous exceptions)
 ```
 
-异常向量表内容：
+Exception vector table entries:
 
-| 向量号 | 异常类型       | 处理函数                 |
-| ------ | -------------- | ------------------------ |
-| 0      | 指令地址未对齐 | do_trap_insn_misaligned  |
-| 1      | 指令访问错误   | do_trap_insn_fault       |
-| 2      | 非法指令       | do_trap_insn_illegal     |
-| 3      | 断点           | do_trap_break            |
-| 4      | 加载地址未对齐 | do_trap_load_misaligned  |
-| 5      | 加载访问错误   | do_trap_load_fault       |
-| 6      | 存储地址未对齐 | do_trap_store_misaligned |
-| 7      | 存储访问错误   | do_trap_store_fault      |
-| 8      | U模式ECALL     | do_trap_ecall_u          |
-| 9      | S模式ECALL     | do_trap_ecall_s          |
-| 11     | M模式ECALL     | do_trap_ecall_m          |
-| 12     | 指令页错误     | do_page_fault            |
-| 13     | 加载页错误     | do_page_fault            |
-| 15     | 存储页错误     | do_page_fault            |
+| Vector # | Exception Type              | Handler                  |
+| -------- | --------------------------- | ------------------------ |
+| 0        | Instruction addr misaligned | do_trap_insn_misaligned  |
+| 1        | Instruction access fault    | do_trap_insn_fault       |
+| 2        | Illegal instruction         | do_trap_insn_illegal     |
+| 3        | Breakpoint                  | do_trap_break            |
+| 4        | Load address misaligned     | do_trap_load_misaligned  |
+| 5        | Load access fault           | do_trap_load_fault       |
+| 6        | Store address misaligned    | do_trap_store_misaligned |
+| 7        | Store access fault          | do_trap_store_fault      |
+| 8        | ECALL from U-mode           | do_trap_ecall_u          |
+| 9        | ECALL from S-mode           | do_trap_ecall_s          |
+| 11       | ECALL from M-mode           | do_trap_ecall_m          |
+| 12       | Instruction page fault      | do_page_fault            |
+| 13       | Load page fault             | do_page_fault            |
+| 15       | Store page fault            | do_page_fault            |
 
-#### 2.2.4 异常托管（委托）
+#### 2.2.4 Trap Delegation
 
-默认所有异常/中断在M模式处理。通过委托机制可交由S模式处理，减少模式切换开销。
+By default, all exceptions and interrupts are handled in M-mode. Through delegation, selected traps can be forwarded directly to S-mode to avoid mode-switching overhead.
 
-委托寄存器：
+Delegation registers:
 
-| 寄存器  | 功能         |
-| ------- | ------------ |
-| mideleg | 中断委托配置 |
-| medeleg | 异常委托配置 |
+| Register | Function                    |
+| -------- | --------------------------- |
+| mideleg  | Interrupt delegation config |
+| medeleg  | Exception delegation config |
 
-### 2.3 CSR寄存器
+### 2.3 CSR Registers
 
-#### 2.3.1 CSR地址编码
+#### 2.3.1 CSR Address Encoding
 
-CSR地址编码规则（12位地址）：
+CSR address encoding rules (12-bit address):
 
-| 位段    | 含义                               |
-| ------- | ---------------------------------- |
-| [11:10] | 读写权限（00/01=读写，10/11=只读） |
-| [9:8]   | 可访问最低特权等级                 |
+| Bit Field | Meaning                                                           |
+| --------- | ----------------------------------------------------------------- |
+| [11:10]   | Read/write access (`00`/`01` = read/write, `10`/`11` = read-only) |
+| [9:8]     | Lowest privilege level allowed to access                          |
 
-需要说明的是，RISC-V 不使用 CSR 影子寄存器，而 ARM 中同一编码在不同异常等级下可对应不同的物理寄存器。
+Note that RISC-V does not use banked/shadow CSRs, whereas on ARM the same register encoding can map to different physical registers across exception levels.
 
-#### 2.3.2 U模式CSR
+#### 2.3.2 U-mode CSRs
 
-| 地址  | 名称     | 功能               |
-| ----- | -------- | ------------------ |
-| 0x000 | ustatus  | 用户状态寄存器     |
-| 0x004 | uie      | 用户中断使能       |
-| 0x005 | utvec    | 用户异常向量表基址 |
-| 0x040 | uscratch | 用户scratch        |
-| 0x041 | uepc     | 用户异常PC         |
-| 0x042 | ucause   | 用户异常原因       |
-| 0x043 | utval    | 用户异常值         |
-| 0x044 | uip      | 用户中断pending    |
+| Address | Name     | Function                        |
+| ------- | -------- | ------------------------------- |
+| 0x000   | ustatus  | User status register            |
+| 0x004   | uie      | User interrupt-enable           |
+| 0x005   | utvec    | User trap-handler base address  |
+| 0x040   | uscratch | User scratch register           |
+| 0x041   | uepc     | User exception program counter  |
+| 0x042   | ucause   | User trap cause                 |
+| 0x043   | utval    | User bad address or instruction |
+| 0x044   | uip      | User interrupt pending          |
 
-#### 2.3.3 S模式CSR
+#### 2.3.3 S-mode CSRs
 
-| 地址  | 名称     | 功能                   |
-| ----- | -------- | ---------------------- |
-| 0x100 | sstatus  | 超级用户状态寄存器     |
-| 0x104 | sie      | 超级用户中断使能       |
-| 0x105 | stvec    | 超级用户异常向量表基址 |
-| 0x140 | sscratch | 超级用户scratch        |
-| 0x141 | sepc     | 超级用户异常PC         |
-| 0x142 | scause   | 超级用户异常原因       |
-| 0x143 | stval    | 超级用户异常值         |
-| 0x144 | sip      | 超级用户中断pending    |
+| Address | Name     | Function                              |
+| ------- | -------- | ------------------------------------- |
+| 0x100   | sstatus  | Supervisor status register            |
+| 0x104   | sie      | Supervisor interrupt-enable           |
+| 0x105   | stvec    | Supervisor trap-handler base address  |
+| 0x140   | sscratch | Supervisor scratch register           |
+| 0x141   | sepc     | Supervisor exception program counter  |
+| 0x142   | scause   | Supervisor trap cause                 |
+| 0x143   | stval    | Supervisor bad address or instruction |
+| 0x144   | sip      | Supervisor interrupt pending          |
 
-sstatus 寄存器位域如下：
+Bit fields of `sstatus`:
 
-| 字段 | 位   | 说明                            |
-| ---- | ---- | ------------------------------- |
-| SIE  | BIT1 | 使能S模式下的中断               |
-| SPIE | BIT5 | 临时保存的中断使能状态（S模式） |
-| SPP  | BIT8 | 异常之前的特权模式（S模式异常） |
+| Field | Bit  | Description                                |
+| ----- | ---- | ------------------------------------------ |
+| SIE   | BIT1 | Enables interrupts in S-mode               |
+| SPIE  | BIT5 | Prior interrupt-enable state (S-mode trap) |
+| SPP   | BIT8 | Previous privilege mode before S-mode trap |
 
-#### 2.3.4 M模式CSR
+#### 2.3.4 M-mode CSRs
 
-| 地址  | 名称     | 功能               |
-| ----- | -------- | ------------------ |
-| 0x300 | mstatus  | 机器状态寄存器     |
-| 0x304 | mie      | 机器中断使能       |
-| 0x305 | mtvec    | 机器异常向量表基址 |
-| 0x340 | mscratch | 机器scratch        |
-| 0x341 | mepc     | 机器异常PC         |
-| 0x342 | mcause   | 机器异常原因       |
-| 0x343 | mtval    | 机器异常值         |
-| 0x344 | mip      | 机器中断pending    |
-| 0x302 | medeleg  | 异常委托           |
-| 0x303 | mideleg  | 中断委托           |
+| Address | Name     | Function                           |
+| ------- | -------- | ---------------------------------- |
+| 0x300   | mstatus  | Machine status register            |
+| 0x304   | mie      | Machine interrupt-enable           |
+| 0x305   | mtvec    | Machine trap-handler base address  |
+| 0x340   | mscratch | Machine scratch register           |
+| 0x341   | mepc     | Machine exception program counter  |
+| 0x342   | mcause   | Machine trap cause                 |
+| 0x343   | mtval    | Machine bad address or instruction |
+| 0x344   | mip      | Machine interrupt pending          |
+| 0x302   | medeleg  | Machine exception delegation       |
+| 0x303   | mideleg  | Machine interrupt delegation       |
 
-mstatus 寄存器位域如下：
+Bit fields of `mstatus`:
 
-| 字段 | 位         | 说明                            |
-| ---- | ---------- | ------------------------------- |
-| SIE  | BIT1       | 使能S模式下的中断               |
-| MIE  | BIT3       | 使能M模式下的中断               |
-| SPIE | BIT5       | 临时保存的中断使能状态（S模式） |
-| MPIE | BIT7       | 临时保存的中断使能状态（M模式） |
-| SPP  | BIT8       | 异常之前的特权模式（S模式异常） |
-| MPP  | BIT[12:11] | 异常之前的特权模式（M模式异常） |
+| Field | Bit        | Description                                |
+| ----- | ---------- | ------------------------------------------ |
+| SIE   | BIT1       | Enables interrupts in S-mode               |
+| MIE   | BIT3       | Enables interrupts in M-mode               |
+| SPIE  | BIT5       | Prior interrupt-enable state (S-mode trap) |
+| MPIE  | BIT7       | Prior interrupt-enable state (M-mode trap) |
+| SPP   | BIT8       | Previous privilege mode (S-mode trap)      |
+| MPP   | BIT[12:11] | Previous privilege mode (M-mode trap)      |
 
-mstatus 中的 MIE/SIE 为中断总开关，mie/sie 为各类中断的独立开关，配置时宜先使能具体中断，再打开总开关。
+`MIE`/`SIE` in `mstatus` act as global interrupt switches, while `mie`/`sie` control individual interrupt sources. When configuring interrupts, individual sources should be enabled before turning on the global switch.
 
-mtvec 寄存器位域如下：
+Bit fields of `mtvec`:
 
-| 字段 | 位             | 说明                             |
-| ---- | -------------- | -------------------------------- |
-| BASE | BIT[MXLEN-1:2] | 异常向量表基地址                 |
-| MODE | BIT[1:0]       | 向量模式：0=直接访问，1=向量访问 |
+| Field | Bit            | Description                               |
+| ----- | -------------- | ----------------------------------------- |
+| BASE  | BIT[MXLEN-1:2] | Trap vector table base address            |
+| MODE  | BIT[1:0]       | Vector mode: `0` = direct, `1` = vectored |
 
-直接访问模式下，由软件读取 mcause 后跳转到对应处理函数；向量访问模式下，由硬件根据 mcause 自动跳转到 BASE + 4 × exception_code。
+In direct mode, software reads `mcause` and branches to the corresponding handler. In vectored mode, hardware automatically jumps to `BASE + 4 * exception_code` based on `mcause`.
 
-mcause 寄存器位域如下：
+Bit fields of `mcause`:
 
-| 字段           | 位             | 说明           |
-| -------------- | -------------- | -------------- |
-| Interrupt      | BIT[MXLEN-1]   | 1=中断，0=异常 |
-| Exception Code | BIT[MXLEN-2:0] | 异常/中断编号  |
+| Field          | Bit            | Description                      |
+| -------------- | -------------- | -------------------------------- |
+| Interrupt      | BIT[MXLEN-1]   | `1` = interrupt, `0` = exception |
+| Exception Code | BIT[MXLEN-2:0] | Exception or interrupt code      |
 
-mideleg 寄存器的委托位如下：
+Delegation bits of `mideleg`:
 
-| 字段 | 位     | 说明                  |
-| ---- | ------ | --------------------- |
-| SSIP | BIT[1] | 将软件中断委托给S模式 |
-| STIP | BIT[5] | 将时钟中断委托给S模式 |
+| Field | Bit    | Description                                  |
+| ----- | ------ | -------------------------------------------- |
+| SSIP  | BIT[1] | Delegate supervisor software interrupts to S |
+| STIP  | BIT[5] | Delegate supervisor timer interrupts to S    |
 
-### 2.4 非特权级ISA
+### 2.4 Unprivileged ISA
 
-非特权指令是用户模式下可执行的指令集，包括算术与逻辑运算、数据传输（加载/存储）以及分支与跳转指令。
+The unprivileged ISA comprises instructions executable in user mode, including arithmetic and logic operations, data transfer (loads and stores), and branch/jump instructions.
 
-## 3. 中断与异常
+## 3. Interrupts and Exceptions
 
-### 3.1 中断硬件基础
+### 3.1 Interrupt Hardware Fundamentals
 
-RISC-V支持两种中断类型：
+RISC-V supports two classes of interrupts:
 
-| 类型     | 控制器 | 中断源               | 特点                       |
-| -------- | ------ | -------------------- | -------------------------- |
-| 本地中断 | CLINT  | 软件中断、定时器中断 | 直接发送给单个hart，无仲裁 |
-| 全局中断 | PLIC   | 所有外设             | 可路由到任意hart，需仲裁   |
+| Type             | Controller | Interrupt Sources          | Characteristics                                     |
+| ---------------- | ---------- | -------------------------- | --------------------------------------------------- |
+| Local Interrupt  | CLINT      | Software, timer interrupts | Delivered directly to a single hart, no arbitration |
+| Global Interrupt | PLIC       | All peripheral devices     | Routable to any hart, requires arbitration          |
 
-#### 3.1.1 CLINT（本地中断控制器）
+#### 3.1.1 CLINT (Core-Local Interruptor)
 
-CLINT 提供两种本地中断：用于核间通信的软件中断（SSIP）与用于定时事件的定时器中断（STIP）。
+CLINT provides two local interrupt types: software interrupts (`SSIP`) for inter-processor communication, and timer interrupts (`STIP`) for scheduled timer events.
 
-#### 3.1.2 PLIC（平台级中断控制器）
+#### 3.1.2 PLIC (Platform-Level Interrupt Controller)
 
-PLIC 的关键特性如下：
+Key characteristics of the PLIC:
 
-| 特性             | 说明                                         |
-| ---------------- | -------------------------------------------- |
-| 中断源Gateway    | 每个中断源有独立Gateway，PLIC维护pending bit |
-| 中断请求不可取消 | Gateway发出请求后无法取消                    |
-| 优先级配置       | 每个中断源可配置优先级，0表示屏蔽            |
-| 阈值机制         | 优先级大于阈值才发起处理请求                 |
+| Feature                  | Description                                                  |
+| ------------------------ | ------------------------------------------------------------ |
+| Interrupt Source Gateway | Each source has a dedicated Gateway; PLIC tracks pending bit |
+| Non-cancellable Request  | Once a Gateway issues a request, it cannot be cancelled      |
+| Priority Configuration   | Each source has a configurable priority; `0` masks it        |
+| Threshold Mechanism      | Requests are forwarded only when priority exceeds threshold  |
 
-中断数据流如下：
+Interrupt data flow:
 
-| 步骤 | 操作                                               |
-| ---- | -------------------------------------------------- |
-| 1    | Gateway发出Interrupt Request信号给PLIC             |
-| 2    | PLIC设置IP（Interrupt Pending）bit                 |
-| 3    | CPU收到Interrupt Notification，发送Claim请求到PLIC |
-| 4    | PLIC返回中断ID，清除对应IP bit                     |
-| 5    | CPU处理中断                                        |
-| 6    | CPU发送Completion信号给Gateway                     |
-| 7    | Gateway允许下一个中断进入                          |
+| Step | Action                                                            |
+| ---- | ----------------------------------------------------------------- |
+| 1    | Gateway sends an Interrupt Request signal to the PLIC             |
+| 2    | PLIC sets the corresponding IP (Interrupt Pending) bit            |
+| 3    | CPU receives Interrupt Notification and issues a Claim to PLIC    |
+| 4    | PLIC returns the interrupt ID and clears the corresponding IP bit |
+| 5    | CPU services the interrupt                                        |
+| 6    | CPU sends a Completion signal to the Gateway                      |
+| 7    | Gateway permits the next interrupt to enter                       |
 
-不同触发方式的处理流程如下：
+Handling flow by trigger type:
 
-| 触发方式 | 处理流程                                |
-| -------- | --------------------------------------- |
-| 电平触发 | 设备拉低电平→Gateway转换→等待Completion |
-| 边缘触发 | Gateway收到信号即产生request            |
+| Trigger Type    | Handling Flow                                               |
+| --------------- | ----------------------------------------------------------- |
+| Level-Triggered | Device pulls line low → Gateway converts → waits Completion |
+| Edge-Triggered  | Gateway generates request immediately upon receiving signal |
 
-### 3.2 Vector模式
+### 3.2 Vector Mode
 
-Andes实现的Vector模式流程：
+Vector mode flow implemented by Andes:
 
-| 步骤 | 操作                                 |
-| ---- | ------------------------------------ |
-| 1    | PLIC获取中断信号                     |
-| 2    | PLIC转换得出中断号，通知CPU          |
-| 3    | CPU硬件自动响应，回信号给PLIC        |
-| 4    | CPU根据中断号自动跳转到中断向量表    |
-| 5    | 中断处理完成后，软件通知PLIC处理完毕 |
+| Step | Action                                                                  |
+| ---- | ----------------------------------------------------------------------- |
+| 1    | PLIC captures the interrupt signal                                      |
+| 2    | PLIC resolves the interrupt ID and notifies the CPU                     |
+| 3    | CPU hardware acknowledges automatically and signals back to the PLIC    |
+| 4    | CPU automatically jumps into the interrupt vector table by interrupt ID |
+| 5    | After handling completes, software notifies the PLIC of completion      |
 
-### 3.3 中断路由
+### 3.3 Interrupt Routing
 
-默认所有异常/中断在M模式响应。通过OpenSBI配置委托后，部分中断/异常路由到S模式。
+By default, all exceptions and interrupts are taken in M-mode. After OpenSBI configures delegation, selected interrupts and exceptions are routed to S-mode.
 
-委托配置如下：
+Delegation configuration:
 
-| 类型 | 委托项                                               |
-| ---- | ---------------------------------------------------- |
-| 中断 | SSIP（软件中断）、STIP（时钟中断）、SEIP（外部中断） |
-| 异常 | 地址非对齐、断点、U模式ECALL                         |
+| Type       | Delegated Items                                |
+| ---------- | ---------------------------------------------- |
+| Interrupts | SSIP (software), STIP (timer), SEIP (external) |
+| Exceptions | Misaligned fetch, breakpoint, U-mode ECALL     |
 
-对应的 OpenSBI 代码流程为：
+Corresponding OpenSBI code flow:
 
 ```
 sbi_init
@@ -644,52 +644,52 @@ sbi_init
                                 (1U << CAUSE_USER_ECALL)
 ```
 
-### 3.4 中断代码流程
+### 3.4 Interrupt Code Flow
 
-一级中断控制器注册：
+Primary interrupt controller registration:
 
 ```
-一级中断控制器："riscv,cpu-intc"
+Primary interrupt controller: "riscv,cpu-intc"
     -> rc = set_handle_irq(&riscv_intc_irq)
         -> handle_arch_irq = riscv_intc_irq
 ```
 
-中断处理流程：
+Interrupt handling flow:
 
 ```
 handle_exception    : /arch/riscv/kernel/entry.S
-    -> 根据scause判断异常类型
+    -> Determine exception type from scause
         -> do_irq
             -> handle_arch_irq = riscv_intc_irq
                 -> generic_handle_domain_irq(regs->cause)
                     -> desc->handle_irq(desc)
 ```
 
-其中 hwirq 号即 mcause 寄存器的值，对应 RISC-V 异常向量号。
+Here the `hwirq` number corresponds directly to the value in `mcause` (matching the RISC-V trap cause number).
 
-## 4. Cache 原理
+## 4. Cache Principles
 
-RISC-V官方仅定义`FENCE.I`指令用于cache flush，各厂商有自定义实现。
+The official RISC-V ISA specifies only `FENCE.I` for instruction-cache synchronization; data cache management is left to vendor-specific implementations.
 
-### 4.1 Cache写机制
+### 4.1 Cache Write Policies
 
-| 机制          | 操作方式                   | 优点           | 缺点       |
-| ------------- | -------------------------- | -------------- | ---------- |
-| Write Through | 写cache时同步写内存        | 简单，数据一致 | 速度慢     |
-| Post Write    | 写入更新缓冲器，延迟写内存 | 速度提升       | 缓冲区有限 |
-| Write Back    | 标记脏位，替换时才写内存   | 效率高         | 实现复杂   |
+| Policy        | Operation                                        | Advantages            | Disadvantages          |
+| ------------- | ------------------------------------------------ | --------------------- | ---------------------- |
+| Write Through | Writes to cache and main memory synchronously    | Simple, coherent data | Slower write latency   |
+| Post Write    | Writes to a write buffer, deferring memory write | Improved speed        | Limited buffer depth   |
+| Write Back    | Marks dirty bit; writes memory only on eviction  | High efficiency       | Complex implementation |
 
-### 4.2 实现示例（Andes-A27L2）
+### 4.2 Implementation Example (Andes-A27L2)
 
-#### 4.2.1 Fence操作
+#### 4.2.1 Fence / Cache Control Operations
 
-| 操作 | 说明                          |
-| ---- | ----------------------------- |
-| CCTL | Cache Control寄存器和操作方法 |
+| Operation | Description                            |
+| --------- | -------------------------------------- |
+| CCTL      | Cache Control registers and operations |
 
-#### 4.2.2 芯片初始化
+#### 4.2.2 Chip Initialization
 
-初始化代码：
+Initialization code:
 
 ```c
 unsigned long long mcache_ctl_val = csr_read(CSR_MCACHE_CTL);
@@ -706,7 +706,7 @@ mcache_ctl_val |= (V5_MCACHE_CTL_DC_COHEN_EN |
 
 csr_write(CSR_MCACHE_CTL, mcache_ctl_val);
 
-// 等待DC_COHSTA置位
+// Wait for DC_COHSTA to be set
 mcache_ctl_val = csr_read(CSR_MCACHE_CTL);
 if ((mcache_ctl_val & V5_MCACHE_CTL_DC_COHEN_EN)) {
     while (!(mcache_ctl_val & V5_MCACHE_CTL_DC_COHSTA_EN))
@@ -717,9 +717,9 @@ mmisc_ctl_val |= V5_MMISC_CTL_NON_BLOCKING_EN;
 csr_write(CSR_MMISC_CTL, mmisc_ctl_val);
 ```
 
-#### 4.2.3 开启Cache
+#### 4.2.3 Enabling Cache
 
-开启 L1 Cache：
+Enabling the L1 cache:
 
 ```c
 asm volatile (
@@ -727,18 +727,18 @@ asm volatile (
     "ori t0, t1, 0x2\n\t"
     "csrw 0x7ca, t0\n\t"
 );
-// 或使用SBI调用
+// Or via an SBI call
 sbi_ecall(SBI_EXT_ANDES, SBI_EXT_ANDES_DCACHE_OP, 1, 0, 0, 0, 0, 0);
 ```
 
-开启 L2 Cache：
+Enabling the L2 cache:
 
 ```c
 writel(0x49000008, BIT(0));
 writel(readl((void *)0x49000008) | 0x1, (void *)0x49000008);
 ```
 
-#### 4.2.4 刷Cache接口
+#### 4.2.4 Cache Flush Interface
 
 ```c
 flush_dcache_all // inval + wb
@@ -762,33 +762,33 @@ flush_dcache_all // inval + wb
 }
 ```
 
-#### 4.2.5 MSB机制
+#### 4.2.5 MSB Mechanism
 
-由于 MMU 机制限制，PTE 中没有标记页面是否可缓存的位，因此引入 MSB 机制，以物理地址最高位作为 no-cache 标记。例如，`0x8000a000` 表示 `0xa000` 地址的 no-cache 映射。
+Because of MMU constraints where PTEs lack a bit indicating whether a page is cacheable, an MSB mechanism is used that treats the most significant bit of the physical address as a no-cache flag. For example, `0x8000a000` represents a non-cacheable mapping of physical address `0xa000`.
 
 ## 5. Machine Timer
 
-S模式下的timer事件路由到S模式执行。
+S-mode timer events are routed to S-mode for execution.
 
-### 5.1 Timer初始化
+### 5.1 Timer Initialization
 
 ```
 plmt_cold_timer_init
     -> sbi_timer_set_device
 ```
 
-### 5.2 Timer写操作
+### 5.2 Timer Write Operation
 
-写timer调用SBI接口：
+Writing the timer invokes the SBI interface:
 
 ```
 sbi_ecall_time_handler(SBI_EXT_TIME_SET_TIMER)
     -> sbi_timer_event_start
 ```
 
-### 5.3 Timer读操作
+### 5.3 Timer Read Operation
 
-读timer触发异常，在SBI中捕获并处理：
+Reading the timer raises an illegal-instruction exception that is trapped and emulated in SBI:
 
 ```
 sbi_illegal_insn_handler
@@ -799,38 +799,38 @@ sbi_illegal_insn_handler
                 case CSR_TIMEH: sbi_timer_virt_value/sbi_timer_value
 ```
 
-## 6. 编译工具链
+## 6. Compiler Toolchain
 
-### 6.1 处理器架构命名
+### 6.1 Processor Architecture Naming
 
-以`rv32imac`为例：
+Using `rv32imac` as an example:
 
-| 前缀 | 含义           |
-| ---- | -------------- |
-| rv   | RISC-V架构     |
-| 32   | 32位架构       |
-| i    | 基本整数指令集 |
-| m    | 乘法指令集     |
-| a    | 原子操作指令集 |
-| c    | 压缩指令集     |
+| Prefix | Meaning                 |
+| ------ | ----------------------- |
+| rv     | RISC-V architecture     |
+| 32     | 32-bit architecture     |
+| i      | Base integer ISA        |
+| m      | Integer multiply/divide |
+| a      | Atomic instructions     |
+| c      | Compressed instructions |
 
-其他位宽包括 rv64（64 位）与 rv128（128 位）。
+Other supported widths include `rv64` (64-bit) and `rv128` (128-bit).
 
-### 6.2 Andes工具链
+### 6.2 Andes Toolchain
 
-| 工具链前缀  | 用途           | 说明                     |
-| ----------- | -------------- | ------------------------ |
-| nds32-elf   | 嵌入式裸机开发 | 无操作系统，直接运行硬件 |
-| nds32-linux | Linux系统开发  | 构建内核和用户空间应用   |
+| Toolchain Prefix | Purpose                  | Description                                   |
+| ---------------- | ------------------------ | --------------------------------------------- |
+| nds32-elf        | Bare-metal embedded      | No OS; runs directly on hardware              |
+| nds32-linux      | Linux system development | Builds the kernel and user-space applications |
 
-### 6.3 Xuantie工具链
+### 6.3 Xuantie Toolchain
 
-| 工具链前缀    | 用途           | 说明                     |
-| ------------- | -------------- | ------------------------ |
-| riscv64-elf   | 嵌入式裸机开发 | 无操作系统，直接运行硬件 |
-| riscv64-linux | Linux系统开发  | 构建内核和用户空间应用   |
+| Toolchain Prefix | Purpose                  | Description                                   |
+| ---------------- | ------------------------ | --------------------------------------------- |
+| riscv64-elf      | Bare-metal embedded      | No OS; runs directly on hardware              |
+| riscv64-linux    | Linux system development | Builds the kernel and user-space applications |
 
-## 参考文献
+## References
 
 - https://tinylab.org/riscv-privileged/
 - The_RISC-V_Instruction_Set_Manual_Volume_I_User-Level_ISA_TD001_V2.2.pdf

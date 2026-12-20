@@ -1,55 +1,55 @@
 ---
-title: lessampler Utils 模块：日志、计时、容器转换与异常体系
+title: 'lessampler Utils Module: Logging, Timing, Container Conversion, and Exception Hierarchy'
 tags: [lessampler, UTAU]
 date: 2026-04-25 00:00:00
 mathjax: true
 ---
 
-本文描述 lessampler 基础设施模块 Utils 的设计与实现，其内容包括分级日志系统、微秒级计时器、数组到向量的转换模板以及自定义异常体系。该模块遵循四项设计约束：尽量仅依赖标准库；输出路径在多线程环境下保持线程安全；调试类功能通过预处理宏在编译期开关；类型与接口命名直接表达语义。
+This article describes the design and implementation of the infrastructure module Utils in lessampler, covering its leveled logging system, microsecond-precision timer, array-to-vector conversion template, and custom exception hierarchy. The module adheres to four design constraints: minimal external dependencies beyond the C++ standard library, thread-safe output in concurrent environments, compile-time toggling of diagnostic features via preprocessor macros, and self-explanatory type and interface naming.
 
-## 1. 模块组成
+## 1. Module Structure
 
 ```
 Utils/
-├── LOG.h           # 分级日志系统
-├── Timer.h         # 微秒精度计时器
-├── VectorWrapper.h # 数组转向量模板
-└── exception.h     # 自定义异常体系
+├── LOG.h           # Leveled logging system
+├── Timer.h         # Microsecond-precision timer
+├── VectorWrapper.h # Array-to-vector conversion template
+└── exception.h     # Custom exception hierarchy
 ```
 
-## 2. 分级日志系统（LOG.h）
+## 2. Leveled Logging System (`LOG.h`)
 
-### 2.1 日志级别与编译期开关
+### 2.1 Log Levels and Compile-Time Toggles
 
-日志系统（YALL，Yet Another Logging Library）定义了八个级别，其中 `DUMP`、`EVAL` 与 `DEBUG` 受编译宏控制，以避免发布版本产生额外开销：
+The logging system (YALL, Yet Another Logging Library) defines eight severity levels, among which `DUMP`, `EVAL`, and `DEBUG` are gated by preprocessor macros to avoid runtime overhead in release builds:
 
 ```cpp
 enum Yall_LEVEL {
-    LOG_DUMP,      // 数据转存（调试专用）
-    LOG_EVAL,      // 性能评估（计时专用）
-    LOG_DEBUG,     // 调试信息（包含源码位置）
-    LOG_OK,        // 成功状态（绿色）
-    LOG_INFO,      // 信息提示（蓝色）
-    LOG_WARN,      // 警告信息（黄色）
-    LOG_ERROR,     // 错误信息（红色）
-    LOG_CRITICAL,  // 严重错误（红色背景）
+    LOG_DUMP,      // Data dump (debugging only)
+    LOG_EVAL,      // Performance evaluation (timing only)
+    LOG_DEBUG,     // Debug info (includes source location)
+    LOG_OK,        // Success status (green)
+    LOG_INFO,      // Informational message (blue)
+    LOG_WARN,      // Warning message (yellow)
+    LOG_ERROR,     // Error message (red)
+    LOG_CRITICAL,  // Critical error (red background)
 };
 ```
 
-| 级别     | 用途         | 条件编译     | 输出样式         |
-| -------- | ------------ | ------------ | ---------------- |
-| DUMP     | 详细数据输出 | `DUMP_DATA`  | 白色，附源码位置 |
-| EVAL     | 性能计时输出 | `TIME_EVAL`  | 紫色             |
-| DEBUG    | 调试追踪     | `DEBUG_MODE` | 白色，附源码位置 |
-| OK       | 操作成功     | 常开         | 绿色             |
-| INFO     | 信息提示     | 常开         | 蓝色             |
-| WARN     | 警告信息     | 常开         | 黄色             |
-| ERROR    | 错误报告     | 常开         | 红色             |
-| CRITICAL | 严重错误     | 常开         | 红色背景         |
+| Level    | Purpose              | Conditional Macro | Output Style                |
+| -------- | -------------------- | ----------------- | --------------------------- |
+| DUMP     | Detailed data output | `DUMP_DATA`       | White, with source location |
+| EVAL     | Performance timing   | `TIME_EVAL`       | Magenta                     |
+| DEBUG    | Debug tracing        | `DEBUG_MODE`      | White, with source location |
+| OK       | Operation succeeded  | Always on         | Green                       |
+| INFO     | Informational notice | Always on         | Blue                        |
+| WARN     | Warning notice       | Always on         | Yellow                      |
+| ERROR    | Error report         | Always on         | Red                         |
+| CRITICAL | Critical failure     | Always on         | Red background              |
 
-### 2.2 基类与标准日志器
+### 2.2 Base Class and Standard Logger
 
-基类 `Yall_Inst` 持有互斥量 `streamMtx`，派生类在输出前加锁，从而保证多线程下单条日志不会交错。标准日志器 `Yall_Instance` 依据级别输出彩色前缀（借助 ColorCout 库的 `cc::green`、`cc::on_red`、`cc::reset` 等控制符）后再输出消息正文：
+The base class `Yall_Inst` holds a mutex `streamMtx`, and derived classes acquire the lock prior to writing so that individual log entries do not interleave across threads. The standard logger `Yall_Instance` emits a colorized level tag (via ColorCout manipulators such as `cc::green`, `cc::on_red`, and `cc::reset`) followed by the message body:
 
 ```cpp
 class Yall_Inst {
@@ -63,7 +63,7 @@ public:
 protected:
     std::string name;
     Yall_LEVEL logLevel;
-    std::mutex streamMtx;  // 线程安全互斥锁
+    std::mutex streamMtx;  // Thread-safety mutex
 };
 
 class Yall_Instance : Yall_Inst {
@@ -102,9 +102,9 @@ public:
 };
 ```
 
-### 2.3 调试日志器
+### 2.3 Debug Logger
 
-`Yall_Debug_Instance` 在输出时附加函数名、文件名与行号。为保持列宽整齐，路径字符串被截断为末尾 20 个字符：
+`Yall_Debug_Instance` prepends the function name, file name, and line number to each log message. To keep column widths aligned, path and function strings are truncated to their trailing 20 characters:
 
 ```cpp
 class Yall_Debug_Instance : Yall_Inst {
@@ -151,7 +151,7 @@ private:
     int LINE = {};
     bool enable = false;
 
-    // 路径截断：只保留最后 20 字符
+    // Path truncation: keep only the trailing 20 characters
     static std::string fmt(std::string sv) {
         if (sv.length() > 20) {
             return std::string("...") + sv.substr(sv.length() - 20, sv.length());
@@ -162,21 +162,21 @@ private:
 };
 ```
 
-典型的调试输出形如：
+A typical debug log line appears as:
 
 ```
 [FUNC] ...WorldModule::F0Estim [FILE] ...orldModule/WorldModule.cpp [LINE]  123 [DEBUG] Estimating F0...
 ```
 
-### 2.4 单例管理器与宏接口
+### 2.4 Singleton Manager and Macro Interface
 
-`Yall` 类以 Meyers 单例方式持有各级别日志器实例，并以 `unordered_map` 按级别缓存，避免每次调用重复构造对象；拷贝构造与赋值被显式删除：
+The `Yall` class holds logger instances per level using Meyers singletons cached in an `unordered_map` to avoid repeated allocation on each call; copy construction and copy assignment are explicitly deleted:
 
 ```cpp
 class Yall {
 public:
-    Yall(Yall const &) = delete;  // 禁止拷贝
-    void operator=(Yall const &) = delete;  // 禁止赋值
+    Yall(Yall const &) = delete;  // Disable copy construction
+    void operator=(Yall const &) = delete;  // Disable copy assignment
 
     static Yall_Instance &GetYall(Yall_LEVEL logLevel) {
         auto it = GetInstance().yall_inst.find(logLevel);
@@ -219,7 +219,7 @@ private:
 };
 ```
 
-对外通过宏暴露调用接口。在 GCC 下使用 `__PRETTY_FUNCTION__` 以获得带签名的函数名，其他编译器回退为 `__func__`：
+The public interface is exposed via macros. Under GCC, `__PRETTY_FUNCTION__` is used to capture the full signature, while other compilers fall back to `__func__`:
 
 ```cpp
 #if __GNUC__
@@ -243,31 +243,31 @@ YALL_INFO_ << "Starting audio processing...";
 YALL_OK_ << "Model loaded successfully";
 YALL_WARN_ << "Audio file is stereo, converting to mono";
 YALL_ERROR_ << "Failed to open audio file";
-YALL_DEBUG_ << "Initializing WorldModule";       // 自动包含源码位置
+YALL_DEBUG_ << "Initializing WorldModule";       // Automatically includes source location
 YALL_EVAL_ << "F0 Estimation: 152ms";
-YALL_DUMP_ << "F0 array: [440.0, 441.5, 439.8, ...]";  // 仅 DUMP_DATA 启用时输出
+YALL_DUMP_ << "F0 array: [440.0, 441.5, 439.8, ...]";  // Emitted only when DUMP_DATA is enabled
 ```
 
-## 3. 高精度计时器（Timer.h）
+## 3. High-Precision Timer (`Timer.h`)
 
-`Timer` 基于 `std::chrono::steady_clock` 实现。该时钟单调递增、不受系统时间调整影响，且在标准 C++11 下即可跨平台使用，精度为微秒。类同时维护“分段起点”与“全局起点”：`SetTimer()`/`GetTimer()` 用于分段计时，`EndTimer()` 返回自构造起的总耗时。字符串形式的结果依据数值大小自动选用 `us` 或 `ms` 单位：
+`Timer` is built on `std::chrono::steady_clock`, which is monotonic, immune to system wall-clock adjustments, and portable across C++11 platforms with microsecond resolution. The class tracks both a stage start timestamp and a global start timestamp: `SetTimer()`/`GetTimer()` measure individual stages, while `EndTimer()` reports total elapsed time since construction. String-formatted outputs automatically select `us` or `ms` units based on magnitude:
 
 ```cpp
 class Timer {
 public:
     Timer() {
-        g_start_time = get_perf_count();  // 全局起始时间
-        start_time = g_start_time;        // 当前计时起始
+        g_start_time = get_perf_count();  // Global start timestamp
+        start_time = g_start_time;        // Current stage start timestamp
     };
 
     void SetTimer() {
         end_time = 0;
-        start_time = get_perf_count();    // 重置计时
+        start_time = get_perf_count();    // Reset stage timer
     }
 
     uint64_t GetTimer() {
         end_time = get_perf_count();
-        return end_time - start_time;     // 返回微秒数
+        return end_time - start_time;     // Return elapsed microseconds
     }
 
     std::string GetTimer(const std::string &info) {
@@ -295,8 +295,8 @@ public:
 protected:
     uint64_t start_time = 0;
     uint64_t end_time = 0;
-    uint64_t g_start_time = 0;   // 全局起始（构造时）
-    uint64_t g_end_time = 0;     // 全局结束
+    uint64_t g_start_time = 0;   // Global start (at construction)
+    uint64_t g_end_time = 0;     // Global end
 
 private:
     static uint64_t get_perf_count() {
@@ -306,35 +306,35 @@ private:
 };
 ```
 
-主流程中对各阶段的计时用法如下：
+Stage-by-stage timing within the main pipeline is used as follows:
 
 ```cpp
 void lessampler::run() {
     Timer timer;
 
-    // 音频模型检查和加载
+    // Check and load audio model
     timer.SetTimer();
     audio_model_io.ReadAudioModel(configure);
     YALL_INFO_ << timer.GetTimer("Read Audio Model: ");
 
-    // 音频变换处理
+    // Transform audio model
     timer.SetTimer();
     AudioProcess audioProcess(origin_audio_model, shine_para);
     YALL_INFO_ << timer.GetTimer("Processing Model: ");
 
-    // 音频合成
+    // Synthesize audio
     timer.SetTimer();
     Synthesis synthesis(trans_audio_model, shine_para.output_samples);
     YALL_INFO_ << timer.GetTimer("Synthesis Audio: ");
 
-    // 总耗时
+    // Total elapsed time
     YALL_OK_ << "All Process Done: " + timer.EndTimer();
 }
 ```
 
-## 4. 数组转向量模板（VectorWrapper.h）
+## 4. Array-to-Vector Conversion Template (`VectorWrapper.h`)
 
-`VectorWrapper` 以非类型模板参数 `N` 在编译期捕获 C 风格数组长度，并将其内容复制到 `std::vector`，便于后续使用迭代器与标准算法：
+`VectorWrapper` captures the length of a C-style array at compile time via the non-type template parameter `N` and copies its elements into a `std::vector` for use with standard iterators and algorithms:
 
 ```cpp
 template<typename T, int N>
@@ -351,9 +351,9 @@ VectorWrapper<int, 5> wrapper(arr);
 std::vector<int> vec = wrapper.v;  // {1, 2, 3, 4, 5}
 ```
 
-## 5. 异常体系（exception.h）
+## 5. Exception Hierarchy (`exception.h`)
 
-模块定义了六个派生自 `std::runtime_error` 的异常类型，使错误的语义由类型名直接表达，并在构造时统一消息格式：
+The module defines six exception classes derived from `std::runtime_error`, allowing error semantics to be expressed directly through type names with standardized diagnostic message formatting at construction:
 
 ```cpp
 class file_open_error : public std::runtime_error {
@@ -393,16 +393,16 @@ public:
 };
 ```
 
-| 异常类型             | 触发场景       | 示例消息                                          |
-| -------------------- | -------------- | ------------------------------------------------- |
-| `file_open_error`    | 文件打开失败   | `Fail to open file: input.wav.`                   |
-| `header_check_error` | 文件头校验失败 | `Header: xxx is not same as shine.`               |
-| `file_version_error` | 配置指纹不一致 | `Please Regenerate Audio Model Version Mismatch.` |
-| `parameter_error`    | 参数校验失败   | `Parameter Error: offset exceeds audio length.`   |
-| `type_error`         | 类型转换错误   | `Type Error: invalid FFT size value.`             |
-| `audio_file_error`   | 音频处理错误   | `Audio File Error: unsupported format.`           |
+| Exception Type       | Trigger Condition            | Example Message                                   |
+| -------------------- | ---------------------------- | ------------------------------------------------- |
+| `file_open_error`    | File open failure            | `Fail to open file: input.wav.`                   |
+| `header_check_error` | Header magic check failure   | `Header: xxx is not same as shine.`               |
+| `file_version_error` | Config fingerprint mismatch  | `Please Regenerate Audio Model Version Mismatch.` |
+| `parameter_error`    | Parameter validation failure | `Parameter Error: offset exceeds audio length.`   |
+| `type_error`         | Type conversion error        | `Type Error: invalid FFT size value.`             |
+| `audio_file_error`   | Audio processing error       | `Audio File Error: unsupported format.`           |
 
-各模块在检测到异常条件时直接抛出对应类型，顶层 `main` 函数统一捕获并输出错误信息：
+Each module throws the corresponding exception type upon detecting an error condition, and the top-level `main` function catches and logs all errors uniformly:
 
 ```cpp
 int main(int argc, char *argv[]) {
@@ -428,9 +428,9 @@ void libUTAU::CheckPara(const lessAudioModel& audioModel) {
 }
 ```
 
-## 6. 条件编译开关
+## 6. Conditional Compilation Toggles
 
-调试、数据转存与性能评估三类输出由 `DEBUG_MODE`、`DUMP_DATA`、`TIME_EVAL` 三个宏控制，可在 CMake 的 Debug 构建类型下统一开启，亦可通过 `lessconfig.ini` 的 `[config] debug = 1` 在运行期启用调试模式：
+Diagnostic output for debugging, data dumping, and performance evaluation is controlled by `DEBUG_MODE`, `DUMP_DATA`, and `TIME_EVAL`. These macros can be enabled together in CMake Debug builds, or debug mode can be toggled at runtime via `[config] debug = 1` in `lessconfig.ini`:
 
 ```cmake
 if(CMAKE_BUILD_TYPE MATCHES Debug)

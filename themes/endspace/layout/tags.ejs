@@ -1,4 +1,4 @@
-<% const allTags = site.tags.toArray ? site.tags.toArray() : []; const hot = allTags.filter(t =>
+<% const allTags = page.zhTags ? page.zhTags : (site.tags.toArray ? site.tags.toArray() : []); const hot = allTags.filter(t =>
 (t.posts ? t.posts.length : t.length) >= 4); const normal = allTags.filter(t => { const n = t.posts
 ? t.posts.length : t.length; return n >= 2 && n < 4; }); const rare = allTags.filter(t => (t.posts ?
 t.posts.length : t.length) < 2); const byCount = (a, b) => (b.posts ? b.posts.length : b.length) -

@@ -1,43 +1,43 @@
 ---
-title: 'TinyVision 手动构建 Linux 6.1 + Debian 12 镜像'
+title: 'Manually Building a Linux 6.1 + Debian 12 Image for TinyVision'
 tags: [Linux, Allwinner, Arm]
 date: 2023-12-20 00:00:00
 ---
 
-## 构建 SyterKit 作为 Bootloader
+## Building SyterKit as the Bootloader
 
-SyterKit 是一个纯裸机框架，用于 TinyVision 或者其他 v851se/v851s/v851s3/v853 等芯片的开发板，SyterKit 使用 CMake 作为构建系统构建，支持多种应用与多种外设驱动。同时 SyterKit 也具有启动引导的功能，可以替代 U-Boot 实现快速启动
+SyterKit is a bare-metal framework designed for TinyVision and development boards powered by SoCs such as v851se, v851s, v851s3, and v853. Built with CMake, SyterKit supports multiple applications and peripheral drivers, and also provides bootloader functionality to replace U-Boot for fast startup.
 
-### 获取 SyterKit 源码
+### Getting the SyterKit Source Code
 
-SyterKit 源码位于GitHub，可以前往下载。
+The SyterKit source code is hosted on GitHub and can be cloned as follows:
 
 ```shell
 git clone https://github.com/YuzukiHD/SyterKit.git
 ```
 
-### 从零构建 SyterKit
+### Building SyterKit from Scratch
 
-构建 SyterKit 非常简单，只需要在 Linux 操作系统中安装配置环境即可编译。SyterKit 需要的软件包有：
+Building SyterKit is straightforward and only requires installing the toolchain on Linux. SyterKit depends on the following packages:
 
 - `gcc-arm-none-eabi`
 - `CMake`
 
-对于常用的 Ubuntu 系统，可以通过如下命令安装
+On Ubuntu systems, install them with:
 
 ```shell
 sudo apt-get update
 sudo apt-get install gcc-arm-none-eabi cmake build-essential -y
 ```
 
-然后新建一个文件夹存放编译的输出文件，并且进入这个文件夹
+Create a build directory and change into it:
 
 ```shell
 mkdir build
 cd build
 ```
 
-然后运行命令编译 SyterKit
+Configure and compile SyterKit:
 
 ```shell
 cmake ..
@@ -46,89 +46,89 @@ make
 
 ![f6cd8396-6b9e-4171-a32f-b6e908fa1fb9-image.png](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/1702729920306-f6cd8396-6b9e-4171-a32f-b6e908fa1fb9-image.png)
 
-编译后的可执行文件位于 `build/app` 中，这里包括 SyterKit 的多种APP可供使用。
+The compiled binaries are placed under `build/app`, which contains various SyterKit applications.
 
 ![ecd7330e-1281-4296-9de7-0433e12fef2f-image.png](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/1702729933404-ecd7330e-1281-4296-9de7-0433e12fef2f-image.png)
 
-这里我们使用的是 `syter_boot` 作为启动引导。进入 syter_boot 文件夹，可以看到这些文件
+Here we use `syter_boot` as the bootloader. Inside the `syter_boot` directory, you will find the following output files:
 
 ![d631adb8-9d69-4f38-99f4-f080a3d04cc4-image.png](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/1702729955121-d631adb8-9d69-4f38-99f4-f080a3d04cc4-image.png)
 
-由于 TinyVision 是 TF 卡启动，所以我们需要用到 `syter_boot_bin_card.bin`
+Since TinyVision boots from a TF card, we need `syter_boot_bin_card.bin`:
 
 ![0bee1188-3372-4a0a-94c3-5ae19322eab3-image.png](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/1702729964449-0bee1188-3372-4a0a-94c3-5ae19322eab3-image.png)
 
-## 编译 Linux-6.1 内核
+## Compiling the Linux 6.1 Kernel
 
-由于 Debian 12 配套的内核是 Linux 6.1 LTS，所以这里我们选择构建 Linux 6.1 版本内核。
+Since Debian 12 pairs with Linux 6.1 LTS, we build the Linux 6.1 kernel here.
 
-### 搭建编译环境
+### Setting Up the Build Environment
 
-安装一些必要的安装包
+Install the required build dependencies:
 
 ```
 sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf build-essential libncurses5-dev zlib1g-dev gawk flex bison quilt libssl-dev xsltproc libxml-parser-perl mercurial bzr ecj cvs unzip lsof
 ```
 
-### 获取内核源码
+### Fetching the Kernel Source
 
-内核源码托管在 Github 上，可以直接获取到，这里使用 `--depth=1` 指定 git 深度为 1 加速下载。
+The kernel source is hosted on GitHub. Use `--depth=1` to perform a shallow clone and speed up downloading:
 
 ```
 git clone http://github.com/YuzukiHD/TinyVision --depth=1
 ```
 
-然后进入内核文件夹
+Then enter the kernel source directory:
 
 ```
 cd kernel/linux-6.1
 ```
 
-### 配置内核选项
+### Configuring Kernel Options
 
-应用 defconfig
+Apply the default configuration:
 
 ```
 CROSS_COMPILE=arm-linux-gnueabihf- make ARCH=arm tinyvision_defconfig
 ```
 
-进入 `menuconfig` 配置选项
+Open `menuconfig` to enable the additional options required by systemd and Debian:
 
 ```
 CROSS_COMPILE=arm-linux-gnueabihf- make ARCH=arm menuconfig
 ```
 
-进入 `General Setup ->`，选中 `Control Group Support`
+Go to `General Setup ->` and select `Control Group Support`:
 
 ![image-20231221104449523](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/image-20231221104449523.png)
 
 ![image-20231221122711591](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/image-20231221122711591.png)
 
-前往 `File Systems` 找到 `FUSE (Filesystem in Userspace) support`
+Go to `File Systems` and enable `FUSE (Filesystem in Userspace) support`:
 
 ![image-20231221104607368](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/image-20231221104607368.png)
 
-前往 `File Systems` 找到 `Inotify support for userspace`
+Under `File Systems`, also enable `Inotify support for userspace`:
 
 ![image-20231221122848948](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/image-20231221122848948.png)
 
-编译内核
+Compile the kernel:
 
 ```
 CROSS_COMPILE=arm-linux-gnueabihf- make ARCH=arm
 ```
 
-## 使用 debootstrap 构建 debian rootfs
+## Building the Debian rootfs with debootstrap
 
-### 准备环境，依赖
+### Preparing the Environment and Dependencies
 
-下载安装依赖环境
+Install the required host packages:
 
 ```
 sudo apt install debootstrap qemu qemu-user-static qemu-system qemu-utils qemu-system-misc binfmt-support dpkg-cross debian-ports-archive-keyring --no-install-recommends
 ```
 
-生成目标镜像，配置环境，这里我们生成一个 1024M 的镜像文件用于存放 rootfs
+Create a 1024MB ext4 image file to hold the rootfs and mount it:
 
 ```shell
 dd if=/dev/zero of=rootfs.img bs=1M count=1024
@@ -137,9 +137,9 @@ mkfs.ext4 rootfs.img
 sudo mount rootfs.img rootfs
 ```
 
-### 开始构建基础 rootfs
+### Bootstrapping the Base rootfs
 
-这里我们选择最新的 debian12 (bookwarm) 作为目标镜像，使用清华源来构建，输出到目标目录 rootfs_data 文件夹中。新版本的 debootstrap 只需要运行一次即可完成两次 stage 的操作，相较于老版本方便许多。
+Here we select Debian 12 (`bookworm`) as the target distribution and use the Tsinghua mirror to bootstrap into the `rootfs_data` directory. Newer versions of `debootstrap` complete both stages in a single invocation, which is much simpler than older workflows.
 
 ```shell
 sudo debootstrap --arch=armhf bookworm rootfs_data https://mirrors.tuna.tsinghua.edu.cn/debian/
@@ -147,11 +147,11 @@ sudo debootstrap --arch=armhf bookworm rootfs_data https://mirrors.tuna.tsinghua
 
 ![image-20231221093653561](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/image-20231221093653561.png)
 
-看到 `I: Base system installed successfully.` 就是构建完成了
+Seeing `I: Base system installed successfully.` indicates the base bootstrap has finished.
 
 ![image-20231221094602269](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/image-20231221094602269.png)
 
-等待构建完成后，使用chroot进入到目录，这里编写一个挂载脚本方便挂载使用，新建文件 `ch-mount.sh` 并写入以下内容：
+Once complete, enter the rootfs using `chroot`. Create a helper mount script `ch-mount.sh` with the following contents:
 
 ```bash
 #!/bin/bash
@@ -194,20 +194,20 @@ else
 fi
 ```
 
-然后赋予脚本执行的权限
+Make the script executable:
 
 ```shell
 chmod 777 ch-mount.sh
 ```
 
-- 使用 `./ch-mount.sh -m rootfs_data` 挂载
-- 使用 `./ch-mount.sh -u rootfs_data` 卸载
+- Mount and chroot with `./ch-mount.sh -m rootfs_data`
+- Unmount with `./ch-mount.sh -u rootfs_data`
 
-执行挂载，可以看到进入了 debian 的 rootfs
+Run the mount command to enter the Debian rootfs environment:
 
 ![image-20231221094725953](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/image-20231221094725953.png)
 
-配置系统字符集，选择 en_US 作为默认字符集
+Configure system locales and select `en_US.UTF-8` as the default:
 
 ```shell
 export LC_ALL=en_US.UTF-8
@@ -215,33 +215,33 @@ apt-get install locales
 dpkg-reconfigure locales
 ```
 
-选择一个就可以
+Select an entry from the list:
 
 ![image-20231221095332517](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/image-20231221095332517.png)
 
-直接 OK 下一步
+Select OK to proceed:
 
 ![image-20231221095409399](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/image-20231221095409399.png)
 
-安装 Linux 基础工具
+Install core Linux utilities:
 
 ```
 apt install sudo ssh openssh-server net-tools ethtool wireless-tools network-manager iputils-ping rsyslog alsa-utils bash-completion gnupg busybox kmod wget git curl --no-install-recommends
 ```
 
-安装编译工具
+Install build tools:
 
 ```bash
 apt install build-essential
 ```
 
-安装 Linux nerd 工具
+Install common CLI utilities:
 
 ```
 apt install vim nano neofetch
 ```
 
-设置本机入口 ip 地址
+Configure `/etc/hosts`:
 
 ```
 cat <<EOF > /etc/hosts
@@ -253,7 +253,7 @@ ff02::2         ip6-allrouters
 EOF
 ```
 
-配置网卡
+Configure the network interface:
 
 ```
 mkdir -p /etc/network
@@ -266,7 +266,7 @@ iface eth0 inet dhcp
 EOF
 ```
 
-配置 DNS 地址
+Configure DNS servers:
 
 ```
 cat >/etc/resolv.conf <<EOF
@@ -275,7 +275,7 @@ nameserver 8.8.8.8
 EOF
 ```
 
-配置分区
+Configure partition mounts in `/etc/fstab`:
 
 ```
 cat >/etc/fstab <<EOF
@@ -285,57 +285,57 @@ cat >/etc/fstab <<EOF
 EOF
 ```
 
-配置 root 密码
+Set the `root` password:
 
 ```
 passwd
 ```
 
-配置主机名
+Set the hostname:
 
 ```
 echo TinyVision > /etc/hostname
 ```
 
-退出 chroot
+Exit `chroot`:
 
 ```
 exit
 ```
 
-取消挂载 chroot
+Unmount the `chroot` filesystems:
 
 ```
 ./ch-mount.sh -u rootfs_data/
 ```
 
-### 拷贝 rootfs 到镜像中
+### Copying the rootfs into the Image
 
 ```
 sudo cp -raf rootfs_data/* rootfs
 ```
 
-取消挂载
+Unmount the image:
 
 ```
 sudo umount rootfs
 ```
 
-至此 debian rootfs 就制作好了。
+The Debian rootfs image is now ready.
 
-## 打包固件
+## Packaging the Firmware
 
-编译完成 bootloader，内核，rootfs 后，还需要打包固件成为可以 dd 写入的固件，这里我们使用 genimage 工具来生成构建。
+With the bootloader, kernel, and rootfs built, we package them into a `dd`-flashable disk image using `genimage`.
 
-# 生成刷机镜像
+# Generating the Flashable Image
 
-编译内核后，可以在文件夹 `arch/arm/boot/dts/allwinner` 生成`sun8i-v851se-tinyvision.dtb` ，在文件夹`arch/arm/boot` 生成 `zImage` ，把他们拷贝出来。
+After compiling the kernel, copy out `sun8i-v851se-tinyvision.dtb` from `arch/arm/boot/dts/allwinner` and `zImage` from `arch/arm/boot`.
 
 ![33140ec9-fd56-4cef-9250-ffa210b74178.png](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/1702731217300-33140ec9-fd56-4cef-9250-ffa210b74178.png)
 
-然后将 `sun8i-v851se-tinyvision.dtb` 改名为 `sunxi.dtb` ，这个设备树名称是定义在 SyterKit 源码中的，如果之前修改了 SyterKit 的源码需要修改到对应的名称，SyterKit 会去读取这个设备树。
+Rename `sun8i-v851se-tinyvision.dtb` to `sunxi.dtb`. This filename is defined in the SyterKit source code (unless modified there), and SyterKit looks for it when loading the device tree.
 
-然后编写一个 `config.txt` 作为配置文件
+Next, create a `config.txt` configuration file:
 
 ```
 [configs]
@@ -344,28 +344,28 @@ mac_addr=4a:13:e4:f9:79:75
 bootdelay=3
 ```
 
-### 安装 GENIMAGE
+### Installing genimage
 
-这里我们使用 genimage 作为打包工具
+We use `genimage` as the image packaging tool:
 
 ```
-sudo apt-get install libconfuse-dev #安装genimage依赖库
-sudo apt-get install genext2fs      # 制作镜像时genimage将会用到
+sudo apt-get install libconfuse-dev # Install genimage dependency library
+sudo apt-get install genext2fs      # Used by genimage when generating images
 git clone https://github.com/pengutronix/genimage.git
 cd genimage
-./autogen.sh                        # 配置生成configure
-./configure                         # 配置生成makefile
+./autogen.sh                        # Generate configure script
+./configure                         # Generate Makefile
 make
 sudo make install
 ```
 
-编译后运行试一试，这里正常
+Run `genimage` after building to verify it works properly:
 
 ![8dd643b9-5f40-4b9e-a355-457fd80d8c5b.png](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/1702731225454-8dd643b9-5f40-4b9e-a355-457fd80d8c5b.png)
 
-### 使用 GENIMAGE 打包固件
+### Packaging the Firmware with genimage
 
-编写 genimage.cfg 作为打包的配置
+Create `genimage.cfg` to define the image layout:
 
 ```cfg
 image boot.vfat {
@@ -408,7 +408,7 @@ image sdcard.img {
 }
 ```
 
-由于genimage的脚本比较复杂，所以编写一个 `genimage.sh` 作为简易使用的工具
+Because invoking `genimage` directly requires several path arguments, create a wrapper script `genimage.sh` for convenience:
 
 ```sh
 #!/usr/bin/env bash
@@ -461,11 +461,11 @@ genimage \
 	--config "${GENIMAGE_CFG}"
 ```
 
-准备完成，文件如下所示
+Once prepared, the directory contents look as follows:
 
 ![8986491d-003b-479e-9ef0-01f3c93ca43c.png](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/1702731236382-8986491d-003b-479e-9ef0-01f3c93ca43c.png)
 
-运行命令进行打包
+Run the script to package the image:
 
 ```
 chmod 777 genimage.sh
@@ -474,8 +474,8 @@ chmod 777 genimage.sh
 
 ![1ad6cdd4-59b6-4089-a5f4-2aac0e3538ef.png](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/1702731309228-1ad6cdd4-59b6-4089-a5f4-2aac0e3538ef.png)
 
-打包完成，可以找到 `sdcard.img`
+Once packaging completes, `sdcard.img` is generated.
 
-使用软件烧录固件到TF卡上
+Flash the firmware image onto a TF card:
 
 ![d06e037d-102f-46cc-80c1-49b47f72b8b1.png](../images/post/2023-12-20-tinyvision-linux-6-1-debian12/1702731317182-d06e037d-102f-46cc-80c1-49b47f72b8b1.png)

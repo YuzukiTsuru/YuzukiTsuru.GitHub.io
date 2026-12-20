@@ -1,36 +1,36 @@
 ---
-title: 'TinyPower 电压刷写'
+title: 'TinyPower Voltage Flashing'
 tags: [Hardware, SoC]
 date: 2024-01-25 00:00:00
 ---
 
-TinyPower 是 AXP 系列的电源模组，AXP系列的 PMU 支持通过 IIC 配置电压，也可以通过刷写 eFUSE 来设置每次启动的默认电压。
+TinyPower is an AXP-series power module. AXP-series PMUs support configuring voltages over I2C, as well as setting the default boot voltage by flashing eFUSE.
 
-## 刷写器 AXP Prog 固件下载
+## Flashing Firmware to the AXP Prog Programmer
 
-准备：
+Prerequisites:
 
 - STM32 ST-LINK Utility v4.1.0 setup.exe
 
 - ST-Link
 - AXP Prog
 
-先通过杜邦线连接上 AXP Prog
+First, connect to the AXP Prog using DuPont jumper wires:
 
 ![EB51A6BB224FAA5CB867514BAD9F83B1](../images/post/2024-01-25-tinypower-voltage-flash/EB51A6BB224FAA5CB867514BAD9F83B1.png)
 
-打开 STM32 ST-LINK Utility ，连接烧录器
+Open STM32 ST-LINK Utility and connect to the programmer:
 
 ![image-20240125194132503](../images/post/2024-01-25-tinypower-voltage-flash/image-20240125194132503.png)
 
-打开固件
+Open the firmware file:
 
 ![image-20240125194149079](../images/post/2024-01-25-tinypower-voltage-flash/image-20240125194149079.png)
 
-开始下载
+Start flashing:
 
 ![image-20240125194204956](../images/post/2024-01-25-tinypower-voltage-flash/image-20240125194204956.png)
 
-下载完毕，插入 USB 可以看到新设备
+Once flashing is complete, plug in the USB cable and a new device will be detected:
 
 ![image-20240125194253359](../images/post/2024-01-25-tinypower-voltage-flash/image-20240125194253359.png)

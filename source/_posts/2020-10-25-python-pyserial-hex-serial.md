@@ -1,10 +1,10 @@
 ---
-title: Python 中使用PySerial串口通信向串口发送十六进制通信指令
+title: Sending Hexadecimal Commands Over a Serial Port with PySerial in Python
 tags: [USB, Python, Algorithm]
 date: 2020-10-25 00:00:00
 ---
 
-使用`binascii`进行转换。
+Convert hex strings to bytes using `binascii`.
 
 ```python
 import binascii

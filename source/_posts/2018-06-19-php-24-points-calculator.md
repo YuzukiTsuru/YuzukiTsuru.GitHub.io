@@ -1,20 +1,20 @@
 ---
-title: php的24点计算器
+title: PHP 24-Game Calculator
 tags: [Web, Algorithm]
 date: 2018-06-19 00:00:00
 ---
 
-最近学了PHP，又写了个24点计算器，采用2个页面。一个输入，一个输出。
+After learning PHP recently, I built a 24-game calculator across two pages: one for input and one for output.
 
 ```php
 <html>
  <body>
- <title>24点计算器</title>
+ <title>24-Game Calculator</title>
  <form action="2.php" method="post">
-第一个<input type="text" name="a">
-第二个<input type="text" name="b">
-第三个<input type="text" name="c">
-第四个<input type="text" name="d">
+First <input type="text" name="a">
+Second <input type="text" name="b">
+Third <input type="text" name="c">
+Fourth <input type="text" name="d">
  <input type="submit">
 </form>
  </body>
@@ -24,17 +24,17 @@ date: 2018-06-19 00:00:00
 ```php
 <html>
  <body>
- <title>计算结果</title>
+ <title>Calculation Results</title>
 <?php
-error_reporting(E_ALL ^ E_NOTICE);   //关闭提醒
+error_reporting(E_ALL ^ E_NOTICE);   // Disable notices
 
-    $a = $_POST["a"];                //获得输入
+    $a = $_POST["a"];                // Get input
     $b = $_POST["b"];
     $c = $_POST["c"];
     $d = $_POST["d"];
 
   set_time_limit(0);
-  $values = array($a, $b, $c, $d);   //丢数组里
+  $values = array($a, $b, $c, $d);   // Store in an array
   $result = 24;
 
   $list = array();
@@ -100,9 +100,9 @@ error_reporting(E_ALL ^ E_NOTICE);   //关闭提醒
   echo "<pre>";
   ?>
 
-  <!-- 返回 -->
+  <!-- Return -->
 <form action="1.php" method="post">
- 回到上一页：
+ Return to previous page:
 <input type="submit">
 </form>
    </body>

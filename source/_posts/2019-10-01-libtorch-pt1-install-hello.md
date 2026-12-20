@@ -1,14 +1,14 @@
 ---
-title: '编辑 Libtorch，从入门到入坟（一）安装，HelloWorld'
+title: 'Programming with LibTorch (Part 1): Installation and Hello World'
 tags: [C++]
 date: 2019-10-01 00:00:00
 ---
 
-首先，下载Libtorch：https://pytorch.org/get-started/locally/
+First, download LibTorch from https://pytorch.org/get-started/locally/.
 
-然后打开你的项目，使用`CMake`构建哦w
+Next, open your project and configure it to build with `CMake`.
 
-例如我的：
+For example:
 
 ```cmake
 cmake_minimum_required(VERSION 3.15)
@@ -23,9 +23,9 @@ add_executable(TorchFly src/main.cpp)
 target_link_libraries(TorchFly ${TORCH_LIBRARIES})
 ```
 
-其中 `set(Torch_DIR ~/SDK/libtorch/share/cmake/Torch)` 就是你的Torch的路径，绝对路径与相对路径都可以。`add_executable(TorchFly src/main.cpp)` 是什么不多说了（（（
+Here, `set(Torch_DIR ~/SDK/libtorch/share/cmake/Torch)` specifies the path to LibTorch (either an absolute or relative path works), and `add_executable(TorchFly src/main.cpp)` defines the executable target.
 
-然后是CPP文件：
+Next, create the C++ source file:
 
 ```c++
 #include <torch/torch.h>
@@ -37,7 +37,7 @@ int main() {
 }
 ```
 
-好了，运行就会输出：
+Running the program produces the following output:
 
 ```
  1  0  0  0
@@ -47,7 +47,7 @@ int main() {
 [ Variable[CPUFloatType]{4,4} ]
 ```
 
-如果出现：
+If you encounter the following error:
 
 ```c
 dyld: Library not loaded: @rpath/libmklml.dylib
@@ -55,4 +55,4 @@ Referenced from: ~/libtorch/lib/libtorch.dylib
 Reason: image not found
 ```
 
-下载：https://github.com/intel/mkl-dnn/releases 中对于你的系统的版本，解压后把lib文件夹的 `.dylib` 文件拷贝到 `libtorch/lib/` 里。
+Download the release matching your system from https://github.com/intel/mkl-dnn/releases, extract it, and copy the `.dylib` files from its `lib` directory into `libtorch/lib/`.

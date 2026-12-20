@@ -1,20 +1,20 @@
 ---
-title: OpenixCLI process 模块：多阶段进度追踪与原子状态管理
+title: 'OpenixCLI process Module: Multi-Stage Progress Tracking and Atomic State Management'
 tags: [Embedded, Rust, OpenixCLI]
 date: 2026-04-26 00:00:00
 permalink: /posts/openixcli-process-module/
 mathjax: true
 ---
 
-本文分析 OpenixCLI 中 `process` 模块的多阶段进度建模、线程安全状态管理及双模式展示机制。嵌入式固件刷写跨越设备检测、DRAM 初始化、U-Boot 下载、设备重连与大体积分区写入等多个耗时高度不均的阶段。`process` 模块借助原子计数器、互斥保护状态与惰性全局单例，为 CLI 进度条（`indicatif`）与 TUI 定时轮询快照提供统一的进度与速率数据源。
+This article analyzes the multi-stage progress modeling, thread-safe state management, and dual-mode presentation mechanisms of the `process` module in OpenixCLI. Embedded firmware flashing spans multiple stages with highly uneven durations, including device detection, DRAM initialization, U-Boot download, device reconnection, and large partition transfers. Leveraging atomic counters, mutex-protected state, and lazy global singletons, the `process` module provides a unified progress and transfer-rate data source for both CLI progress bars (`indicatif`) and periodic TUI polling snapshots.
 
-## 1. 模块组成与核心类型
+## 1. Module Structure and Core Types
 
-`src/process/` 目录包含全局状态核心 `global_progress.rs`、阶段序列定义 `stages.rs` 与门面封装 `reporter.rs`，对外导出 `multi_progress`、`StageType`、`ProgressReporter` 与 `FlashStages`。
+The `src/process/` directory comprises the global state core `global_progress.rs`, stage sequence definitions `stages.rs`, and the facade wrapper `reporter.rs`, publicly exporting `multi_progress`, `StageType`, `ProgressReporter`, and `FlashStages`.
 
-全流程共划分为 10 个离散阶段（`StageType`）：`Init`、`FelDram`、`FelUboot`、`FelReconnect`、`FesQuery`、`FesErase`、`FesMbr`、`FesPartitions`、`FesBoot` 与 `FesMode`。其中 `FlashStages::for_fel_mode()` 启用全部 10 个阶段，而 `FlashStages::for_fes_mode()` 跳过前 3 个 FEL 专属阶段，仅保留 7 个阶段。
+The entire workflow is divided into 10 discrete stages (`StageType`): `Init`, `FelDram`, `FelUboot`, `FelReconnect`, `FesQuery`, `FesErase`, `FesMbr`, `FesPartitions`, `FesBoot`, and `FesMode`. `FlashStages::for_fel_mode()` enables all 10 stages, whereas `FlashStages::for_fes_mode()` skips the first 3 FEL-specific stages and retains 7 stages.
 
-`GlobalProgress` 将高频更新的标量计数（总权重、已完成权重、当前阶段索引、阶段字节进度、全局已写字节数、启动标志）声明为 `AtomicU64`/`AtomicUsize`，以 `Ordering::SeqCst` 保证多线程顺序一致性，并通过 `started.swap(1, Ordering::SeqCst)` 防止进度条重复启动；而阶段列表、当前分区名、`ProgressBar` 句柄及速度时间戳等复合结构则由 `Mutex` 保护：
+`GlobalProgress` declares high-frequency scalar counters (total weight, completed weight, current stage index, stage byte progress, global written bytes, and started flag) as `AtomicU64`/`AtomicUsize` with `Ordering::SeqCst` to guarantee multi-threaded sequential consistency, using `started.swap(1, Ordering::SeqCst)` to prevent duplicate progress bar initialization. Composite structures such as the stage list, current partition name, `ProgressBar` handle, and speed timestamps are protected by `Mutex`:
 
 ```rust
 pub struct GlobalProgress {
@@ -39,36 +39,36 @@ static GLOBAL_PROGRESS: Lazy<Arc<GlobalProgress>> = Lazy::new(|| Arc::new(Global
 static TUI_MODE: AtomicBool = AtomicBool::new(false);
 ```
 
-## 2. 加权阶段进度模型
+## 2. Weighted Stage Progress Model
 
-由于分区刷写阶段（`FesPartitions`）占据绝大部分实际传输时间，`define_stages()` 为前期控制阶段分配了固定比例权重（`Init` 0–3%、`FelDram` 3–5%、`FelUboot` 5–8%、`FelReconnect` 8–10%、`FesQuery` 10–12%、`FesErase` 12–14%、`FesMbr` 14–20%），将剩余 80% 权重留给分区刷写阶段。进入 `FesPartitions` 时，调用 `set_partition_stage_weight(total_bytes)` 注入全部待写分区总字节数 `sub_total`，全局百分比按下式实时计算：
+Because the partition flashing stage (`FesPartitions`) accounts for the vast majority of actual transfer time, `define_stages()` assigns fixed proportional weights to the preliminary control stages (`Init` 0–3%, `FelDram` 3–5%, `FelUboot` 5–8%, `FelReconnect` 8–10%, `FesQuery` 10–12%, `FesErase` 12–14%, `FesMbr` 14–20%) and allocates the remaining 80% weight to partition flashing. Upon entering `FesPartitions`, `set_partition_stage_weight(total_bytes)` injects the total byte count `sub_total` across all partitions to be written, and the global percentage is computed in real time as follows:
 
-$$\text{总进度} = \text{completed_weight} + \frac{\text{stage_progress}}{\text{sub_total}} \times \text{stage_weight}$$
+$$\text{Total Progress} = \text{completed_weight} + \frac{\text{stage_progress}}{\text{sub_total}} \times \text{stage_weight}$$
 
-各阶段在整体进度轴上的权重分布如下图所示。
+The weight distribution of each stage along the overall progress axis is illustrated below.
 
 ```mermaid
 gantt
-    title FEL 模式刷写阶段权重分布
+    title FEL Mode Flashing Stage Weight Distribution
     dateFormat X
     axisFormat %s
 
-    section FEL 阶段
+    section FEL Stages
     Init            :0, 3
     DRAM Init       :3, 5
     U-Boot Download :5, 8
     Reconnecting    :8, 10
 
-    section FES 阶段
+    section FES Stages
     Query Device        :10, 12
     Erasing             :12, 14
     Writing MBR         :14, 20
     Flashing Partitions :20, 100
 ```
 
-## 3. 实时速率估算与双模式输出
+## 3. Real-Time Speed Estimation and Dual-Mode Output
 
-`update_stage_progress_with_speed(progress)` 利用 `std::time::Instant` 记录相邻两次更新的时间差 `elapsed` 与字节增量 `bytes_diff`，计算瞬时传输速率并按量级自动格式化为 `MB/s`、`KB/s` 或 `B/s`，同时拼接当前分区名与已写/总兆字节数更新终端消息：
+`update_stage_progress_with_speed(progress)` uses `std::time::Instant` to record the elapsed time `elapsed` and byte delta `bytes_diff` between consecutive updates, computes the instantaneous transfer rate, formats it automatically as `MB/s`, `KB/s`, or `B/s` based on magnitude, and updates the terminal message with the current partition name and written/total megabytes:
 
 ```rust
 pub fn update_stage_progress_with_speed(&self, progress: u64) {
@@ -91,4 +91,4 @@ pub fn update_stage_progress_with_speed(&self, progress: u64) {
 }
 ```
 
-针对两种前端展示模式，模块采用差异化输出策略：在 CLI 模式下（`TUI_MODE = false`），直接驱动 `indicatif::ProgressBar` 并以 100 ms 周期刷新旋转指示符与进度条；在 TUI 模式下（`TUI_MODE = true`），抑制标准输出进度条渲染，改由界面主循环定时调用 `global_progress().snapshot()` 获取包含精确进度、字节计数、瞬时速率、当前分区与阶段列表的 `ProgressSnapshot` 值副本进行绘制。`ProgressReporter` 对 `Arc<GlobalProgress>` 进行了轻量封装，供上层 `Logger` 与 `Flasher` 统一调用。
+For the two frontend presentation modes, the module adopts distinct output strategies: in CLI mode (`TUI_MODE = false`), it directly drives `indicatif::ProgressBar` and refreshes the spinner and progress bar at a 100 ms interval; in TUI mode (`TUI_MODE = true`), stdout progress bar rendering is suppressed, and the UI main loop periodically invokes `global_progress().snapshot()` to obtain a `ProgressSnapshot` value copy containing exact progress, byte counts, instantaneous speed, current partition, and stage list for rendering. `ProgressReporter` provides a lightweight wrapper over `Arc<GlobalProgress>` for unified invocation by upper-layer `Logger` and `Flasher` components.

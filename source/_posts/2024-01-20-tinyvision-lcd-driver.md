@@ -1,26 +1,26 @@
 ---
-title: 'TinyVision LCD 模块驱动适配'
+title: 'Adapting the LCD Module Driver for TinyVision'
 tags: [Allwinner, Arm, Display]
 date: 2024-01-20 00:00:00
 ---
 
-TinyVision 配套 LCD 模组使用 ST7789V 作为主控，模组大小为1.4寸。
+The companion LCD module for TinyVision uses the ST7789V as its display controller and has a 1.4-inch panel size.
 
-# Linux 5.15 内核适配
+# Linux 5.15 Kernel Adaptation
 
-## 驱动勾选
+## Enabling Kernel Drivers
 
-由于使用的是 SPI0，所以 TinyVision 的 LCD 模块并不支持使用MIPI-DBI进行驱动，这里我们使用普通的SPI模拟时序。
+Because it is wired to SPI0, the TinyVision LCD module does not support MIPI-DBI; instead, standard SPI timing is used to drive the display.
 
-### 勾选 SPI 驱动
+### Enabling the SPI Driver
 
-这里我们使用 SPI-NG 驱动，勾选 `<*> SPI NG Driver Support for Allwinner SoCs`
+Here we use the SPI-NG driver. Enable `<*> SPI NG Driver Support for Allwinner SoCs`.
 
 ![image-20240117100904335](../images/post/2024-01-20-tinyvision-lcd-driver/image-20240117100904335.png)
 
-### 勾选 Linux FrameBuffer 驱动
+### Enabling the Linux Framebuffer Driver
 
-前往如下地址，勾选驱动
+Navigate to the following path in `menuconfig` and enable the required drivers:
 
 ```
 Device Drivers  --->
@@ -35,18 +35,18 @@ Device Drivers  --->
 		<*>   FB driver for the ST7789V LCD Controller
 ```
 
-## 适配 FBTFT 的设备树接口
+## Adapting the FBTFT Device Tree Interface
 
-进入内核文件夹，找到 `kernel/linux-5.15/drivers/staging/fbtft/fbtft-core.c`
+In the kernel source directory, open `kernel/linux-5.15/drivers/staging/fbtft/fbtft-core.c`.
 
-添加头文件
+Add the following header files:
 
 ```c
 #include <linux/gpio.h>
 #include <linux/of_gpio.h>
 ```
 
-修改 `fbtft_request_one_gpio` 函数，如下
+Modify the `fbtft_request_one_gpio` function as follows:
 
 ```c
 static int fbtft_request_one_gpio(struct fbtft_par *par,
@@ -89,9 +89,9 @@ static int fbtft_request_one_gpio(struct fbtft_par *par,
 }
 ```
 
-## 编写配套屏幕 ST7789v 驱动
+## Writing the ST7789V Panel Driver
 
-进入内核文件夹，找到 `kernel/linux-5.15/drivers/staging/fbtft/fb_st7789v.c` 修改文件如下：
+In the kernel source directory, open `kernel/linux-5.15/drivers/staging/fbtft/fb_st7789v.c` and update it as follows:
 
 ```c
 // SPDX-License-Identifier: GPL-2.0+
@@ -436,7 +436,7 @@ MODULE_AUTHOR("Dennis Menschel");
 MODULE_LICENSE("GPL");
 ```
 
-## 编写设备树
+## Configuring the Device Tree
 
 ```
 &pio {
@@ -496,21 +496,21 @@ MODULE_LICENSE("GPL");
 };
 ```
 
-# Linux 4.9 内核适配
+# Linux 4.9 Kernel Adaptation
 
-## 驱动勾选
+## Enabling Kernel Drivers
 
-由于使用的是 SPI0，所以 TinyVision 的 LCD 模块并不支持使用MIPI-DBI进行驱动，这里我们使用普通的SPI模拟时序。
+Because it is wired to SPI0, the TinyVision LCD module does not support MIPI-DBI; instead, standard SPI timing is used to drive the display.
 
-### 勾选 SPI 驱动
+### Enabling the SPI Driver
 
-这里我们使用 SPI-NG 驱动，勾选 `<*> SPI NG Driver Support for Allwinner SoCs`
+Here we use the SPI-NG driver. Enable `<*> SPI NG Driver Support for Allwinner SoCs`.
 
 ![image-20240117100904335](../images/post/2024-01-20-tinyvision-lcd-driver/image-20240117100904335.png)
 
-### 勾选 Linux FrameBuffer 驱动
+### Enabling the Linux Framebuffer Driver
 
-前往如下地址，勾选驱动
+Navigate to the following path in `menuconfig` and enable the required drivers:
 
 ```
 Device Drivers  --->
@@ -525,17 +525,17 @@ Device Drivers  --->
 		<*>   FB driver for the ST7789V LCD Controller
 ```
 
-## 适配 FBTFT 的设备树接口
+## Adapting the FBTFT Device Tree Interface
 
-进入内核文件夹，找到 `lichee/linux-4.9/drivers/staging/fbtft/fbtft-core.c`
+In the kernel source directory, open `lichee/linux-4.9/drivers/staging/fbtft/fbtft-core.c`.
 
-添加头文件
+Add the following header file:
 
 ```
 #include <linux/sunxi-gpio.h>
 ```
 
-修改驱动注册接口
+Modify the GPIO registration functions as follows:
 
 ```c
 static int fbtft_request_one_gpio(struct fbtft_par *par,
@@ -622,7 +622,7 @@ static int fbtft_request_gpios_dt(struct fbtft_par *par)
 }
 ```
 
-## 编写配套屏幕 ST7789v 驱动
+## Writing the ST7789V Panel Driver
 
 ```c
 /*
@@ -916,7 +916,7 @@ MODULE_AUTHOR("Dennis Menschel");
 MODULE_LICENSE("GPL");
 ```
 
-## 编写设备树
+## Configuring the Device Tree
 
 ```
 &pio {
@@ -989,9 +989,9 @@ MODULE_LICENSE("GPL");
 };
 ```
 
-# 显示 Linux 终端
+# Displaying the Linux Console
 
-前往驱动勾选如下选项
+Navigate to the kernel configuration menu and enable the following options:
 
 ```
 Device Drivers  --->
@@ -1005,4 +1005,4 @@ Device Drivers  --->
 
 ![image-20240117101158050](../images/post/2024-01-20-tinyvision-lcd-driver/image-20240117101158050.png)
 
-然后在 `bootargs` 添加一行 `console=tty0` 即可显示。
+Then append `console=tty0` to `bootargs` to display the Linux console on the screen.

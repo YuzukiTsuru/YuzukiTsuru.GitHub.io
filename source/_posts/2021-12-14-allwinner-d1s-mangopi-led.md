@@ -1,46 +1,46 @@
 ---
-title: 'Allwinner D1s MangoPi：没资料也要点灯！！'
+title: 'Allwinner D1s MangoPi: Blinking an LED Without Documentation'
 tags: [Linux, Embedded, RISC-V]
 date: 2021-12-14 00:00:00
 ---
 
-## 准备一下
+## Preparation
 
-- 20211210_rgb800480_uart3.img 镜像文件
-- adb
-- 原理图\*1
+- `20211210_rgb800480_uart3.img` image file
+- `adb`
+- 1x schematic
 
-## 咱们先烧卡
+## Flashing the SD Card
 
-打开PhoenixCard，选择固件，选择启动卡，然后烧录
+Open PhoenixCard, select the firmware, choose Boot Card, and flash it.
 
 ![image](/images/post/2021-12-14-allwinner-d1s-mangopi-led/1.jpg)
 
-烧录完成了
+Flashing complete.
 
 ![image](/images/post/2021-12-14-allwinner-d1s-mangopi-led/2.jpg)
 
-## 启动TTY
+## Starting TTY
 
-连上卡，电脑，启动adb
+Insert the SD card, connect to the PC, and start `adb`:
 
 ```
 adb shell
 ```
 
-然后就启动tty了（（
+That opens the TTY shell.
 
 ![image](/images/post/2021-12-14-allwinner-d1s-mangopi-led/4.jpg)
 
-## 看看原理图
+## Checking the Schematic
 
-咱要点的灯原理图上是PD22
+According to the schematic, the target LED is connected to `PD22`.
 
 ![image](/images/post/2021-12-14-allwinner-d1s-mangopi-led/5.jpg)
 
-## 点灯点灯
+## Blinking the LED
 
-先看看PD22是哪一个IO
+First, check which GPIO number `PD22` maps to:
 
 ```
 cat /sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins
@@ -48,24 +48,24 @@ cat /sys/kernel/debug/pinctrl/2000000.pinctrl/pinmux-pins
 
 ![image](/images/post/2021-12-14-allwinner-d1s-mangopi-led/6.jpg)
 
-嗯，是118脚，导出这个脚
+It is pin 118. Export this pin:
 
 ```
 echo 118 > /sys/class/gpio/export
 ```
 
-点灯
+Toggle the LED:
 
 ```
 cd /sys/class/gpio/gpio118
 
 echo out > direction
-echo 1 > value  #LED熄灭
-echo 0 > value  #LED点亮
+echo 1 > value  # LED off
+echo 0 > value  # LED on
 ```
 
-然后亮了，顿时索然无味
+The LED lit up, completing the bring-up.
 
 ![image](/images/post/2021-12-14-allwinner-d1s-mangopi-led/7.jpg)
 
-摸了
+Done for now.

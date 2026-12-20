@@ -1,8 +1,8 @@
 <%
   const endspace = theme.endspace || {};
   const banner = endspace.homepage_banner || {};
-  // Check if this is the homepage: path is 'index.html'
-  const isIndex = typeof page !== 'undefined' && page.path === 'index.html';
+  // Check if this is the homepage: path is 'index.html' or 'zh/index.html'
+  const isIndex = typeof page !== 'undefined' && (page.path === 'index.html' || page.path === 'zh/index.html');
   const showBanner = isIndex && banner.enable;
   const marquee = endspace.banner_watermark_text || 'CLOUD09_SPACE';
   const cover = (post && (post.cover || (typeof postCover === 'function' ? postCover(post) : ''))) || '';

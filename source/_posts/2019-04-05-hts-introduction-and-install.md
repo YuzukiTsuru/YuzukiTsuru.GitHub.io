@@ -1,14 +1,14 @@
 ---
-title: HTS的介绍与安装
+title: Introduction and Installation of HTS
 tags: ['Speech Synthesis']
 date: 2019-04-05 00:00:00
 ---
 
 <h3>HTS - HMM-based speech synthesis system</h3>
 
-HTS是什么？
+What is HTS?
 
-HTS官网上这样说：
+As stated on the official HTS website:
 
 <blockquote>
   Introduction
@@ -22,53 +22,53 @@ HTS官网上这样说：
   In this tutorial, the system architecture is outlined, and then basic techniques used in the system, including algorithms for speech parameter generation from HMM, are described with simple examples. Relation to the unit selection approach, trajectory modeling, recent improvements, and evaluation methodologies are are summarized. Techniques developed for increasing the flexibility and improving the speech quality are also reviewed.
 </blockquote>
 
-说简单点，HTS就是一个基于参数合成的基于隐马尔可夫模型（Hidden Markov Model，HMM）的一个语料库语音合成系统。
+Simply put, HTS is a corpus-based parametric speech synthesis system built on Hidden Markov Models (HMM).
 
-<h3>隐马尔可夫模型（Hidden Markov Model，HMM）</h3>
+<h3>Hidden Markov Model (HMM)</h3>
 
-隐马尔可夫模型（Hidden Markov Model，HMM）是统计模型，它用来描述一个含有隐含未知参数的马尔可夫过程。其难点是从可观察的参数中确定该过程的隐含参数。然后利用这些参数来作进一步的分析，例如模式识别。
+A Hidden Markov Model (HMM) is a statistical model used to describe a Markov process with hidden, unknown parameters. The core challenge is determining the hidden parameters of the process from observable parameters, and then using these parameters for further analysis such as pattern recognition.
 
-HMM（隐马尔可夫模型）是用来描述隐含未知参数的统计模型，举一个经典的例子：一个东京的朋友每天根据天气{下雨，天晴}决定当天的活动{公园散步,购物,清理房间}中的一种，我每天只能在twitter上看到她发的推“啊，我前天公园散步、昨天购物、今天清理房间了！”，那么我可以根据她发的推特推断东京这三天的天气。在这个例子里，显状态是活动，隐状态是天气。
+An HMM is a statistical model for describing hidden unknown parameters. Consider a classic example: a friend in Tokyo chooses one daily activity from {walking in the park, shopping, cleaning the room} based on the weather {rainy, sunny}. Every day I can only see her post on Twitter: "I walked in the park the day before yesterday, went shopping yesterday, and cleaned the room today." Based on her tweets, I can infer the weather in Tokyo over those three days. In this example, the observable states are the activities, and the hidden states are the weather conditions.
 
-任何一个HMM都可以通过下列五元组来描述：
+Any HMM can be described by the following five-tuple:
 
-| obs     | 观测序列                              |
-| ------- | ------------------------------------- |
-| states  | 隐状态                                |
-| start_p | 初始概率（隐状态）                    |
-| trans_p | 转移概率（隐状态）                    |
-| emit_p  | 发射概率 （隐状态表现为显状态的概率） |
+| obs     | Observation sequence                                                 |
+| ------- | -------------------------------------------------------------------- |
+| states  | Hidden states                                                        |
+| start_p | Initial probability (hidden states)                                  |
+| trans_p | Transition probability (hidden states)                               |
+| emit_p  | Emission probability (probability of a hidden state emitting an obs) |
 
-下面用一个简单的例子来阐述：
+Let us illustrate this with a simple example:
 
-假设我手里有三个不同的骰子。第一个骰子是我们平常见的骰子（称这个骰子为D6），6个面，每个面（1，2，3，4，5，6）出现的概率是1/6。第二个骰子是个四面体（称这个骰子为D4），每个面（1，2，3，4）出现的概率是1/4。第三个骰子有八个面（称这个骰子为D8），每个面（1，2，3，4，5，6，7，8）出现的概率是1/8。
+Suppose I have three different dice. The first is a standard six-sided die (called D6), where each face (1, 2, 3, 4, 5, 6) appears with probability 1/6. The second is a four-sided tetrahedral die (called D4), where each face (1, 2, 3, 4) appears with probability 1/4. The third is an eight-sided die (called D8), where each face (1, 2, 3, 4, 5, 6, 7, 8) appears with probability 1/8.
 
-假设我们开始掷骰子，我们先从三个骰子里挑一个，挑到每一个骰子的概率都是1/3。然后我们掷骰子，得到一个数字，1，2，3，4，5，6，7，8中的一个。不停的重复上述过程，我们会得到一串数字，每个数字都是1，2，3，4，5，6，7，8中的一个。例如我们可能得到这么一串数字（掷骰子10次）：1 6 3 5 2 7 3 5 2 4
+Suppose we start rolling dice: first, we pick one of the three dice at random, each with probability 1/3. Then we roll it and obtain a number from 1, 2, 3, 4, 5, 6, 7, 8. Repeating this process yields a sequence of numbers, each in {1, 2, 3, 4, 5, 6, 7, 8}. For example, after 10 rolls we might obtain: `1 6 3 5 2 7 3 5 2 4`.
 
-这串数字叫做可见状态链。但是在隐马尔可夫模型中，我们不仅仅有这么一串可见状态链，还有一串隐含状态链。在这个例子里，这串隐含状态链就是你用的骰子的序列。比如，隐含状态链有可能是：D6 D8 D8 D6 D4 D8 D6 D6 D4 D8
+This sequence of numbers is called the observable state chain. In an HMM, however, we have not only this observable state chain, but also a hidden state chain. In this example, the hidden state chain is the sequence of dice you used, such as: `D6 D8 D8 D6 D4 D8 D6 D6 D4 D8`.
 
-一般来说，HMM中说到的马尔可夫链其实是指隐含状态链，因为隐含状态（骰子）之间存在转换概率（transition probability）。在我们这个例子里，D6的下一个状态是D4，D6，D8的概率都是1/3。D4，D8的下一个状态是D4，D6，D8的转换概率也都一样是1/3。这样设定是为了最开始容易说清楚，但是我们其实是可以随意设定转换概率的。比如，我们可以这样定义，D6后面不能接D4，D6后面是D6的概率是0.9，是D8的概率是0.1。这样就是一个新的HMM。
+In general, the Markov chain referred to in an HMM is the hidden state chain, because transition probabilities exist between hidden states (the dice). In our example, the transition probability from D6 to D4, D6, or D8 is 1/3 each, and similarly for D4 and D8. This uniform setting makes the example easy to explain at first, though transition probabilities can be defined arbitrarily. For instance, we could specify that D6 can never be followed by D4, while D6 is followed by D6 with probability 0.9 and by D8 with probability 0.1. That defines a different HMM.
 
-同样的，尽管可见状态之间没有转换概率，但是隐含状态和可见状态之间有一个概率叫做输出概率（emission probability）。就我们的例子来说，六面骰（D6）产生1的输出概率是1/6。产生2，3，4，5，6的概率也都是1/6。我们同样可以对输出概率进行其他定义。比如，我有一个被赌场动过手脚的六面骰子，掷出来是1的概率更大，是1/2，掷出来是2，3，4，5，6的概率是1/10。
+Likewise, although there are no transition probabilities between observable states, there is a probability linking hidden states and observable states called the emission probability. In our example, a six-sided die (D6) produces 1 with emission probability 1/6, and 2, 3, 4, 5, 6 each with probability 1/6. We can customize emission probabilities as well: suppose I have a loaded six-sided die from a casino where rolling a 1 is much more likely, with probability 1/2, while 2, 3, 4, 5, and 6 each have probability 1/10.
 
-其实对于HMM来说，如果提前知道所有隐含状态之间的转换概率和所有隐含状态到所有可见状态之间的输出概率，做模拟是相当容易的。但是应用HMM模型时候呢，往往是缺失了一部分信息的，有时候你知道骰子有几种，每种骰子是什么，但是不知道掷出来的骰子序列；有时候你只是看到了很多次掷骰子的结果，剩下的什么都不知道。如果应用算法去估计这些缺失的信息，就成了一个很重要的问题。
+In fact, for an HMM, if all transition probabilities between hidden states and all emission probabilities from hidden states to observable states are known in advance, simulation is straightforward. In practice, however, part of this information is often missing: sometimes you know the types of dice and their properties, but not the sequence of dice rolled; other times you only observe many roll outcomes and know nothing else. Applying algorithms to estimate this missing information thus becomes a central problem.
 
-<h3>HTS的模块</h3>
+<h3>Modules of HTS</h3>
 
 <ul>
-<li>Hidden semi-Markov model 隐半马尔可夫模型（HSMM）：<br/>
-为HTS提供训练，适应，合成的功能。</li>
-<li>Multi-space probability distribution for F0 F0的最大空间概率分布<br/>
-提供每帧的F0值为零或非零。</li>
-<li>Tree-based clustering based on the MDL criterion 基于MDL标准的基于树的聚类<br/>
-其中的MDL是最小描述长度的意思（因为HTK采用ML标准）</li>
-<li>Global variance 全局方差 (GV)<br/>
-让HTS可以缓解低沉的声音和平滑过度声音。</li>
+<li>Hidden semi-Markov model (HSMM):<br/>
+Provides training, adaptation, and synthesis capabilities for HTS.</li>
+<li>Multi-space probability distribution for F0:<br/>
+Models zero and non-zero F0 values for each frame.</li>
+<li>Tree-based clustering based on the MDL criterion:<br/>
+Where MDL stands for Minimum Description Length (since HTK uses the ML criterion).</li>
+<li>Global variance (GV):<br/>
+Enables HTS to mitigate muffled speech and overly smoothed transitions.</li>
 </ul>
 
-<h3>下载，安装HTS</h3>
+<h3>Downloading and Installing HTS</h3>
 
-软件环境需求:
+Software environment requirements:
 
 <ul>
 <li>HTK &amp; HDecode <br/>
@@ -83,68 +83,68 @@ http://sp-tk.sourceforge.net/</li>
 http://hts.sp.nitech.ac.jp/?Download</li>
 </ul>
 
-下载编译安装即可
+Download, compile, and install these components.
 
-<h3>HTS目录结构</h3>
+<h3>HTS Directory Structure</h3>
 
-<h4>HTS的目录</h4>
+<h4>HTS Directories</h4>
 
 <ul>
 <li>/configs<br/>
-训练中使用的配置文件。</li>
+Configuration files used during training.</li>
 <li>/edfiles<br/>
-编辑HHEd使用的文件，负责HMM的模型操作</li>
+Edit files used by HHEd for HMM model manipulation.</li>
 <li>/gen<br/>
-合成的声音（在这里查看你的结果！）</li>
+Synthesized audio (check your results here).</li>
 <li>/models<br/>
-训练中的HTK模型</li>
+HTK models during training.</li>
 <li>/proto<br/>
-原型HMM，仅在训练开始时使用</li>
+Prototype HMMs, used only at the start of training.</li>
 <li>/stats<br/>
-有关训练的统计文件，例如“发生次数和平均占用次数”</li>
+Training statistics files, such as occurrence counts and mean occupancy counts.</li>
 <li>/tree<br/>
-HTK格式的决策树聚类</li>
+Decision tree clustering in HTK format.</li>
 <li>/voices<br/>
-HTS格式的模型</li>
+Models in HTS format.</li>
 <li>/scripts<br/>
-负责训练的脚本: Config.pm 和 Training.pl</li>
+Training scripts: Config.pm and Training.pl.</li>
 <li>/data<br/>
-训练数据，其中目录结构见“Data目录”</li>
+Training data; see "Data Directory" below for its structure.</li>
 </ul>
 
-<h4>Data目录</h4>
+<h4>Data Directory</h4>
 
 <ul>
-<li>波形与音频特性<br/>
-/data/raw : 去除Wav标签的wav文件（raw格式）<br/>
-/data/mgc (或者 /mcp): mel频谱特征<br/>
-/data/lf0 : 对数基频<br/>
-/data/gv : 关于MGC和LF0的全局方差 <br/>
-/data/cmp : 合成特性 (MGC+LF0)<br/></li>
-<li>其他文件<br/>
-/data/scp : 训练/合成的列表 <br/>
-/data/win : 特征提取中使用的参数 <br/>
-/data/scripts : 数据准备中使用的脚本<br/></li>
-<li>label文件<br/>
-目录结构见“label目录”</li>
+<li>Waveforms and acoustic features<br/>
+/data/raw : Headerless wav files (raw format)<br/>
+/data/mgc (or /mcp): Mel-cepstral spectral features<br/>
+/data/lf0 : Log fundamental frequency<br/>
+/data/gv : Global variance for MGC and LF0<br/>
+/data/cmp : Combined features (MGC+LF0)<br/></li>
+<li>Other files<br/>
+/data/scp : Training/synthesis file lists<br/>
+/data/win : Parameters used in feature extraction<br/>
+/data/scripts : Scripts used in data preparation<br/></li>
+<li>Label files<br/>
+See "Label Directory" below for its structure.</li>
 </ul>
 
-<h4>label目录</h4>
+<h4>Label Directory</h4>
 
 <ul>
-<li>/data/labels/mono<br/>
-单声道标签文件（标签需要包含时间信息，因为HRest需要它。）<br/></li>
+<li>/data/labels/mono<br/>
+Monophone label files (labels must include timing information because HRest requires it).<br/></li>
 <li>/data/labels/full<br/>
-依赖于上下文的标签文件（时间信息可以省略。）<br/></li>
+Context-dependent label files (timing information may be omitted).<br/></li>
 <li>/data/labels/gen<br/>
-用于合成的依赖于上下文的标签文件</li>
+Context-dependent label files used for synthesis.</li>
 <li>/data/questions<br/>
-决策树聚类中使用的问题集</li>
+Question sets used for decision tree clustering.</li>
 <li>/data/lists<br/>
-不同的标签（不知道怎么翻译：distinct labels）</li>
+Distinct labels.</li>
 </ul>
 
-引用文章：<br/>
+References:<br/>
 https://www.cnblogs.com/skyme/p/4651331.html<br/>
 H. Zen et al., Recent development of the HMM-based speech
 synthesis system (HTS) <br/>

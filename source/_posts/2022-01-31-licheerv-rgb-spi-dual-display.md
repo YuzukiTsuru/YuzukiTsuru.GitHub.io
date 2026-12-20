@@ -1,27 +1,27 @@
 ---
-title: '使用 LicheeRV 86 Panel 与 Tina BSP 实现 RGB 与 SPI 双屏显示'
+title: 'Using LicheeRV 86 Panel with Tina BSP for Dual RGB and SPI Displays'
 tags: [Linux, SoC, 'Tina Linux']
 date: 2022-01-31 00:00:00
 ---
 
-Tina 提供了2种 SPI TFT 显示屏的驱动方式。第一种是官方推荐的 `fbdev` 方式，使用 `Framebuffer implementaion without display hardware of AW` 进行 SPI屏幕的驱动。另外一种是使用 `fbtft` 进行 SPI 屏幕驱动。 `fbdev` 方式由于 `pinctrl` 在新内核中调用方式出现修改，所以暂时无法使用。修改难度较大。`fbtft` 虽然官方wiki表明不建议在 Linux 5.4 中使用，但是其实也是可以使用的，只需要修改一下 GPIO 的注册方式就行。
+Tina provides two ways to drive an SPI TFT display. The first is the officially recommended `fbdev` method, which uses `Framebuffer implementaion without display hardware of AW` to drive the SPI screen. The second is using `fbtft` to drive the SPI screen. Because the `pinctrl` invocation API changed in the newer kernel, the `fbdev` method is currently unusable and difficult to adapt. Although the official wiki states that `fbtft` is not recommended on Linux 5.4, it can still be used by modifying how GPIOs are registered.
 
-### 先驱动 SPI 屏幕
+### Driving the SPI Display First
 
-这里驱动的屏幕所选择的是 ST7789V SPI
+The display selected here is an ST7789V SPI panel.
 
-#### 修改 FBTFT 驱动
+#### Modifying the FBTFT Driver
 
-进入 `tina-d1-open/lichee/linux-5.4/drivers/staging/fbtft` 找到 `fbtft-core.c`
+Navigate to `tina-d1-open/lichee/linux-5.4/drivers/staging/fbtft` and open `fbtft-core.c`.
 
-首先加入将要使用到的头文件
+First, include the required header files:
 
 ```c
 #include <linux/gpio.h>
 #include <linux/of_gpio.h>
 ```
 
-然后找到 `static int fbtft_request_one_gpio()` 函数，将已经弃用的端口绑定方法改为以下内容
+Next, locate the `static int fbtft_request_one_gpio()` function and replace the deprecated GPIO binding method with the following:
 
 ```c
 static int fbtft_request_one_gpio(struct fbtft_par *par,
@@ -64,7 +64,7 @@ static int fbtft_request_one_gpio(struct fbtft_par *par,
 }
 ```
 
-找到 `static void fbtft_reset()` 函数，将 RST 信号最后拉高
+Locate the `static void fbtft_reset()` function and pull the RST signal high at the end:
 
 ```c
 static void fbtft_reset(struct fbtft_par *par)
@@ -81,7 +81,7 @@ static void fbtft_reset(struct fbtft_par *par)
 }
 ```
 
-找到 `static void fbtft_set_addr_win()` 函数，添加地址偏移。否则会出现下图部分雪花屏现象。
+Locate the `static void fbtft_set_addr_win()` function and add address offsets; otherwise, partial noise artifacts will appear on the screen as shown below.
 
 ![image-20220130233626284](/images/post/2022-01-31-licheerv-rgb-spi-dual-display/image-20220130233626284.jpg)
 
@@ -113,7 +113,7 @@ static void fbtft_set_addr_win(struct fbtft_par *par, int xs, int ys, int xe,
 }
 ```
 
-找到 `fb_st7789v.c`，参照STM32的初始化函数对初始化部分进行修改。
+Open `fb_st7789v.c` and update the initialization sequence based on the STM32 initialization routine:
 
 ```c
 static int init_display(struct fbtft_par *par)
@@ -142,7 +142,7 @@ static int init_display(struct fbtft_par *par)
 }
 ```
 
-将屏幕大小配置为屏幕实际大小
+Set the display dimensions to match the actual panel resolution:
 
 ```c
 static struct fbtft_display display = {
@@ -161,13 +161,13 @@ static struct fbtft_display display = {
 };
 ```
 
-#### 设备树修改
+#### Device Tree Modifications
 
-首先打开电路图，找到 SPI 屏幕的电路。
+First, open the schematic and locate the SPI display connections.
 
 ![image-20220130234217827](/images/post/2022-01-31-licheerv-rgb-spi-dual-display/image-20220130234217827.jpg)
 
-根据电路，找到 `pio` 节点，添加 SPI0 所用引脚，`spi0_pins_a` 作为数据时钟绑定，`spi0_pins_b` 作为 CS 的绑定，并上拉。RST，DC，背光在这里不做声明。
+Based on the schematic, locate the `pio` node and add the pins used by SPI0: bind `spi0_pins_a` for data and clock, and bind `spi0_pins_b` for CS with a pull-up. RST, DC, and the backlight are not declared here.
 
 ```css
 spi0_pins_a: spi0@0 {
@@ -184,7 +184,7 @@ spi0_pins_b: spi0@1 {
 };
 ```
 
-然后找到 SPI0 节点，添加屏幕使用的设备树。使用 `pinctrl-0` 将 `pio` 中定义的 SPI 引脚进行注册。RST，DC，背光在这里进行绑定，并设置其工作电平。
+Next, locate the SPI0 node and add the device tree configuration for the display. Register the SPI pins defined under `pio` via `pinctrl-0`, and bind RST, DC, and the backlight along with their active levels.
 
 ```css
 &spi0 {
@@ -209,7 +209,7 @@ spi0_pins_b: spi0@1 {
 };
 ```
 
-最后，将不需要的屏幕关闭，方便调试
+Finally, disable unused display interfaces to simplify debugging:
 
 ```css
 &disp {
@@ -228,9 +228,9 @@ spi0_pins_b: spi0@1 {
 }
 ```
 
-#### 内核配置
+#### Kernel Configuration
 
-进入 `kernel_menuconfig` ，开启 FBTFT，关闭 RGB，MIPI 所使用的 `DISP Driver Support(sunxi-disp2)` 输出。
+Open `kernel_menuconfig`, enable FBTFT, and disable the `DISP Driver Support(sunxi-disp2)` output used by RGB and MIPI.
 
 ```
 Device Drivers  --->
@@ -244,7 +244,7 @@ Device Drivers  --->
 	 	 	  <*>   FB driver for the ST7789V LCD Controller
 ```
 
-由于上面配置关闭了 `DISP Driver Support(sunxi-disp2)` ，所用需要在 `menuconfig` 里将内核模块关闭，否则会出现找不到驱动的错误。
+Since `DISP Driver Support(sunxi-disp2)` was disabled above, you also need to disable the corresponding kernel modules in `menuconfig`; otherwise, driver-not-found errors will occur.
 
 ```
 Kernel modules  --->
@@ -255,7 +255,7 @@ Kernel modules  --->
          < > kmod-sunxi-uvc......................................... sunxi-uvc support
 ```
 
-编译，打包，使用 `fbviewer` 进行测试
+Build, pack, and test with `fbviewer`:
 
 ```
 make -j65535
@@ -266,13 +266,13 @@ fbviewer Yuzuki.jpg
 
 ![image-20220130235222641](/images/post/2022-01-31-licheerv-rgb-spi-dual-display/image-20220130235222641.jpg)
 
-### 修改为双屏驱动
+### Enabling Dual-Display Output
 
-修改双屏也很简单，SPI 屏幕调试完成之后，将刚才关闭的各类驱动打开即可。
+Configuring dual-display mode is straightforward: once the SPI display is working, simply re-enable the display drivers that were disabled earlier.
 
-#### 配置设备树
+#### Configuring the Device Tree
 
-找到 SPI0 节点，将背光 `led` 注释掉，查看电路图可知 RGB 屏幕和 SPI 屏幕使用的背光是同一个，这里不需要分开注册。
+Locate the SPI0 node and comment out the `led` backlight property. As shown in the schematic, the RGB display and SPI display share the same backlight, so it does not need to be registered separately here.
 
 ```css
 &spi0 {
@@ -297,7 +297,7 @@ fbviewer Yuzuki.jpg
 };
 ```
 
-把之前关闭的显示输出重新打开
+Re-enable the previously disabled display outputs:
 
 ```css
 &disp {
@@ -316,9 +316,9 @@ fbviewer Yuzuki.jpg
 }
 ```
 
-#### 配置内核
+#### Configuring the Kernel
 
-进入 `kernel_menuconfig` ，开启 `DISP Driver Support(sunxi-disp2)` 输出，并选择面板驱动。
+Open `kernel_menuconfig`, enable `DISP Driver Support(sunxi-disp2)`, and select the panel driver.
 
 ```
 Device Drivers  --->
@@ -336,7 +336,7 @@ Device Drivers  --->
 	 	 	  <*>   FB driver for the ST7789V LCD Controller
 ```
 
-在 `menuconfig` 里将内核模块重新打开。
+Re-enable the kernel modules in `menuconfig`.
 
 ```
 Kernel modules  --->
@@ -347,15 +347,15 @@ Kernel modules  --->
          <*> kmod-sunxi-uvc......................................... sunxi-uvc support
 ```
 
-编译，打包，测试。这里使用 `ffmpeg` 进行双屏播放 `badapple.mp4`
+Build, pack, and test. Here `ffmpeg` is used to play `badapple.mp4` on both displays simultaneously.
 
 ![image-20220130235928850](/images/post/2022-01-31-licheerv-rgb-spi-dual-display/image-20220130235928850.jpg)
 
-附录：部分设备树完整参考（配置双屏后，HDMI禁用了）
+Appendix: Partial Device Tree Reference (HDMI is disabled after enabling dual-display)
 
 ```
 &pio {
-	...前略...
+	...omitted above...
 	spdif_pins_b: spdif_sleep@0 {
 		pins = "PB0";
 		function = "io_disabled";
@@ -406,8 +406,8 @@ Kernel modules  --->
 		function = "gpio_in";
 	};
 
-	...后略...
-}；
+	...omitted below...
+};
 
 &spi0 {
 	clock-frequency = <100000000>;

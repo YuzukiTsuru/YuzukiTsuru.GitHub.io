@@ -1,16 +1,16 @@
 ---
-title: 'TinyVision V851 使用 AWOL Tina Linux 支持 OpenCV 开启摄像头'
+title: 'Opening the Camera with OpenCV on TinyVision V851 Using AWOL Tina Linux'
 tags: [Allwinner, Arm, Camera, OpenCV]
 date: 2024-01-21 00:00:00
 ---
 
-AWOL 版本的 Tina Linux 使用的是 Tina5.0，OpenWrt 升级到了 21.05 版本，相较于商业量产版本的 Tina Linux 新了许多，而且支持更多新软件包。不过可惜的是 MPP 没有移植到 Tina5.0，不过 MPP 使用门槛较高，学习难度大，不是做产品也没必要研究。这里就研究下使用 AWOL 开源版本的 Tina Linux 与 OpenCV 框架开启摄像头拍照捕获视频。
+The AWOL version of Tina Linux is based on Tina 5.0 with OpenWrt upgraded to version 21.05, making it significantly newer than the commercial mass-production Tina Linux release and supporting a wider range of up-to-date packages. Unfortunately, MPP has not been ported to Tina 5.0; however, MPP has a steep learning curve and high barrier to entry, so unless you are building a commercial product, there is little need to spend time on it. Instead, this article explores using the open-source AWOL Tina Linux together with the OpenCV framework to open the camera, take snapshots, and capture video.
 
-## 准备开发环境
+## Preparing the Development Environment
 
-首先准备一台 Ubuntu 20.04 / Ubuntu 18.04 / Ubuntu 16.04 / Ubuntu 14.04 的虚拟机或实体机，其他系统没有测试过出 BUG 不管。
+First, prepare a virtual or physical machine running Ubuntu 20.04, 18.04, 16.04, or 14.04. Other distributions have not been tested and may encounter unexpected issues.
 
-更新系统，安装基础软件包
+Update the system and install the base packages:
 
 ```
 sudo apt-get update
@@ -18,7 +18,7 @@ sudo apt-get upgrade -y
 sudo apt-get install build-essential subversion git libncurses5-dev zlib1g-dev gawk flex bison quilt libssl-dev xsltproc libxml-parser-perl mercurial bzr ecj cvs unzip lsof python3 python2 python3-dev android-tools-mkbootimg python2 libpython3-dev
 ```
 
-安装完成后还需要安装 i386 支持，SDK 有几个打包固件使用的程序是 32 位的，如果不安装就等着 `Segment fault` 吧。
+After installation, enable `i386` architecture support. Several firmware-packing tools in the SDK are 32-bit binaries, and omitting these packages will result in a `Segmentation fault`.
 
 ```
 sudo dpkg --add-architecture i386
@@ -27,15 +27,15 @@ sudo apt install gcc-multilib
 sudo apt install libc6:i386 libstdc++6:i386 lib32z1
 ```
 
-## 下载 AWOL Tina Linux BSP
+## Downloading the AWOL Tina Linux BSP
 
-### 注册一个 AWOL 账号
+### Registering an AWOL Account
 
-下载 SDK 需要使用 AWOL 的账号，前往 `https://bbs.aw-ol.com/` 注册一个就行。其中需要账号等级为 LV2，可以去这个帖子：https://bbs.aw-ol.com/topic/4158/share/1 水四条回复就有 LV2 等级了。
+Downloading the SDK requires an AWOL forum account. Register at `https://bbs.aw-ol.com/`. Your account must reach level `LV2`; you can post four replies in this thread (`https://bbs.aw-ol.com/topic/4158/share/1`) to quickly reach `LV2`.
 
-### 安装 repo 管理器
+### Installing the `repo` Tool
 
-BSP 使用 `repo` 下载，首先安装 `repo `，这里建议使用国内镜像源安装
+The BSP is downloaded using `repo`. First, install `repo`—using a domestic mirror is recommended for faster access:
 
 ```bash
 mkdir -p ~/.bin
@@ -44,95 +44,95 @@ curl https://mirrors.bfsu.edu.cn/git/git-repo > ~/.bin/repo
 chmod a+rx ~/.bin/repo
 ```
 
-请注意这里使用的是临时安装，安装完成后重启终端就没有了，需要再次运行下面的命令才能使用，如何永久安装请自行百度。
+Note that setting `PATH` this way is temporary and will not persist after restarting the terminal. You will need to run the command below again in new sessions, or add it permanently to your shell configuration:
 
 ```bash
 PATH="${HOME}/.bin:${PATH}"
 ```
 
-安装使用 `repo` 的过程中会遇到各种错误，请百度解决。repo 是谷歌开发的，repo 的官方服务器是谷歌的服务器，repo 每次运行时需要检查更新然后卡死，这是很正常的情况，所以在国内需要更换镜像源提高下载速度。将如下内容复制到你的`~/.bashrc` 里
+If you run into issues while setting up `repo`, search online for the specific error. Because `repo` is developed by Google and checks Google's official servers for updates on every run, it commonly hangs in mainland China unless configured with a mirror. Append the following line to your `~/.bashrc`:
 
 ```bash
 echo export REPO_URL='https://mirrors.bfsu.edu.cn/git/git-repo' >> ~/.bashrc
 source ~/.bashrc
 ```
 
-如果您使用的是 dash、hash、 zsh 等 shell，请参照 shell 的文档配置。环境变量配置一个 `REPO_URL` 的地址
+If you use `dash`, `ash`, `zsh`, or another shell, consult its documentation to set the `REPO_URL` environment variable accordingly.
 
-配置一下 git 身份认证，设置保存 git 账号密码不用每次都输入。
+Configure Git credential caching so you do not need to enter your username and password repeatedly:
 
 ```bash
 git config --global credential.helper store
 ```
 
-### 新建文件夹保存 SDK
+### Creating a Directory for the SDK
 
-使用 `mkdir` 命令新建文件夹，保存之后需要拉取的 SDK，然后 `cd` 进入到刚才新建的文件夹中。
+Use `mkdir` to create a working directory for the SDK, then `cd` into it:
 
 ```bash
 mkdir tina-v853-open
 cd tina-v853-open
 ```
 
-### 初始化 repo 仓库
+### Initializing the `repo` Manifest
 
-使用 `repo init` 命令初始化仓库，`tina-v853-open` 的仓库地址是 `https://sdk.aw-ol.com/git_repo/V853Tina_Open/manifest.git` 需要执行命令：
+Initialize the repository with `repo init`. The repository URL for `tina-v853-open` is `https://sdk.aw-ol.com/git_repo/V853Tina_Open/manifest.git`:
 
 ```bash
 repo init -u https://sdk.aw-ol.com/git_repo/V853Tina_Open/manifest.git -b master -m tina-v853-open.xml
 ```
 
-### 拉取 SDK
+### Syncing the SDK
 
 ```bash
 repo sync
 ```
 
-### 创建开发环境
+### Creating the Development Branch
 
 ```bash
 repo start devboard-v853-tina-for-awol --all
 ```
 
-## 适配 TinyVision 板子
+## Adapting the TinyVision Board
 
-刚才下载到的 SDK 只支持一个板子，售价 1999 的 `V853-Vision` 开发板，这里要添加自己的板子的适配。
+Out of the box, the downloaded SDK only supports the `V853-Vision` development board (priced at 1,999 RMB). Here we add board support for TinyVision.
 
-下载支持包：https://github.com/YuzukiTsuru/YuzukiTsuru.GitHub.io/releases/download/2024-01-21-20240121/tina-bsp-tinyvision.tar.gz
+Download the board support package: https://github.com/YuzukiTsuru/YuzukiTsuru.GitHub.io/releases/download/2024-01-21-20240121/tina-bsp-tinyvision.tar.gz
 
-或者可以在：https://github.com/YuzukiHD/TinyVision/tree/main/tina 下载到文件，不过这部分没预先下载软件包到 dl 文件夹所以编译的时候需要手动下载。
+Alternatively, you can obtain the files from https://github.com/YuzukiHD/TinyVision/tree/main/tina, though that repository does not include pre-downloaded package tarballs in the `dl` directory, so packages would need to be fetched during the build.
 
-放到 SDK 的主目录下
+Place the archive in the root directory of the SDK.
 
 ![image-20240122151606422](../images/post/2024-01-21-tinyvision-v851-opencv-camera/image-20240122151606422.png)
 
-运行解压指令
+Extract the archive:
 
 ```bash
 tar xvf tina-bsp-tinyvision.tar.gz
 ```
 
-即可使 Tina SDK 支持 TinyVision 板子
+The Tina SDK now includes support for the TinyVision board.
 
 ![image-20240122151823777](../images/post/2024-01-21-tinyvision-v851-opencv-camera/image-20240122151823777.png)
 
-## 初始化 SDK 环境
+## Initializing the SDK Environment
 
-每次开发之前都需要初始化 SDK 环境，命令如下
+Before every build session, initialize the SDK environment:
 
 ```
 source build/envsetup.sh
 ```
 
-然后按 1 选择 TinyVision
+Then press `1` to select TinyVision.
 
 ![image-20240122202904787](../images/post/2024-01-21-tinyvision-v851-opencv-camera/image-20240122202904787.png)
 
-## 适配 ISP
+## Adapting the ISP Library
 
-Tina SDK 内置一个 libAWispApi 的包，支持在用户层对接 ISP，但是很可惜这个包没有适配 V85x 系列，这里就需要自行适配。其实适配很简单，SDK 已经提供了 lib 只是没提供编译支持。我们需要加上这个支持。
+The Tina SDK includes the `libAWIspApi` package for interfacing with the ISP from user space, but it lacks build configuration for the V85x series. Adding support is straightforward: the SDK already provides the prebuilt library, and only the build target configuration is missing.
 
-前往 `openwrt/package/allwinner/vision/libAWIspApi/machinfo` 文件夹中，新建一个文件夹 `v851se` ，然后新建文件 `build.mk` 写入如下配置：
+Navigate to `openwrt/package/allwinner/vision/libAWIspApi/machinfo`, create a new directory named `v851se`, and create a `build.mk` file inside it with the following content:
 
 ```
 ISP_DIR:=isp600
@@ -140,13 +140,13 @@ ISP_DIR:=isp600
 
 ![image-20240122161729785](../images/post/2024-01-21-tinyvision-v851-opencv-camera/image-20240122161729785.png)
 
-对于 v851s，v853 也可以这样操作，然后 `m menuconfig` 勾选上这个包
+The same procedure applies to `v851s` and `v853`. Afterward, run `m menuconfig` and select this package.
 
 ![image-20240122202641560](../images/post/2024-01-21-tinyvision-v851-opencv-camera/image-20240122202641560.png)
 
-## 开启 camerademo 测试摄像头
+## Enabling `camerademo` to Test the Camera
 
-进入 `m menuconfig` 进入如下页面进行配置。
+Run `m menuconfig` and enable the following options:
 
 ```
 Allwinner  --->
@@ -155,15 +155,15 @@ Allwinner  --->
 			[*]   Enabel vin isp support
 ```
 
-编译系统然后烧录系统，运行命令 `camerademo` ，可以看到是正常拍摄照片的
+Build and flash the firmware, then run `camerademo`. You should see photos captured properly.
 
 ![image-20240122162014027](../images/post/2024-01-21-tinyvision-v851-opencv-camera/image-20240122162014027.png)
 
-## 适配 OpenCV
+## Adapting OpenCV
 
-### 勾选 OpenCV 包
+### Enabling the OpenCV Package
 
-`m menuconfig` 进入软件包配置，勾选
+Run `m menuconfig` to enter package configuration and select:
 
 ```
 OpenCV  --->
@@ -171,13 +171,13 @@ OpenCV  --->
 	[*]   Enabel sunxi vin isp support
 ```
 
-### OpenCV 适配过程
+### OpenCV Adaptation Details
 
-**本部分的操作已经包含在 tina-bsp-tinyvision.tar.gz 中了，已经适配好了，如果不想了解如何适配 OpenCV 可以直接跳过这部分**
+**These changes are already included and pre-configured in `tina-bsp-tinyvision.tar.gz`. You can skip this section if you do not need the implementation details.**
 
-#### OpenCV 的多平面视频捕获支持
+#### Multi-Planar Video Capture Support in OpenCV
 
-一般来说，如果不适配 OpenCV 直接开摄像头，会得到一个报错：
+Without adapting OpenCV, opening the camera directly produces the following error:
 
 ```
 [  702.464977] [VIN_ERR]video0 has already stream off
@@ -187,20 +187,18 @@ VIDEOIO ERROR: V4L2: Unable to capture video memory.VIDEOIO ERROR: V4L: can't op
 Could not open video device.
 ```
 
-这是由于 OpenCV 的 V4L2 实现是使用的 `V4L2_CAP_VIDEO_CAPTURE` 标准，而 `sunxi-vin` 驱动的 RAW Sensor 平台使用的是 `V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE` ，导致了默认 OpenCV 的配置错误。
+This happens because OpenCV's V4L2 backend defaults to `V4L2_CAP_VIDEO_CAPTURE`, whereas the RAW sensor pipeline driven by `sunxi-vin` uses `V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE`, causing OpenCV's default format configuration to fail.
 
-`V4L2_CAP_VIDEO_CAPTURE_MPLANE`和`V4L2_BUF_TYPE_VIDEO_CAPTURE`是 Video4Linux2（V4L2）框架中用于视频捕获的不同类型和能力标志。
+`V4L2_CAP_VIDEO_CAPTURE_MPLANE` and `V4L2_BUF_TYPE_VIDEO_CAPTURE` represent distinct capture capabilities and buffer types in the Video4Linux2 (V4L2) framework:
 
-1. `V4L2_CAP_VIDEO_CAPTURE_MPLANE`： 这个标志指示设备支持多平面（multi-plane）视频捕获。在多平面捕获中，图像数据可以分解成多个平面（planes），每个平面包含不同的颜色分量或者图像数据的不同部分。这种方式可以提高效率和灵活性，尤其适用于处理涉及多个颜色分量或者多个图像通道的视频流。
-2. `V4L2_BUF_TYPE_VIDEO_CAPTURE`： 这个类型表示普通的单平面（single-plane）视频捕获。在单平面捕获中，图像数据以单个平面的形式存储，即所有的颜色分量或者图像数据都保存在一个平面中。
+1. `V4L2_CAP_VIDEO_CAPTURE_MPLANE`: Indicates that the device supports multi-planar video capture, where frame data can be split across multiple memory planes (each holding different color components or segments of the image). This improves flexibility and efficiency for video streams involving planar formats.
+2. `V4L2_BUF_TYPE_VIDEO_CAPTURE`: Represents standard single-planar video capture, where all image data and color components reside in a single contiguous plane.
 
-因此，区别在于支持的数据格式和存储方式。`V4L2_CAP_VIDEO_CAPTURE_MPLANE`表示设备支持多平面视频捕获，而`V4L2_BUF_TYPE_VIDEO_CAPTURE`表示普通的单平面视频捕获。
+Therefore, the driver capability flags in `capability.capabilities` must be inspected first. If `V4L2_CAP_VIDEO_CAPTURE` is supported, `type` is set to `V4L2_BUF_TYPE_VIDEO_CAPTURE`.
 
-这里就需要通过检查`capability.capabilities`中是否包含`V4L2_CAP_VIDEO_CAPTURE`标志来确定是否支持普通的视频捕获类型。如果支持，那么将`type`设置为`V4L2_BUF_TYPE_VIDEO_CAPTURE`。
+If single-planar capture is not supported, `capability.capabilities` is checked for `V4L2_CAP_VIDEO_CAPTURE_MPLANE`, and if present, `type` is set to `V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE`.
 
-如果不支持普通的视频捕获类型，那么通过检查`capability.capabilities`中是否包含`V4L2_CAP_VIDEO_CAPTURE_MPLANE`标志来确定是否支持多平面视频捕获类型。如果支持，那么将`type`设置为`V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE`。
-
-例如如下修改：
+The patch modifies the format setup as follows:
 
 ```diff
 -    form.type                = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -223,21 +221,17 @@ Could not open video device.
 +	}
 ```
 
-这段代码是在设置视频捕获的格式和参数时进行了修改。
+This snippet updates how the video capture format and parameters are configured.
 
-原来的代码中，直接设置了`form.type`为`V4L2_BUF_TYPE_VIDEO_CAPTURE`，表示使用普通的视频捕获类型。然后设置了其他参数，如像素格式(`pixelformat`)、帧字段(`field`)、宽度(`width`)和高度(`height`)等。
+In the original code, `form.type` was unconditionally assigned `V4L2_BUF_TYPE_VIDEO_CAPTURE`, followed by configuring `pixelformat`, `field`, `width`, and `height`.
 
-修改后的代码进行了条件判断，根据设备的能力选择合适的视频捕获类型。如果设备支持普通的视频捕获类型（`V4L2_CAP_VIDEO_CAPTURE`标志被设置），则使用普通的视频捕获类型并设置相应的参数。如果设备支持多平面视频捕获类型（`V4L2_CAP_VIDEO_CAPTURE_MPLANE`标志被设置），则使用多平面视频捕获类型并设置相应的参数。
+With the modification, the code branches based on device capabilities: if `V4L2_CAP_VIDEO_CAPTURE` is set, it configures the single-planar `form.fmt.pix` fields (changing `field` from `V4L2_FIELD_ANY` to `V4L2_FIELD_NONE`). If `V4L2_CAP_VIDEO_CAPTURE_MPLANE` is set instead, it configures the multi-planar fields (`pix_mp.width`, `pix_mp.height`, `pix_mp.pixelformat`, and `pix_mp.field`).
 
-对于普通的视频捕获类型，设置的参数与原来的代码一致，只是将帧字段(`field`)从`V4L2_FIELD_ANY`改为`V4L2_FIELD_NONE`，表示不指定特定的帧字段。
+This allows OpenCV to select the appropriate capture mode and populate the corresponding format structure for either type of V4L2 device.
 
-对于多平面视频捕获类型，设置了新的参数，如多平面的宽度(`pix_mp.width`)、高度(`pix_mp.height`)、像素格式(`pix_mp.pixelformat`)和帧字段(`pix_mp.field`)等。
+#### ISP Support in OpenCV
 
-通过这个修改，可以根据设备的能力选择适当的视频捕获类型，并设置相应的参数，以满足不同设备的要求。
-
-#### OpenCV 的 ISP 支持
-
-OpenCV 默认不支持开启 RAW Sensor，不过现在需要配置为 OpenCV 开启 RAW Sensor 抓图，然后通过 OpenCV 送图到之前适配的 libAWispApi 库进行 ISP 处理。在这里增加一个函数作为 RAW Sensor 抓图的处理。
+By default, OpenCV does not drive RAW sensors with an external ISP service. To capture frames from a RAW sensor and pass them through the adapted `libAWIspApi` library, we add a helper method to detect RAW sensors:
 
 ```c++
 #ifdef __USE_VIN_ISP__
@@ -266,19 +260,17 @@ bool CvCaptureCAM_V4L::RAWSensor()
 #endif
 ```
 
-这段代码的功能是检查V4L2摄像头设备的传感器类型是否为RAW格式。它使用了V4L2的ioctl函数来查询和获取传感器类型信息。具体步骤如下：
+This function queries the V4L2 device via `ioctl` to determine whether the sensor outputs RAW data:
 
-1. 定义了两个v4l2_control结构体变量`ctrl`和`qc_ctrl`，并初始化为零
-2. 将`ctrl.id`和`qc_ctrl.id`分别设置为`V4L2_CID_SENSOR_TYPE`，表示要查询的控制和查询ID
-3. 使用`ioctl`函数的VIDIOC_QUERYCTRL命令来查询传感器类型的控制信息，并将结果保存在`qc_ctrl`中
-4. 如果查询失败（`ioctl`返回-1），则输出错误信息并返回false
-5. 使用`ioctl`函数的VIDIOC_G_CTRL命令来获取传感器类型的当前值，并将结果保存在`ctrl`中
-6. 如果获取失败（`ioctl`返回-1），则输出错误信息并返回false
-7. 检查`ctrl.value`是否等于`V4L2_SENSOR_TYPE_RAW`，如果相等，则返回true，表示传感器类型为RAW格式；否则返回false
+1. Initializes two V4L2 control structures, `ctrl` and `qc_ctrl`, to zero.
+2. Sets `ctrl.id` and `qc_ctrl.id` to `V4L2_CID_SENSOR_TYPE`.
+3. Calls `ioctl` with `VIDIOC_QUERYCTRL` to check support for the sensor type control, returning `false` on error.
+4. Calls `ioctl` with `VIDIOC_G_CTRL` to read the current sensor type value into `ctrl`, returning `false` on error.
+5. Compares `ctrl.value` against `V4L2_SENSOR_TYPE_RAW` and returns `true` if the sensor is a RAW sensor.
 
-并且使用了`#ifdef __USE_VIN_ISP__`指令。这表示只有在定义了`__USE_VIN_ISP__`宏时，才会编译和执行这段代码
+The function is guarded by `#ifdef __USE_VIN_ISP__` so it is compiled only when VIN ISP support is enabled.
 
-然后在 OpenCV 的 ` bool CvCaptureCAM_V4L::streaming(bool startStream)` 捕获流函数中添加 ISP 处理
+Next, ISP start/stop control is integrated into `bool CvCaptureCAM_V4L::streaming(bool startStream)`:
 
 ```c++
 #ifdef __USE_VIN_ISP__
@@ -303,25 +295,21 @@ bool CvCaptureCAM_V4L::RAWSensor()
 #endif
 ```
 
-这段代码是在条件编译`__USE_VIN_ISP__`的情况下进行了修改。
+Under `#ifdef __USE_VIN_ISP__`, this block handles the ISP lifecycle alongside stream activation:
 
-- 首先，它创建了一个`RawSensor`对象，并检查`startStream`和`RawSensor`是否为真。如果满足条件，接下来会解析设备名称字符串，提取出视频索引号。
+- First, it calls `RAWSensor()` and checks whether both `startStream` and `RawSensor` are true. If so, it parses the video device index from `deviceName`.
+- It then instantiates an `AWIspApi` interface via `CreateAWIspApi()`, queries the ISP ID for the video node with `ispGetIspId(VideoIndex)`, and starts ISP processing via `ispStart(IspId)` if a valid ID (`>= 0`) is returned.
+- Otherwise, if the stream is stopping and an active ISP instance exists (`RawSensor && IspId >= 0 && IspPort`), it calls `ispStop(IspId)`, destroys the instance via `DestroyAWIspApi(IspPort)`, and resets `IspPort` to `NULL` and `IspId` to `-1`.
 
-- 然后，它调用`CreateAWIspApi()`函数创建了一个AWIspApi对象，并初始化变量`IspId`为-1。接着，通过调用`ispGetIspId()`函数获取指定视频索引号对应的ISP ID，并将其赋值给`IspId`。如果`IspId`大于等于0，表示获取到有效的ISP ID，就调用`ispStart()`函数启动ISP流处理。
+For the remaining build script and global definition changes, refer to the patch file `openwrt/package/thirdparty/vision/opencv/patches/0004-support-sunxi-vin-camera.patch`.
 
-- 如果不满足第一个条件，即`startStream`为假或者没有`RawSensor`对象，那么会检查`IspId`是否大于等于0并且`IspPort`对象是否存在。如果满足这些条件，说明之前已经启动了ISP流处理，此时会调用`ispStop()`函数停止ISP流处理，并销毁`IspPort`对象。最后，将`IspPort`置为空指针，将`IspId`重置为-1。
+## Capturing Camera Frames with OpenCV and Displaying on the Screen
 
-这段代码主要用于控制图像信号处理（ISP）的启动和停止。根据条件的不同，可以选择在开始视频流捕获时启动ISP流处理，或者在停止视频流捕获时停止ISP流处理，以便对视频数据进行处理和增强。
+### Quick Test
 
-至于其他包括编译脚本的修改，全局变量定义等操作，可以参考补丁文件 `openwrt/package/thirdparty/vision/opencv/patches/0004-support-sunxi-vin-camera.patch`
+This demo is also included in `tina-bsp-tinyvision.tar.gz` for quick verification.
 
-## 使用 OpenCV 捕获摄像头并且输出到屏幕上
-
-### 快速测试
-
-这个 DEMO 也已经包含在 tina-bsp-tinyvision.tar.gz 中了，可以快速测试这个 DEMO
-
-运行 `m menuconfig`
+Run `m menuconfig` and select:
 
 ```
 OpenCV  --->
@@ -330,9 +318,9 @@ OpenCV  --->
 	<*> opencv_camera.............................opencv_camera and display image
 ```
 
-### 源码详解
+### Source Code Walkthrough
 
-编写一个程序，使用 OpenCV 捕获摄像头输出并且显示到屏幕上，程序如下：
+The following C++ program captures frames from the camera using OpenCV and renders them directly to the framebuffer display:
 
 ```c++
 #include <fcntl.h>
@@ -464,10 +452,10 @@ int main(int, char**)
 }
 ```
 
-第一部分，处理 frame_buffer 信息：
+Part 1: Querying framebuffer device information:
 
 ```c++
-// 引入头文件
+// Include headers
 #include <fcntl.h>
 #include <fstream>
 #include <iostream>
@@ -478,59 +466,52 @@ int main(int, char**)
 
 #include <opencv2/opencv.hpp>
 
-// 定义显示屏宽度和高度
+// Define display width and height
 #define DISPLAY_X 240
 #define DISPLAY_Y 240
 
-static cv::VideoCapture cap; // 视频流捕获对象
+static cv::VideoCapture cap; // Video capture object
 
-// 帧缓冲信息结构体
+// Framebuffer info struct
 struct framebuffer_info {
-    uint32_t bits_per_pixel; // 每个像素的位数
-    uint32_t xres_virtual; // 虚拟屏幕的宽度
+    uint32_t bits_per_pixel; // Bits per pixel
+    uint32_t xres_virtual; // Virtual screen width
 };
 
-// 获取帧缓冲信息函数
+// Retrieve framebuffer parameters
 struct framebuffer_info get_framebuffer_info(const char* framebuffer_device_path)
 {
     struct framebuffer_info info;
     struct fb_var_screeninfo screen_info;
     int fd = -1;
 
-    // 打开帧缓冲设备文件
+    // Open framebuffer device node
     fd = open(framebuffer_device_path, O_RDWR);
     if (fd >= 0) {
-        // 通过 ioctl 获取屏幕信息
+        // Query screen info via ioctl
         if (!ioctl(fd, FBIOGET_VSCREENINFO, &screen_info)) {
-            info.xres_virtual = screen_info.xres_virtual; // 虚拟屏幕的宽度
-            info.bits_per_pixel = screen_info.bits_per_pixel; // 每个像素的位数
+            info.xres_virtual = screen_info.xres_virtual; // Virtual screen width
+            info.bits_per_pixel = screen_info.bits_per_pixel; // Bits per pixel
         }
     }
     return info;
 }
 ```
 
-这段代码定义了一些常量、全局变量以及两个函数，并给出了相应的注释说明。具体注释如下：
+This section defines constants, globals, and the framebuffer query helper:
 
-- `#define DISPLAY_X 240`：定义显示屏的宽度为240。
-- `#define DISPLAY_Y 240`：定义显示屏的高度为240。
-- `static cv::VideoCapture cap;`：定义一个静态的OpenCV视频流捕获对象，用于捕获视频流。
-- `struct framebuffer_info`：定义了一个帧缓冲信息的结构体。
-  - `uint32_t bits_per_pixel`：每个像素的位数。
-  - `uint32_t xres_virtual`：虚拟屏幕的宽度。
-- `struct framebuffer_info get_framebuffer_info(const char* framebuffer_device_path)`：获取帧缓冲信息的函数。
-  - `const char* framebuffer_device_path`：帧缓冲设备文件的路径。
-  - `int fd = -1;`：初始化文件描述符为-1。
-  - `fd = open(framebuffer_device_path, O_RDWR);`：打开帧缓冲设备文件，并将文件描述符保存在变量`fd`中。
-  - `if (fd >= 0)`：检查文件是否成功打开。
-  - `if (!ioctl(fd, FBIOGET_VSCREENINFO, &screen_info))`：通过ioctl获取屏幕信息，并将信息保存在变量`screen_info`中。
-    - `FBIOGET_VSCREENINFO`：控制命令，用于获取屏幕信息。
-    - `&screen_info`：屏幕信息结构体的指针。
-  - `info.xres_virtual = screen_info.xres_virtual;`：将屏幕的虚拟宽度保存在帧缓冲信息结构体的字段`xres_virtual`中。
-  - `info.bits_per_pixel = screen_info.bits_per_pixel;`：将每个像素的位数保存在帧缓冲信息结构体的字段`bits_per_pixel`中。
-  - `return info;`：返回帧缓冲信息结构体。
+- `#define DISPLAY_X 240`: Display width (`240`).
+- `#define DISPLAY_Y 240`: Display height (`240`).
+- `static cv::VideoCapture cap;`: Static OpenCV capture object for reading video frames.
+- `struct framebuffer_info`: Holds the queried framebuffer geometry:
+  - `uint32_t bits_per_pixel`: Color depth in bits per pixel.
+  - `uint32_t xres_virtual`: Virtual horizontal resolution.
+- `struct framebuffer_info get_framebuffer_info(const char* framebuffer_device_path)`:
+  - Opens `framebuffer_device_path` with `open(framebuffer_device_path, O_RDWR)`.
+  - Calls `ioctl(fd, FBIOGET_VSCREENINFO, &screen_info)` to populate `screen_info`.
+  - Copies `screen_info.xres_virtual` and `screen_info.bits_per_pixel` into `info` and returns it.
 
-第二部分，注册信号处理函数，用于 `ctrl-c` 之后关闭摄像头，防止下一次使用摄像头出现摄像头仍被占用的情况。
+Part 2: Registering signal handlers so that pressing `Ctrl-C` properly releases the camera and prevents the device from remaining busy on subsequent runs:
 
 ```c++
 /* Signal handler */
@@ -543,53 +524,26 @@ static void terminate(int sig_no)
 
 static void install_sig_handler(void)
 {
-    signal(SIGBUS, terminate); // 当程序访问一个不合法的内存地址时发送的信号
-    signal(SIGFPE, terminate); // 浮点异常信号
-    signal(SIGHUP, terminate); // 终端断开连接信号
-    signal(SIGILL, terminate); // 非法指令信号
-    signal(SIGINT, terminate); // 中断进程信号
-    signal(SIGIOT, terminate); // IOT 陷阱信号
-    signal(SIGPIPE, terminate); // 管道破裂信号
-    signal(SIGQUIT, terminate); // 停止进程信号
-    signal(SIGSEGV, terminate); // 无效的内存引用信号
-    signal(SIGSYS, terminate); // 非法系统调用信号
-    signal(SIGTERM, terminate); // 终止进程信号
-    signal(SIGTRAP, terminate); // 跟踪/断点陷阱信号
-    signal(SIGUSR1, terminate); // 用户定义信号1
-    signal(SIGUSR2, terminate); // 用户定义信号2
+    signal(SIGBUS, terminate); // Bus error (invalid memory access)
+    signal(SIGFPE, terminate); // Floating-point exception
+    signal(SIGHUP, terminate); // Hangup detected on controlling terminal
+    signal(SIGILL, terminate); // Illegal instruction
+    signal(SIGINT, terminate); // Interrupt from keyboard
+    signal(SIGIOT, terminate); // IOT trap
+    signal(SIGPIPE, terminate); // Broken pipe
+    signal(SIGQUIT, terminate); // Quit from keyboard
+    signal(SIGSEGV, terminate); // Invalid memory reference
+    signal(SIGSYS, terminate); // Bad system call
+    signal(SIGTERM, terminate); // Termination signal
+    signal(SIGTRAP, terminate); // Trace/breakpoint trap
+    signal(SIGUSR1, terminate); // User-defined signal 1
+    signal(SIGUSR2, terminate); // User-defined signal 2
 }
 ```
 
-这段代码定义了两个函数，并给出了相应的注释说明。具体注释如下：
+When any of the registered signals is delivered, `terminate` prints the signal number, calls `cap.release()` to release the video capture device, and exits via `exit(1)`. `install_sig_handler` binds all listed signals to `terminate`.
 
-- `static void terminate(int sig_no)`：信号处理函数。
-  - `int sig_no`：接收到的信号编号。
-  - `printf("Got signal %d, exiting ...\n", sig_no);`：打印接收到的信号编号。
-  - `cap.release();`：释放视频流捕获对象。
-  - `exit(1);`：退出程序。
-- `static void install_sig_handler(void)`：安装信号处理函数。
-  - `signal(SIGBUS, terminate);`：为SIGBUS信号安装信号处理函数。
-  - `signal(SIGFPE, terminate);`：为SIGFPE信号安装信号处理函数。
-  - `signal(SIGHUP, terminate);`：为SIGHUP信号安装信号处理函数。
-  - `signal(SIGILL, terminate);`：为SIGILL信号安装信号处理函数。
-  - `signal(SIGINT, terminate);`：为SIGINT信号安装信号处理函数。
-  - `signal(SIGIOT, terminate);`：为SIGIOT信号安装信号处理函数。
-  - `signal(SIGPIPE, terminate);`：为SIGPIPE信号安装信号处理函数。
-  - `signal(SIGQUIT, terminate);`：为SIGQUIT信号安装信号处理函数。
-  - `signal(SIGSEGV, terminate);`：为SIGSEGV信号安装信号处理函数。
-  - `signal(SIGSYS, terminate);`：为SIGSYS信号安装信号处理函数。
-  - `signal(SIGTERM, terminate);`：为SIGTERM信号安装信号处理函数。
-  - `signal(SIGTRAP, terminate);`：为SIGTRAP信号安装信号处理函数。
-  - `signal(SIGUSR1, terminate);`：为SIGUSR1信号安装信号处理函数。
-  - `signal(SIGUSR2, terminate);`：为SIGUSR2信号安装信号处理函数。
-
-这段代码的功能是安装信号处理函数，用于捕获和处理不同类型的信号。当程序接收到指定的信号时，会调用`terminate`函数进行处理。
-
-具体而言，`terminate`函数会打印接收到的信号编号，并释放视频流捕获对象`cap`，然后调用`exit(1)`退出程序。
-
-`install_sig_handler`函数用于为多个信号注册同一个信号处理函数`terminate`，使得当这些信号触发时，都会执行相同的处理逻辑。
-
-第三部分，主函数：
+Part 3: Main loop:
 
 ```c++
 int main(int, char**)
@@ -598,11 +552,11 @@ int main(int, char**)
     const int frame_height = 480;
     const int frame_rate = 30;
 
-    install_sig_handler(); // 安装信号处理函数
+    install_sig_handler(); // Install signal handlers
 
-    framebuffer_info fb_info = get_framebuffer_info("/dev/fb0"); // 获取帧缓冲区信息
+    framebuffer_info fb_info = get_framebuffer_info("/dev/fb0"); // Query framebuffer info
 
-    cap.open(0); // 打开摄像头
+    cap.open(0); // Open camera device
 
     if (!cap.isOpened()) {
         std::cerr << "Could not open video device." << std::endl;
@@ -614,22 +568,22 @@ int main(int, char**)
     cap.set(cv::CAP_PROP_FRAME_HEIGHT, frame_height);
     cap.set(cv::CAP_PROP_FPS, frame_rate);
 
-    std::ofstream ofs("/dev/fb0"); // 打开帧缓冲区
+    std::ofstream ofs("/dev/fb0"); // Open framebuffer for writing
 
     cv::Mat frame;
     cv::Mat trams_temp_fream;
     cv::Mat yuv_frame;
 
     while (true) {
-        cap >> frame; // 读取一帧图像
-        if (frame.depth() != CV_8U) { // 判断是否为8位每通道像素
+        cap >> frame; // Capture one frame
+        if (frame.depth() != CV_8U) { // Check for 8-bit depth per channel
             std::cerr << "Not 8 bits per pixel and channel." << std::endl;
-        } else if (frame.channels() != 3) { // 判断是否为3通道
+        } else if (frame.channels() != 3) { // Check for 3 channels
             std::cerr << "Not 3 channels." << std::endl;
         } else {
-            cv::transpose(frame, frame); // 图像转置
-            cv::flip(frame, frame, 0); // 图像翻转
-            cv::resize(frame, frame, cv::Size(DISPLAY_X, DISPLAY_Y)); // 改变图像大小
+            cv::transpose(frame, frame); // Transpose image
+            cv::flip(frame, frame, 0); // Flip image
+            cv::resize(frame, frame, cv::Size(DISPLAY_X, DISPLAY_Y)); // Resize to display dimensions
             int framebuffer_width = fb_info.xres_virtual;
             int framebuffer_depth = fb_info.bits_per_pixel;
             cv::Size2f frame_size = frame.size();
@@ -662,23 +616,21 @@ int main(int, char**)
 }
 ```
 
-这段代码主要实现了从摄像头获取图像并将其显示在帧缓冲区中。具体流程如下：
+The main function captures frames from the camera and writes them to `/dev/fb0`:
 
-- 定义了常量`frame_width`、`frame_height`和`frame_rate`表示图像的宽度、高度和帧率。
-- 调用`install_sig_handler()`函数安装信号处理函数。
-- 调用`get_framebuffer_info("/dev/fb0")`函数获取帧缓冲区信息。
-- 调用`cap.open(0)`打开摄像头，并进行错误检查。
-- 调用`cap.set()`函数设置摄像头的参数。
-- 调用`std::ofstream ofs("/dev/fb0")`打开帧缓冲区。
-- 循环读取摄像头的每一帧图像，对其进行转置、翻转、缩放等操作，然后将其写入帧缓冲区中。
+- Defines `frame_width`, `frame_height`, and `frame_rate`.
+- Calls `install_sig_handler()` and `get_framebuffer_info("/dev/fb0")`.
+- Opens camera `0` with `cap.open(0)` and configures resolution and frame rate via `cap.set()`.
+- Opens `/dev/fb0` with `std::ofstream`.
+- In an infinite loop, reads each frame, transposes, flips, and resizes it to `DISPLAY_X x DISPLAY_Y`, converts it to 16-bit BGR565 or 32-bit BGRA depending on `framebuffer_depth`, and writes each scanline to `/dev/fb0`.
 
-如果读取的图像不是8位每通道像素或者不是3通道，则会输出错误信息。如果帧缓冲区的深度不受支持，则也会输出错误信息。
+If a frame does not have 8-bit unsigned depth or 3 channels, or if the framebuffer bit depth is unsupported, an error message is printed to `std::cerr`.
 
-## 使用 Python3 操作 OpenCV
+## Using OpenCV with Python 3
 
-### 勾选 OpenCV-Python3 包
+### Enabling the OpenCV-Python3 Package
 
-`m menuconfig` 进入软件包配置，勾选
+Run `m menuconfig` and select:
 
 ```
 OpenCV  --->
@@ -689,9 +641,9 @@ OpenCV  --->
 
 ![image-20240122202827423](../images/post/2024-01-21-tinyvision-v851-opencv-camera/image-20240122202827423.png)
 
-然后编译固件即可，请注意 Python3 编译非常慢，需要耐心等待下。
+Then build the firmware. Note that compiling Python 3 and its OpenCV bindings takes considerable time.
 
-编写一个 Python 脚本，执行上面的相同操作
+Write a Python script performing the same capture-and-display loop:
 
 ```python
 import cv2
@@ -704,7 +656,7 @@ frame_width = 480
 frame_height = 480
 frame_rate = 30
 
-cap = cv2.VideoCapture(0) # 打开摄像头
+cap = cv2.VideoCapture(0) # Open camera
 
 if not cap.isOpened():
     print("Could not open video device.")
@@ -715,18 +667,18 @@ cap.set(cv2.CAP_PROP_FRAME_WIDTH, frame_width)
 cap.set(cv2.CAP_PROP_FRAME_HEIGHT, frame_height)
 cap.set(cv2.CAP_PROP_FPS, frame_rate)
 
-ofs = open("/dev/fb0", "wb") # 打开帧缓冲区
+ofs = open("/dev/fb0", "wb") # Open framebuffer
 
 while True:
-    ret, frame = cap.read() # 读取一帧图像
+    ret, frame = cap.read() # Read one frame
     if frame.dtype != np.uint8 or frame.ndim != 3:
         print("Not 8 bits per pixel and channel.")
     elif frame.shape[2] != 3:
         print("Not 3 channels.")
     else:
-        frame = cv2.transpose(frame) # 图像转置
-        frame = cv2.flip(frame, 0) # 图像翻转
-        frame = cv2.resize(frame, (DISPLAY_X, DISPLAY_Y)) # 改变图像大小
+        frame = cv2.transpose(frame) # Transpose image
+        frame = cv2.flip(frame, 0) # Flip image
+        frame = cv2.resize(frame, (DISPLAY_X, DISPLAY_Y)) # Resize image
         framebuffer_width = DISPLAY_X
 		_ = open("/sys/class/graphics/fb0/bits_per_pixel", "r")
 		framebuffer_depth = int(_.read()[:2])
@@ -753,44 +705,44 @@ ofs.close()
 
 ```
 
-## 编译系统
+## Building the Firmware
 
-初始化 SDK 环境。
+Initialize the SDK environment:
 
 ```
 source build/envsetup.sh
 ```
 
-然后就是编译 SDK 输出固件
+Compile the SDK and generate the firmware image:
 
 ```
 mp -j32
 ```
 
-如果出现错误，请再次运行
+If an error occurs during parallel compilation, re-run with single-threaded verbose output:
 
 ```
 mp -j1 V=s
 ```
 
-以单线程编译解决依赖关系，并且输出全部编译 LOG 方便排查错误。
+This avoids dependency race conditions and prints full build logs to aid troubleshooting.
 
-## 线刷固件
+## Flashing Firmware via Card
 
-### 修改 U-boot 支持线刷固件
+### Updating U-Boot to Support TF Card Flashing
 
-U-Boot 默认配置的是使用 SDC2 也就是 TinyVision 的 SD-NAND 刷写固件。同时也支持使用 SDC0 也就是 TF 卡烧写固件，但是需要手动配置一下 U-Boot。否则会出现如下问题，U-Boot 去初始化不存在的 SD NAND 导致刷不进系统。
+By default, U-Boot is configured to flash via `SDC2` (the SD-NAND on TinyVision). Flashing via `SDC0` (the TF card slot) is also supported, but requires a U-Boot modification; otherwise, U-Boot attempts to initialize the non-existent SD-NAND and fails to flash the system.
 
 ![image-20240122155351715](../images/post/2024-01-21-tinyvision-v851-opencv-camera/image-20240122155351715.png)
 
-前往文件夹 `brandy/brandy-2.0/u-boot-2018/drivers/sunxi_flash/mmc/sdmmc.c`
+Open `brandy/brandy-2.0/u-boot-2018/drivers/sunxi_flash/mmc/sdmmc.c`.
 
-找到第 188 行，将 `return sdmmc_init_for_sprite(0, 2);` 修改为 `return sdmmc_init_for_sprite(0, 0);`
+Go to line 188 and change `return sdmmc_init_for_sprite(0, 2);` to `return sdmmc_init_for_sprite(0, 0);`.
 
 ![image-20240122155513106](../images/post/2024-01-21-tinyvision-v851-opencv-camera/image-20240122155513106.png)
 
-修改后需要重新编译固件。插入空白的 TF 卡，如果不是空白的 TF 卡可能出现芯片不进入烧录模式。
+Rebuild the firmware after making this change. Insert a blank TF card—a non-blank card may prevent the SoC from entering flashing mode.
 
 ![image-20240122160030117](../images/post/2024-01-21-tinyvision-v851-opencv-camera/image-20240122160030117.png)
 
-出现 `try card 0` 开始下载到 TF 卡内
+When `try card 0` appears in the log, the firmware begins writing to the TF card.

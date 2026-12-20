@@ -1,21 +1,21 @@
 ---
-title: 'JUCE类库使用中文且不增加自带字库'
+title: 'Using Chinese in JUCE Without Bundling External Fonts'
 cover: /images/post/2020-02-04-juce-chinese-no-external-font/juce.jpg
 date: 2020-02-04 00:00:00
 tags: [Linux, Windows, macOS, C++, JUCE]
 ---
 
-在使用JUCE的时候，i18n字体是一个大问题，由于JUCE使用的 `CharPointer_ASCII()` 只能接受127位的字符，中文这样的大胖子就不可能了。
+When using JUCE, i18n font handling can be a major issue. Because `CharPointer_ASCII()` in JUCE only accepts 7-bit ASCII characters (0–127), multi-byte characters such as Chinese are not supported.
 
-于是我们需要用一个新的“东西”来接受更多内容： `CharPointer_UTF8()`
+Therefore, we need to use a different type to accept broader character sets: `CharPointer_UTF8()`
 
-但是这东西又有问题，它不支持标准的中文输入，只可以用 `\xe4\xb8\xad\xe6\x96\x87` 这样的字体编码来转换，其实这也避免了WinNT平台的一些编码错误
+However, this also has a limitation: it does not support standard Chinese string input directly and only accepts UTF-8 encoded escape sequences such as `\xe4\xb8\xad\xe6\x96\x87` (which also avoids certain encoding issues on Windows NT).
 
-JUCE使用了：UTF16 -> UTF8来显示中文字符，这本来没什么问题，问题是它不知道这是中文，于是它默认读取了本地的字库，Boom
+JUCE uses UTF-16 -> UTF-8 conversion to display Chinese characters. That part works fine, except JUCE does not know the text is Chinese, so it defaults to loading the local fallback font, causing rendering to fail.
 
-解决方法：
+Solution:
 
-在`initialise`函数中强行选择内容：
+Explicitly specify the default typeface in the `initialise` function:
 
 ```cpp
 void initialise(const String& commandLine) override {
@@ -32,30 +32,30 @@ void initialise(const String& commandLine) override {
 }
 ```
 
-通过：
+Use:
 
 ```cpp
-LookAndFeel::getDefaultLookAndFeel().setDefaultSansSerifTypefaceName("字体名称");
+LookAndFeel::getDefaultLookAndFeel().setDefaultSansSerifTypefaceName("Font Name");
 ```
 
-来定义字体环境，当需要使用中文的地方，使用JUCE自带的转换器将中文字符进行转换（官方转换器不支持中文输入，这里提供一个第三方支持版本：[JUCEUTF8](https://github.com/UMUISM/JUCEUTF8)）
+to configure the font environment. Wherever Chinese text is needed, use JUCE's built-in converter to encode the Chinese characters (the official converter does not support Chinese input, so here is a third-party version that does: [JUCEUTF8](https://github.com/UMUISM/JUCEUTF8)).
 
-然后在使用的时候
+Then, when using it in code:
 
 ```cpp
 CharPointer_UTF8("\xe4\xb8\xad\xe6\x96\x87");
 
-例如：
+For example:
 g.drawText(CharPointer_UTF8("\xe4\xb8\xad\xe6\x96\x87"), getLocalBounds(), Justification::centred, true);
 ```
 
-当然，看 `\xe4\xb8\xad\xe6\x96\x87` 文字根本不知道是什么，如果你不需要在Windows系统下正常使用，用 `L` 也可以做到：
+Of course, looking at `\xe4\xb8\xad\xe6\x96\x87` gives you no visual indication of what the text says. If you do not need compatibility on Windows, you can use the `L` prefix instead:
 
 ```cpp
 L"中文";
 
-例如：
+For example:
 g.drawText(L"中文", getLocalBounds(), Justification::centred, true);
 ```
 
-如果是WIndows还是乖乖用转换函数吧（
+If you are targeting Windows, it is better to stick with the conversion function.

@@ -1,40 +1,40 @@
 ---
-title: 'BuildRoot 与 RasperryPi'
+title: 'Buildroot and Raspberry Pi'
 cover: /images/post/2020-02-02-buildroot-raspberry-pi/cover.jpg
 date: 2020-02-02 00:00:00
 tags: [Linux, SoC]
 ---
 
-> Buildroot是一款使用交叉编译来简化和自动化为嵌入式系统构建完整Linux系统的过程的工具。
+> Buildroot is a tool that simplifies and automates the process of building a complete Linux system for an embedded system using cross-compilation.
 >
-> 为了实现这一点，Buildroot能够为您的目标生成一个交叉编译工具链，一个根文件系统，一个Linux内核映像和一个引导加载程序。Buildroot还可以独立和任意组合（例如，您可以使用现有的交叉编译工具链，并仅使用Buildroot构建您的根文件系统）。
+> To achieve this, Buildroot can generate a cross-compilation toolchain, a root filesystem, a Linux kernel image, and a bootloader for your target. Buildroot can also be used independently in any combination (for example, you can use an existing cross-compilation toolchain and use Buildroot only to build your root filesystem).
 
-## 下载你需要的BuildRoot源代码
+## Download the Buildroot Source Code
 
-打开 [Buildroot - Making Embedded Linux Easy](https://buildroot.org/download.html) 网站，找到你需要的版本，我这里使用的是`2019.11.1`这个版本，是我现在的最新版本。
+Open the [Buildroot - Making Embedded Linux Easy](https://buildroot.org/download.html) website and find the version you need. Here I am using version `2019.11.1`, which is the latest release at the time of writing.
 
-在终端运行这些命令：
+Run these commands in the terminal:
 
 ```bash
 wget -o buildroot.tar.gz https://buildroot.org/downloads/buildroot-2019.11.1.tar.gz
 tar xvf buildroot.tar.gz
 ```
 
-## 开始编译
+## Start Building
 
-先下载基础工具链
+First, install the base toolchain:
 
 ```bash
 sudo apt-get install build-essential
 ```
 
-然后使用
+Then run:
 
 ```bash
 make list-defconfigs
 ```
 
-来查看编译需要使用的版本，在显示出来的内容中，你会看到：
+to check the available target configurations. In the output, you will see:
 
 ```bash
 raspberrypi2_defconfig - Build for raspberrypi2
@@ -43,22 +43,22 @@ raspberrypi4_defconfig - Build for raspberrypi4
 raspberrypi_defconfig - Build for raspberrypi
 ```
 
-我使用的是RaspberryPi 3B+ 所以我选择`raspberrypi3_defconfig`选项
+I am using a Raspberry Pi 3B+, so I select the `raspberrypi3_defconfig` option:
 
 ```bash
 make raspberrypi3_defconfig
 ```
 
-然后，使用BuildRoot的工具来构建需要使用的工具链然后进行编译
+Next, use Buildroot to build the required toolchain and compile the system:
 
 ```bash
 make all
 ```
 
-喝一杯🍵，慢慢等吧
+Grab a cup of tea 🍵 and wait patiently.
 
-输出文件在`output`文件夹里
+The output files are located in the `output` folder.
 
-> 参考资料：
+> Reference:
 >
 > https://blog.csdn.net/bin_zhang1/article/details/80734466.

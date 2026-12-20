@@ -1,10 +1,10 @@
 ---
-title: '一些常用的脚本'
+title: 'Common Utility Scripts'
 tags: [Linux, WSL]
 date: 2022-02-21 00:00:00
 ---
 
-收集汇总了一些脚本，方便重装系统用。
+A collection of useful scripts compiled for convenience after reinstalling the system.
 
 #### alias
 
@@ -16,7 +16,7 @@ alias proxy='source /home/yuzuki/.script/proxy.sh'
 alias cleanpath='source /home/yuzuki/.script/path.sh'
 ```
 
-#### 清理WSL路径
+#### Clean WSL PATH
 
 ```shell
 #!/bin/bash

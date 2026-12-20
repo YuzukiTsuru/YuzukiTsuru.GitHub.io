@@ -1,18 +1,18 @@
 ---
-title: Emscripten（1）安装 & 运行第一个程序
+title: Emscripten (1) Installation & Running Your First Program
 tags: [C++, CMake, Toolchain]
 date: 2019-07-09 00:00:00
 ---
 
-Emscripten是一个工具链，用于编译使用LLVM构建的asm.js和WebAssembly，它允许您以接近本机的速度在Web上运行C和C++而无需插件。
+Emscripten is a toolchain for compiling asm.js and WebAssembly built on LLVM, allowing you to run C and C++ on the web at near-native speed without plugins.
 
-<h3>安装Emscripten</h3>
+<h3>Installing Emscripten</h3>
 
 <h4>LINUX MACOS WSL WINDOWS</h4>
 
 <ol>
-<li>先安装这些软件：conda git</li>
-<li>运行命令：</li>
+<li>Install the prerequisites first: conda, git</li>
+<li>Run the following commands:</li>
 </ol>
 
 ```bash
@@ -26,8 +26,8 @@ conda activate emcc
 source ./emsdk_env.sh
 ```
 
-<strong>注意，需要访问谷歌的CDN，相关地区请使用相关技术手段获取</strong>
-<strong>注意：请保证当前Python环境为Python3以上，否则会出现：</strong>
+<strong>Note: Access to Google's CDN is required; if unavailable in your region, configure an appropriate network proxy or workaround.</strong>
+<strong>Note: Ensure the active Python environment is Python 3 or higher; otherwise, the following error will occur:</strong>
 
 ```python
 C:\Users\gloom&gt;emcc
@@ -37,9 +37,9 @@ C:\Users\gloom&gt;emcc
 SyntaxError: invalid syntax
 ```
 
-<h3>运行第一个程序</h3>
+<h3>Running Your First Program</h3>
 
-新建一个CPP文件，输入这些代码：
+Create a new C++ file and enter the following code:
 
 ```cpp
 int main() {
@@ -48,15 +48,15 @@ int main() {
 }
 ```
 
-保存文件为<code>test.cpp</code>
-命令行输入
+Save the file as <code>test.cpp</code>.
+Run the following commands in the terminal:
 
 ```bash
 emcc test.cpp
 node a.out.js
 ```
 
-在屏幕上会打印
+The following will be printed to the screen:
 
 ```
 Hello, World!

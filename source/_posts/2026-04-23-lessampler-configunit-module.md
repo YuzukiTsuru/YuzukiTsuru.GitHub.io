@@ -1,86 +1,86 @@
 ---
-title: lessampler ConfigUnit 模块的分层配置与版本校验机制
+title: Hierarchical Configuration and Version Verification in the lessampler ConfigUnit Module
 tags: [lessampler, UTAU]
 date: 2026-04-23 00:00:00
 mathjax: true
 ---
 
-本文分析歌声合成引擎 lessampler 中 ConfigUnit 模块的分层配置管理与一致性校验设计。由于 WORLD 声码器的分析参数（如帧周期、FFT 尺寸、基频估计算法及各类频率下限）直接决定持久化音频模型文件的内部维度与声学特征分布，若运行期修改配置后继续加载历史生成的模型文件，将导致合成失真或维度错配。为此，ConfigUnit 采用基于 `inicpp` 的模式化 INI 配置体系，支持“全局默认配置 + 音源库局部覆盖”两级结构，并引入基于 SHA-1 摘要的参数指纹校验机制以确保模型与配置严格一致。
+This article analyzes the hierarchical configuration management and consistency verification design of the ConfigUnit module in the singing synthesis engine lessampler. Because WORLD vocoder analysis parameters (such as frame period, FFT size, F0 estimation algorithm, and frequency floors) directly determine the internal dimensions and acoustic feature distributions of persisted audio model files, loading historical model files after modifying runtime configuration leads to synthesis distortion or dimension mismatches. To address this, ConfigUnit employs a schema-validated INI configuration system built on `inicpp` supporting a two-tier "global default configuration + per-voicebank local override" hierarchy, and introduces a SHA-1 digest-based parameter fingerprint check to guarantee strict consistency between audio models and configuration.
 
-## 1. 模块组成
+## 1. Module Structure
 
-ConfigUnit 目录包含核心参数结构、全局与音源库两级加载器、文件读写封装及独立的 SHA-1 摘要实现：
+The ConfigUnit directory contains the core configuration data structure, global and voicebank-level loaders, file I/O helpers, and a standalone SHA-1 digest implementation:
 
 ```
 ConfigUnit/
-├── lessConfigure.h/cpp    # 配置参数结构体
-├── ConfigUnit.h/cpp       # 全局配置加载
-├── ConfigVoiceBank.h/cpp  # 音源库配置
-├── ConfigFileIO.h         # 文件读写工具
-└── SHA1.h/cpp             # SHA-1 校验实现
+├── lessConfigure.h/cpp    # Configuration parameter struct
+├── ConfigUnit.h/cpp       # Global configuration loader
+├── ConfigVoiceBank.h/cpp  # Voicebank configuration loader
+├── ConfigFileIO.h         # File read/write utilities
+└── SHA1.h/cpp             # SHA-1 checksum implementation
 ```
 
-## 2. 配置数据模型 `lessConfigure` 与指纹生成
+## 2. Configuration Data Model `lessConfigure` and Fingerprint Generation
 
-`lessConfigure` 类封装了所有影响声学分析与前处理的参数，并提供 `get_version()` 接口返回当前配置集合的校验指纹：
+The `lessConfigure` class encapsulates all parameters affecting acoustic analysis and preprocessing, and exposes `get_version()` to return the verification fingerprint of the current configuration set:
 
 ```cpp
 class lessConfigure {
 public:
-    std::string get_version();  // 获取校验版本号
+    std::string get_version();  // Get verification version digest
 
 public:
-    // F0 估计算法选择
+    // F0 estimation algorithm selection
     enum class F0_MODE {
         F0_MODE_UNKNOWN = 0,
-        F0_MODE_HARVEST = 1,  // 高精度，慢
-        F0_MODE_DIO = 2,      // 快速，中等精度
+        F0_MODE_HARVEST = 1,  // High accuracy, slower
+        F0_MODE_DIO = 2,      // Fast, moderate accuracy
     };
 
-    // 配置参数
+    // Configuration parameters
     std::string version;
     bool debug_mode = false;
-    double model_amp = 0.85;                      // AutoAMP 强度
-    double audio_model_frame_period = (1000.0 * 256 / 44100);  // 帧周期
-    bool custom_fft_size = false;                 // 是否自定义 FFT
-    int fft_size = 1024;                          // FFT 大小
-    F0_MODE f0_mode = F0_MODE::F0_MODE_HARVEST;  // F0 算法
-    int f0_speed = 1;                             // DIO 速度系数
-    double f0_dio_floor = 40.0;                   // DIO F0 下限
-    double f0_harvest_floor = 40.0;               // Harvest F0 下限
-    double f0_cheap_trick_floor = 71.0;           // CheapTrick F0 下限
-    double f0_allow_range = 0.1;                  // DIO 允许范围
-    double ap_threshold = 0.10;                   // D4C 阈值
+    double model_amp = 0.85;                      // AutoAMP intensity
+    double audio_model_frame_period = (1000.0 * 256 / 44100);  // Frame period
+    bool custom_fft_size = false;                 // Whether custom FFT is enabled
+    int fft_size = 1024;                          // FFT size
+    F0_MODE f0_mode = F0_MODE::F0_MODE_HARVEST;  // F0 algorithm
+    int f0_speed = 1;                             // DIO speed factor
+    double f0_dio_floor = 40.0;                   // DIO F0 floor
+    double f0_harvest_floor = 40.0;               // Harvest F0 floor
+    double f0_cheap_trick_floor = 71.0;           // CheapTrick F0 floor
+    double f0_allow_range = 0.1;                  // DIO allowed range
+    double ap_threshold = 0.10;                   // D4C threshold
 
 public:
     static std::string get_f0_mode_str(F0_MODE f0_mode);
 
 private:
     std::string version_data;
-    void make_ver();  // 生成版本校验码
+    void make_ver();  // Generate version checksum
 };
 ```
 
-各项分析参数的默认取值及其声学影响归纳于下表。
+Default values and acoustic effects of the analysis parameters are summarized in the table below.
 
-| 参数                       | 默认值    | 功能定义            | 声学影响               |
-| -------------------------- | --------- | ------------------- | ---------------------- |
-| `model_amp`                | `0.85`    | AutoAMP 强度        | 建模前音量归一化幅度   |
-| `audio_model_frame_period` | `~5.8 ms` | 分析帧周期          | 时间轴分辨率           |
-| `fft_size`                 | `1024`    | FFT 窗长            | 频谱包络频率分辨率     |
-| `f0_mode`                  | `HARVEST` | 基频估计算法        | 分析精度与计算延迟权衡 |
-| `f0_speed`                 | `1`       | DIO 降采样系数      | DIO 执行速度           |
-| `f0_dio_floor`             | `40 Hz`   | DIO 基频下限        | 低频音域检测下界       |
-| `f0_harvest_floor`         | `40 Hz`   | Harvest 基频下限    | 低频音域检测下界       |
-| `f0_cheap_trick_floor`     | `71 Hz`   | CheapTrick 基频下限 | 频谱包络低频精度       |
-| `f0_allow_range`           | `0.1`     | DIO 允许波动范围    | 基频轨迹平滑性         |
-| `ap_threshold`             | `0.10`    | D4C 判定阈值        | 清浊音与静音区分灵敏度 |
+| Parameter                  | Default   | Functional Definition   | Acoustic Impact                                |
+| -------------------------- | --------- | ----------------------- | ---------------------------------------------- |
+| `model_amp`                | `0.85`    | AutoAMP intensity       | Pre-modeling volume normalization amplitude    |
+| `audio_model_frame_period` | `~5.8 ms` | Analysis frame period   | Time-axis resolution                           |
+| `fft_size`                 | `1024`    | FFT window length       | Spectral envelope frequency resolution         |
+| `f0_mode`                  | `HARVEST` | F0 estimation algorithm | Trade-off between accuracy and compute latency |
+| `f0_speed`                 | `1`       | DIO downsampling factor | DIO execution speed                            |
+| `f0_dio_floor`             | `40 Hz`   | DIO F0 floor            | Lower bound for low-frequency pitch detection  |
+| `f0_harvest_floor`         | `40 Hz`   | Harvest F0 floor        | Lower bound for low-frequency pitch detection  |
+| `f0_cheap_trick_floor`     | `71 Hz`   | CheapTrick F0 floor     | Low-frequency spectral envelope precision      |
+| `f0_allow_range`           | `0.1`     | DIO allowed variation   | Pitch trajectory smoothness                    |
+| `ap_threshold`             | `0.10`    | D4C decision threshold  | Sensitivity of voiced/unvoiced/silence split   |
 
-为将上述参数集合唯一绑定至生成的模型文件，`make_ver()` 将全部关键参数的字符串表示依次串联，并通过 SHA-1 计算 160 位（40 字符十六进制）校验摘要：
+To uniquely bind this parameter set to generated model files, `make_ver()` concatenates the string representations of all critical parameters and computes a 160-bit (40-character hexadecimal) SHA-1 digest:
 
 ```cpp
 void lessConfigure::make_ver() {
-    // 将所有关键参数拼接为字符串
+    // Concatenate all critical parameters into a single string
     version_data = std::to_string(audio_model_frame_period)
                    + std::to_string(fft_size)
                    + std::to_string(model_amp)
@@ -92,56 +92,56 @@ void lessConfigure::make_ver() {
                    + std::to_string(ap_threshold)
                    + get_f0_mode_str(f0_mode);
 
-    // 使用 SHA-1 生成校验码
+    // Compute checksum using SHA-1
     SHA1 checksum;
     checksum.update(version_data);
-    version_data = checksum.final();  // 返回 40 字符十六进制字符串
+    version_data = checksum.final();  // Returns 40-character hex string
 }
 ```
 
-## 3. 内置 `SHA1` 摘要实现
+## 3. Built-in `SHA1` Digest Implementation
 
-模块内置了无外部加密库依赖的 `SHA1` 类，支持字符串、输入流及文件级别的流式摘要计算：
+The module embeds a dependency-free `SHA1` class supporting incremental hashing over strings, input streams, and files:
 
 ```cpp
 class SHA1 {
 public:
     SHA1();
 
-    void update(const std::string &s);  // 添加数据
-    void update(std::istream &is);      // 从流添加
-    std::string final();                // 完成并返回哈希
+    void update(const std::string &s);  // Append string data
+    void update(std::istream &is);      // Append data from stream
+    std::string final();                // Finalize and return hex digest
 
-    static std::string from_file(const std::string &filename);  // 文件哈希
+    static std::string from_file(const std::string &filename);  // File hash
 
 private:
-    uint32_t digest[5]{};      // 5 个 32 位哈希值（共 160 位）
-    std::string buffer;        // 输入缓冲区
-    uint64_t transforms{};     // 变换次数
+    uint32_t digest[5]{};      // Five 32-bit hash words (160 bits total)
+    std::string buffer;        // Input buffer
+    uint64_t transforms{};     // Transform invocation count
 };
 ```
 
-该实现遵循标准 SHA-1 规范，以 512 位（64 字节）为消息分块单位对 5 个 32 位状态字执行 80 轮非线性压缩变换（分为 4 组，每组 20 轮）：
+The implementation follows the standard SHA-1 specification, processing 512-bit (64-byte) message blocks across 80 rounds of nonlinear compression (four groups of 20 rounds each) over five 32-bit state words:
 
 ```cpp
 void transform(uint32_t digest[], uint32_t block[16], uint64_t &transforms) {
-    // 复制当前哈希值到工作变量
+    // Copy current hash state to working variables
     uint32_t a = digest[0];
     uint32_t b = digest[1];
     uint32_t c = digest[2];
     uint32_t d = digest[3];
     uint32_t e = digest[4];
 
-    // 80 轮变换（分为 4 组，每组 20 轮）
-    // R0: 轮 0-15（使用原始数据）
-    // R1: 轮 16-19（使用扩展数据）
-    // R2: 轮 20-39
-    // R3: 轮 40-59
-    // R4: 轮 60-79
+    // 80 transformation rounds (4 groups of 20 rounds)
+    // R0: rounds 0-15 (using raw message words)
+    // R1: rounds 16-19 (using expanded message words)
+    // R2: rounds 20-39
+    // R3: rounds 40-59
+    // R4: rounds 60-79
 
-    // ... 80 轮处理 ...
+    // ... 80 rounds of compression ...
 
-    // 更新哈希值
+    // Accumulate working variables back into hash state
     digest[0] += a;
     digest[1] += b;
     digest[2] += c;
@@ -152,24 +152,24 @@ void transform(uint32_t digest[], uint32_t block[16], uint64_t &transforms) {
 }
 ```
 
-在结束阶段，`final()` 按规范追加 `0x80` 字节及零填充，在末块末尾 8 字节写入消息总比特长度（若当前块剩余空间不足 8 字节则额外触发一次分块变换），最终将 5 个 32 位字格式化为 40 位定长十六进制字符串输出：
+During finalization, `final()` appends the `0x80` byte followed by zero padding, writes the total message bit length into the final 8 bytes (triggering an additional block transform if fewer than 8 bytes remain in the current block), and formats the five 32-bit words into a fixed 40-character hexadecimal string:
 
 ```cpp
 std::string SHA1::final() {
-    // 计算总位数
+    // Compute total message length in bits
     uint64_t total_bits = (transforms * 64 + buffer.size()) * 8;
 
-    // 填充：添加 0x80，然后补零
+    // Padding: append 0x80 followed by zeros
     buffer += (char) 0x80;
     while (buffer.size() < 64) {
         buffer += (char) 0x00;
     }
 
-    // 处理填充块
+    // Convert padded buffer to 32-bit block
     uint32_t block[16];
     buffer_to_block(buffer, block);
 
-    // 如果填充超出一个块，处理两个块
+    // If padding exceeds available space for length, process two blocks
     if (orig_size > 64 - 8) {
         transform(digest, block, transforms);
         for (size_t i = 0; i < 16 - 2; i++) {
@@ -177,25 +177,25 @@ std::string SHA1::final() {
         }
     }
 
-    // 在最后 8 字节存储总位数
+    // Store total bit length in the last 8 bytes
     block[16 - 1] = (uint32_t) total_bits;
     block[16 - 2] = (uint32_t) (total_bits >> 32);
     transform(digest, block, transforms);
 
-    // 输出十六进制字符串
+    // Format as hexadecimal string
     std::ostringstream result;
     for (unsigned int i: digest) {
         result << std::hex << std::setfill('0') << std::setw(8);
         result << i;
     }
 
-    return result.str();  // 40 字符十六进制
+    return result.str();  // 40-character hex string
 }
 ```
 
-## 4. 全局配置加载与模式校验：`ConfigUnit`
+## 4. Global Configuration Loading and Schema Validation: `ConfigUnit`
 
-`ConfigUnit` 负责管理位于可执行文件目录下的全局配置文件 `lessconfig.ini`。当配置文件缺失时，系统依据预定义的 `inicpp::schema` 自动生成含注释的默认配置文件，随后统一进入解析流程：
+`ConfigUnit` manages the global configuration file `lessconfig.ini` located alongside the executable. When the configuration file is missing, it automatically generates a commented default configuration file from the predefined `inicpp::schema` before entering the unified parsing path:
 
 ```cpp
 class ConfigUnit {
@@ -215,25 +215,25 @@ private:
     lessConfigure configure;
 
 private:
-    void make_schema();           // 创建配置结构
-    void create_default_config(); // 生成默认配置
-    void parse_config();          // 解析配置文件
+    void make_schema();           // Build configuration schema
+    void create_default_config(); // Generate default configuration
+    void parse_config();          // Parse configuration file
 };
 
 void ConfigUnit::SetConfig(const std::filesystem::path &exec_path) {
-    // 构建配置文件路径
+    // Construct configuration file path
     this->config_file_path = exec_path / CONFIGFILENAME;  // "lessconfig.ini"
 
-    // 创建配置结构（定义有效参数）
+    // Build configuration schema (defining valid parameters)
     make_schema();
 
-    // 检查配置文件是否存在
+    // Check whether configuration file exists
     if (std::filesystem::exists(config_file_path)) {
-        // 存在：读取并解析
+        // Exists: read and parse
         config_file_data_string = ConfigFileIO::read_config_file(config_file_path);
         parse_config();
     } else {
-        // 不存在：生成默认配置
+        // Missing: generate default configuration
         create_default_config();
         ConfigFileIO::save_config_file(config_file_path, config_file_data_string);
         parse_config();
@@ -241,30 +241,30 @@ void ConfigUnit::SetConfig(const std::filesystem::path &exec_path) {
 }
 ```
 
-`make_schema()` 声明了 `[config]`、`[audio_model]`、`[f0]` 与 `[ap]` 四个配置节的键名、数据类型、默认值与说明注释：
+`make_schema()` declares key names, data types, default values, and descriptive comments across four sections: `[config]`, `[audio_model]`, `[f0]`, and `[ap]`:
 
 ```cpp
 void ConfigUnit::make_schema() {
-    // [config] 全局设置部分
+    // [config] Global settings section
     inicpp::section_schema_params section_config_params{};
     section_config_params.name = "config";
     section_config_params.comment = "\n============ Gobal Settings ===========\n";
     section_config_params.requirement = inicpp::item_requirement::mandatory;
     config_schema.add_section(section_config_params);
 
-    // version: 软件版本号
+    // version: Software version hash
     inicpp::option_schema_params<inicpp::string_ini_t> version{};
     version.name = "version";
     version.default_value = PROJECT_GIT_HASH;
     config_schema.add_option("config", version);
 
-    // debug: 调试模式开关
+    // debug: Debug mode toggle
     inicpp::option_schema_params<inicpp::boolean_ini_t> debug{};
     debug.name = "debug";
     debug.default_value = "0";
     config_schema.add_option("config", debug);
 
-    // [audio_model] 音频模型部分
+    // [audio_model] Audio model section
     inicpp::section_schema_params section_audio_model_params{};
     section_audio_model_params.name = "audio_model";
     section_audio_model_params.comment =
@@ -272,41 +272,41 @@ void ConfigUnit::make_schema() {
         "Note: modifying any of the parameters here will require remodeling the voice db\n";
     config_schema.add_section(section_audio_model_params);
 
-    // frame_period: 帧周期
+    // frame_period: Frame period
     inicpp::option_schema_params<inicpp::float_ini_t> frame_period{};
     frame_period.name = "frame_period";
     frame_period.default_value = std::to_string(configure.audio_model_frame_period);
     config_schema.add_option("audio_model", frame_period);
 
-    // fft_size: FFT 大小（支持 "auto" 或数值）
+    // fft_size: FFT size (supports "auto" or numeric value)
     inicpp::option_schema_params<inicpp::float_ini_t> fft_size{};
     fft_size.name = "fft_size";
     fft_size.default_value = "auto";
     config_schema.add_option("audio_model", fft_size);
 
-    // model_amp: AutoAMP 强度
+    // model_amp: AutoAMP intensity
     inicpp::option_schema_params<inicpp::float_ini_t> model_amp{};
     model_amp.name = "model_amp";
     model_amp.default_value = std::to_string(configure.model_amp);
     model_amp.comment = "Apply AutoAMP before Modeling...";
     config_schema.add_option("audio_model", model_amp);
 
-    // [f0] F0 估计部分
-    // ... 类似结构定义 f0_mode, f0_speed, f0_floor 等参数
+    // [f0] F0 estimation section
+    // ... Similar schema definitions for f0_mode, f0_speed, f0_floor, etc.
 
-    // [ap] 非周期性部分
-    // ... 定义 ap_threshold 参数
+    // [ap] Aperiodicity section
+    // ... Schema definition for ap_threshold
 }
 ```
 
-`parse_config()` 读取各节字段并填充 `lessConfigure`，同时对 `version` 执行与编译期 `PROJECT_GIT_HASH` 的一致性告警检查，对 `fft_size` 的 `"auto"` 关键字及 `f0_mode` 的大小写无关枚举映射执行专门处理：
+`parse_config()` extracts fields from each section into `lessConfigure`, emits a warning if `version` diverges from the compile-time `PROJECT_GIT_HASH`, and applies dedicated handling for the `"auto"` keyword in `fft_size` as well as case-insensitive enum mapping for `f0_mode`:
 
 ```cpp
 void ConfigUnit::parse_config() {
-    // 使用 inicpp 解析 INI 文件
+    // Parse INI file with inicpp
     config = inicpp::parser::load(config_file_data_string);
 
-    // 解析 [config] 部分
+    // Parse [config] section
     auto config_section = config["config"];
     configure.version = config_section["version"].get<inicpp::string_ini_t>();
     if (configure.version != PROJECT_GIT_HASH) {
@@ -314,14 +314,14 @@ void ConfigUnit::parse_config() {
     }
     configure.debug_mode = config_section["debug"].get<inicpp::boolean_ini_t>();
 
-    // 解析 [audio_model] 部分
+    // Parse [audio_model] section
     auto audio_model_section = config["audio_model"];
     configure.audio_model_frame_period =
         audio_model_section["frame_period"].get<inicpp::float_ini_t>();
     configure.model_amp =
         audio_model_section["model_amp"].get<inicpp::float_ini_t>();
 
-    // FFT 大小：特殊处理 "auto" 字符串
+    // FFT size: special handling for "auto" string
     if (audio_model_section["fft_size"].get<inicpp::string_ini_t>() == "auto") {
         configure.fft_size = 0;
         configure.custom_fft_size = false;
@@ -332,10 +332,10 @@ void ConfigUnit::parse_config() {
         configure.custom_fft_size = true;
     }
 
-    // 解析 [f0] 部分
+    // Parse [f0] section
     auto f0_section = config["f0"];
 
-    // F0 算法：字符串转枚举
+    // F0 algorithm: string to enum conversion
     configure.f0_mode = [&]() -> lessConfigure::F0_MODE {
         auto f0_mode = f0_section["f0_mode"].get<inicpp::string_ini_t>();
         std::transform(f0_mode.begin(), f0_mode.end(), f0_mode.begin(), ::toupper);
@@ -353,13 +353,13 @@ void ConfigUnit::parse_config() {
     configure.f0_cheap_trick_floor = f0_section["f0_cheap_trick_floor"].get<inicpp::float_ini_t>();
     configure.f0_allow_range = f0_section["f0_allow_range"].get<inicpp::float_ini_t>();
 
-    // 解析 [ap] 部分
+    // Parse [ap] section
     auto ap_section = config["ap"];
     configure.ap_threshold = ap_section["ap_threshold"].get<inicpp::float_ini_t>();
 }
 ```
 
-生成的标准 `lessconfig.ini` 文件示例如下：
+An example of the generated standard `lessconfig.ini` file is shown below:
 
 ```ini
 ============ Gobal Settings ===========
@@ -393,9 +393,9 @@ f0_allow_range = 0.1
 ap_threshold = 0.10
 ```
 
-## 5. 音源库局部覆盖：`ConfigVoiceBank`
+## 5. Voicebank Local Override: `ConfigVoiceBank`
 
-由于不同音源库在录制采样率、响度分布及歌手音域方面存在差异（例如低音音源需下调 `f0_floor`，响度不均的音源需调整 `model_amp`），`ConfigVoiceBank` 提供了在全局配置基础上加载特定音源库目录配置文件的覆盖机制：
+Because voicebanks differ in recording sample rates, loudness distributions, and vocal ranges (for example, bass voicebanks require a lower `f0_floor`, while unevenly leveled recordings require adjusting `model_amp`), `ConfigVoiceBank` provides an override mechanism that loads a voicebank-specific configuration file on top of the global configuration:
 
 ```cpp
 class ConfigVoiceBank {
@@ -418,7 +418,7 @@ private:
 };
 
 void ConfigVoiceBank::SetVoiceConfig() {
-    // 构建音源库配置文件路径
+    // Construct voicebank configuration file path
     voice_config_path = voice_path / VOIICEBANKCONFIGFILENAME;
 
     if (voice_config_path.empty()) {
@@ -427,99 +427,99 @@ void ConfigVoiceBank::SetVoiceConfig() {
 }
 
 void ConfigVoiceBank::parse_config() {
-    // 解析音源库配置（结构同全局配置）
+    // Parse voicebank configuration (same schema as global config)
     config = inicpp::parser::load(config_file_data_string);
 
-    // 覆盖全局配置参数
+    // Override global configuration parameters
     auto audio_model_section = config["audio_model"];
     configure.audio_model_frame_period = audio_model_section["frame_period"].get<inicpp::float_ini_t>();
     configure.model_amp = audio_model_section["model_amp"].get<inicpp::float_ini_t>();
 
-    // ... 其他参数覆盖
+    // ... Override remaining parameters
 }
 ```
 
-## 6. 配置层次与模型版本校验集成
+## 6. Configuration Hierarchy and Model Version Verification Integration
 
-全局配置、音源库覆盖及音频模型持久化之间的层级流转关系如下：
+The hierarchical flow across global configuration, voicebank overrides, and audio model persistence is illustrated below:
 
 ```
 ┌─────────────────────────────┐
-│   lessconfig.ini            │ 全局配置
+│   lessconfig.ini            │ Global Config
 │   (exec_path/lessconfig.ini)│
 └──────────────────┬──────────┘
-                   │ 默认值
+                   │ Defaults
                    ▼
 ┌─────────────────────────────┐
-│   lessConfigure              │ 配置数据结构
-│   - 全局参数                 │
-│   - get_version() → SHA-1   │
+│   lessConfigure              │ Config Data Struct
+│   - Global parameters        │
+│   - get_version() -> SHA-1   │
 └──────────────────┬──────────┘
                    │
                    ▼
 ┌─────────────────────────────┐
-│   voicebankconfig.ini       │ 音源库配置（可选）
+│   voicebankconfig.ini       │ Voicebank Config (Optional)
 │   (voice_path/...)          │
 └──────────────────┬──────────┘
-                   │ 覆盖
+                   │ Override
                    ▼
 ┌─────────────────────────────┐
-│   lessConfigure              │ 最终配置
-│   - 全局参数                 │
-│   - 音源库覆盖               │
-│   - 版本校验码               │
+│   lessConfigure              │ Final Config
+│   - Global parameters        │
+│   - Voicebank overrides      │
+│   - Version checksum         │
 └─────────────────────────────┘
                    │
                    ▼
 ┌─────────────────────────────┐
-│   AudioModel 生成            │
-│   - 存储版本校验码           │
+│   AudioModel Generation      │
+│   - Store version checksum   │
 └─────────────────────────────┘
                    │
                    ▼
 ┌─────────────────────────────┐
-│   AudioModel 加载            │
-│   - 验证版本校验码           │
-│   - 不匹配则重新生成         │
+│   AudioModel Loading         │
+│   - Verify version checksum  │
+│   - Regenerate on mismatch   │
 └─────────────────────────────┘
 ```
 
-在 `AudioModelIO` 序列化模型时，紧随文件魔数 `"shine\0"` 之后写入 `configure.get_version()` 生成的 40 字节校验码；反序列化加载时，重新计算当前有效配置的摘要并与文件中存储的值比对，若不一致则抛出 `file_version_error` 触发重建模：
+When `AudioModelIO` serializes a model, it writes the 40-byte checksum produced by `configure.get_version()` immediately after the file magic `"shine\0"`. During deserialization, it recomputes the digest from the active configuration and compares it against the stored value, throwing `file_version_error` on mismatch to trigger model regeneration:
 
 ```cpp
 void AudioModelIO::SaveAudioModel(...) {
-    // 生成版本校验码
+    // Generate version checksum
     std::string version = configure.get_version();
 
-    // 写入文件头
-    file.write("shine", 6);  // 文件标识
+    // Write file header
+    file.write("shine", 6);  // File magic
 
-    // 写入版本校验码长度和内容
+    // Write version checksum length and content
     size_t ver_size = version.size();
     file.write(reinterpret_cast<const char*>(&ver_size), sizeof(size_t));
     file.write(version.c_str(), ver_size);
 
-    // 写入音频参数...
+    // Write audio parameters...
 }
 
 bool AudioModelIO::CheckAudioModelVersion(const lessConfigure &configure) {
-    // 读取文件标识
+    // Read file header
     char header[6];
     file.read(header, 6);
     if (strcmp(header, "shine") != 0) {
         throw header_check_error("Header: ...");
     }
 
-    // 读取存储的版本校验码
+    // Read stored version checksum
     size_t ver_size;
     file.read(reinterpret_cast<char*>(&ver_size), sizeof(size_t));
     std::string stored_version(ver_size, '\0');
     file.read(&stored_version[0], ver_size);
 
-    // 计算当前配置的版本校验码
+    // Compute current configuration version checksum
     std::string current_version = configure.get_version();
 
-    // 比对
+    // Compare checksums
     if (stored_version != current_version) {
         throw file_version_error("Version Mismatch");
     }
@@ -528,32 +528,32 @@ bool AudioModelIO::CheckAudioModelVersion(const lessConfigure &configure) {
 }
 ```
 
-典型初始化与验证调用示例如下：
+A typical initialization and verification call sequence is shown below:
 
 ```cpp
 #include "ConfigUnit/ConfigUnit.h"
 #include "ConfigUnit/ConfigVoiceBank.h"
 
-// 获取可执行文件路径
+// Obtain executable directory path
 std::filesystem::path exec_path = std::filesystem::weakly_canonical(argv[0]).parent_path();
 
-// 加载全局配置
+// Load global configuration
 ConfigUnit configUnit(exec_path);
 lessConfigure configure = configUnit.GetConfig();
 
-// 加载音源库配置（可选）
+// Load voicebank configuration (optional)
 std::filesystem::path voice_path = "path/to/voicebank";
 ConfigVoiceBank voiceBank(voice_path, configure);
-// configure 现在包含音源库覆盖后的参数
+// configure now contains parameters overridden by the voicebank config
 
-// 获取版本校验码
+// Obtain version checksum
 std::string version = configure.get_version();
-// 如: "a1b2c3d4e5f6789012345678901234567890abcd"
+// e.g., "a1b2c3d4e5f6789012345678901234567890abcd"
 
-// 验证音频模型版本
+// Verify audio model version
 AudioModelIO audioModelIO(input_file);
 if (!audioModelIO.CheckAudioModel(configure)) {
-    // 版本不匹配，需要重新生成
+    // Version mismatch: regeneration required
     GenerateAudioModel(input_file, configure);
 }
 ```

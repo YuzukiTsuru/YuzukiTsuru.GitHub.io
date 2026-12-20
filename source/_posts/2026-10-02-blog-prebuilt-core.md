@@ -1,58 +1,58 @@
 ---
-title: 在 Zephyr 上跑 Arduino：预编译 Core 的链接魔法
+title: 'Running Arduino on Zephyr: Link-Time Tricks with a Prebuilt Core'
 date: 2026-10-02 00:00:00
 tags: [Zephyr, Arduino, RISC-V, Linker, Allwinner, F101]
 ---
 
-## 起因：Arduino 想要“秒级编译”，Zephyr 给不了
+## Motivation: Arduino Expects Sub-Second Builds, Zephyr Does Not
 
-Arduino 的体验是：点一下“上传”，几秒钟后板子就在跑你的 `.ino`。IDE 背后只按 `platform.txt` 里的 recipe 调 gcc 编译、链接，再调上传工具把固件写进去。没有配置系统，没有依赖树，就是几条命令行。
+The Arduino workflow is simple: click "Upload," and seconds later the board runs your `.ino`. Under the hood, the IDE invokes `gcc`, links according to recipes in `platform.txt`, and calls an upload tool to flash the firmware. There is no configuration system and no dependency graph — just a few command lines.
 
-Zephyr 是另一个世界。`west` + CMake + Ninja，几千个 Kconfig 符号，devicetree 先被编译成 C 宏再参与构建，还要拉上一堆 module（CherryUSB、OpenCORE AAC……）。这套东西对内核开发者很顺手，对只想点个 LED 的人就是灾难：改一行 `digitalWrite` 要重新链接整个内核，而且得先装好 Python 虚拟环境、dtc 和整棵源码树。
+Zephyr operates in a completely different paradigm: `west` + CMake + Ninja, thousands of Kconfig symbols, devicetrees compiled into C macros prior to the build, and external modules (CherryUSB, OpenCORE AAC, etc.). While effective for kernel developers, this setup is prohibitive for users who just want to blink an LED: editing one line around `digitalWrite` forces a kernel relink, and users must first install a Python virtualenv, `dtc`, and the full source tree.
 
-所以一开始就把硬约束定死了：
+Accordingly, a strict design constraint was established from the start:
 
-> **用户机器上只应该有 Arduino IDE（或 arduino-cli）、一个 RISC-V GCC 和 `xfel`。**
+> **The user machine should only need Arduino IDE (or `arduino-cli`), a RISC-V GCC toolchain, and `xfel`.**
 
-约 85 MB，装完就能用，不需要知道 Zephyr 是什么。剩下的一切——内核、驱动、协议栈、解码器——都必须在维护者侧解决，随平台包发布。
+That totals roughly 85 MB, works out of the box, and requires zero knowledge of Zephyr. Everything else — kernel, drivers, protocol stacks, and decoders — must be resolved on the maintainer side and shipped inside the platform package.
 
-## 先拆问题：Sketch 到底需要 Zephyr 的什么
+## Breaking Down the Problem: What a Sketch Actually Needs from Zephyr
 
-把问题拆开看，Sketch 对 Zephyr 的需求其实只有三样：
+Deconstructing the dependency reveals that a Sketch requires only three things from Zephyr:
 
-1. **函数地址**——`digitalWrite`、`Serial.print`、`malloc` 在内存里的位置；
-2. **头文件**——`Arduino.h` 会一路引用到 Zephyr 的 GPIO 头、`k_sleep`、`autoconf.h` 里的 `CONFIG_*`；
-3. **libc**——`memcpy`、`printf` 必须和 Core 里那份是同一份实现。
+1. **Function addresses** — the memory locations of `digitalWrite`, `Serial.print`, `malloc`, etc.
+2. **Header files** — `Arduino.h` transitively includes Zephyr GPIO headers, `k_sleep`, and `CONFIG_*` macros from `autoconf.h`.
+3. **libc** — `memcpy`, `printf`, and related functions must share the exact same implementation used by the Core.
 
-后面所有的设计都是这三样需求各自的答案，以及答案带来的连锁反应。
+Every design decision in this system stems from addressing these three requirements and managing their side effects.
 
-| 需求 | 答案 |
-|---|---|
-| 函数地址 | 链接期把 Core 当符号表：`ld --just-symbols=core.elf` |
-| 头文件 | 构建 Core 时探测式导出到 `prebuilt/include`，随包发布 |
-| libc | `-nostdinc` / `-nostdlib`，强制与 Core 用同一套 minimal libc |
+| Requirement        | Solution                                                                      |
+| ------------------ | ----------------------------------------------------------------------------- |
+| Function addresses | Treat the Core as a symbol table at link time: `ld --just-symbols=core.elf`   |
+| Header files       | Probe-export referenced headers into `prebuilt/include` during Core build     |
+| libc               | `-nostdinc` / `-nostdlib`, forcing Sketch and Core onto the same minimal libc |
 
-## 总体形状
+## Overall Architecture
 
 ```mermaid
 flowchart LR
-    subgraph maint["维护者侧（很少执行）"]
-        Z["Zephyr 源码树<br/>驱动 / 内核 / 模块"]
-        L["Arduino 核心 + 库实现<br/>src/core, libsrc/*"]
-        BC["tools/build-core<br/>west build + 二次链接"]
+    subgraph maint["Maintainer Side (rarely executed)"]
+        Z["Zephyr Source Tree<br/>Drivers / Kernel / Modules"]
+        L["Arduino Core + Library Impl<br/>src/core, libsrc/*"]
+        BC["tools/build-core<br/>west build + second link"]
         Z --> BC
         L --> BC
-        BC --> CE["core.elf<br/>(带符号，供链接)"]
-        BC --> CF["core.flash<br/>(头页 + core.bin)"]
-        BC --> HD["staged 头文件<br/>prebuilt/include"]
+        BC --> CE["core.elf<br/>(with symbols, for linking)"]
+        BC --> CF["core.flash<br/>(header page + core.bin)"]
+        BC --> HD["Staged Headers<br/>prebuilt/include"]
     end
 
-    subgraph user["用户侧（每次点上传）"]
+    subgraph user["User Side (every Upload)"]
         INO[".ino / .cpp"] --> GCC["riscv-none-elf-gcc<br/>-nostdinc -mno-relax"]
         HD --> GCC
         GCC --> LD["ld -T sketch.ld<br/>--just-symbols=core.elf"]
         CE --> LD
-        LD --> SK["sketch.bin<br/>(固定窗口 0x40E00000)"]
+        LD --> SK["sketch.bin<br/>(fixed window 0x40E00000)"]
     end
 
     SK --> UP["upload.sh / xfel"]
@@ -60,17 +60,17 @@ flowchart LR
     UP --> FL[("SPI NOR")]
 ```
 
-Core 只构建一次：Zephyr 内核、所有驱动、Arduino API 实现，以及 Display / Audio / USBHost / MP4Player 这些库的实现，全部编进一个 ELF。Sketch 则被链接到一个固定地址窗口，用 `--just-symbols` 把 Core 当作“外部地址簿”，链接时直接把 `digitalWrite` 解析成 Core 里的绝对地址。
+The Core is built only once: the Zephyr kernel, all drivers, Arduino API implementations, and libraries such as Display, Audio, USBHost, and MP4Player are compiled into a single ELF. Each Sketch is linked into a fixed memory window, using `--just-symbols` to treat the Core as an external address directory so calls to `digitalWrite` resolve directly to absolute addresses inside the Core.
 
-没有动态链接器，没有运行时重定位，也没有 ELF 加载器：地址在链接那一刻就定了。
+There is no dynamic linker, no runtime relocation, and no ELF loader: every address is finalized at link time.
 
-## 编译：把 Zephyr 的头文件“偷”给用户
+## Compilation: Extracting Zephyr Headers for the User
 
-Sketch 里 `#include <Arduino.h>`，而 Arduino.h 会引用 Zephyr 的头文件。但我们不想让用户拥有 Zephyr 源码树。
+A Sketch writes `#include <Arduino.h>`, which pulls in Zephyr headers, yet the user does not have the Zephyr source tree.
 
-解决办法有点笨但很有效：`tools/build-core` 在构建完 Core 之后，用 `gcc -M -MG` **探测式编译**一个把所有库头文件都 include 进去的 cpp，拿到“实际被引用到的头文件列表”，复制进 `prebuilt/include`（共享部分）和 `prebuilt/<variant>-core/include`（每块板子独有的部分，比如 `autoconf.h`、`devicetree_generated.h`）。用户的 Core 包里就自带了它需要的一切。
+The workaround is straightforward and effective: after building the Core, `tools/build-core` performs a **probe compilation** using `gcc -M -MG` on a `.cpp` file that includes all library headers. This collects the exact list of referenced headers and copies them into `prebuilt/include` (shared headers) and `prebuilt/<variant>-core/include` (board-specific headers such as `autoconf.h` and `devicetree_generated.h`). The distributed Core package thus bundles everything needed for compilation.
 
-`platform.txt` 里的关键参数：
+Key flags in `platform.txt`:
 
 ```ini
 compiler.common.flags=-mno-relax -msmall-data-limit=0 -Os \
@@ -85,16 +85,16 @@ compiler.sys.includes=\
 compiler.cpp.flags=-std=gnu++17 -nostdinc++ -fno-exceptions -fno-rtti -fcheck-new -fpermissive
 ```
 
-几个不那么显然的点：
+Several non-obvious details matter here:
 
-- **`-nostdinc` 是硬要求**。不能用工具链自带的 newlib 头文件，Sketch 必须和 Core 用同一套 libc（Zephyr minimal libc）。否则 `struct stat`、`FILE`、`errno` 的布局不一致，调用 Core 里的函数会悄悄出错：编译能过，链接能过，跑起来数据错位。这类 bug 排查成本很高。
-- **`-imacros autoconf.h`**。Zephyr 的头文件大量用 `CONFIG_*` 做条件编译，Sketch 看到的配置必须和 Core 构建时一字不差。`-imacros` 相当于给每个源文件隐式 include 一次，但只吸收宏定义，不引入声明。
-- **`-fno-exceptions -fno-rtti`**。Core 里没有 C++ 异常运行时，ABI 对不上就干脆不要用。
-- **C++ 是有边界的**：能用的部分是类、模板、`new`/`delete`（走 Core 的堆），不能用的部分是异常和 RTTI。这是预编译 ABI 模型的固有代价，不是配置问题。
+- **`-nostdinc` is mandatory.** Toolchain-bundled newlib headers must be excluded so the Sketch and Core use the exact same libc (Zephyr minimal libc). Otherwise, struct layouts such as `struct stat`, `FILE`, or `errno` diverge, causing silent corruption when calling Core functions — builds and links succeed, but data is misaligned at runtime.
+- **`-imacros autoconf.h`.** Zephyr headers rely heavily on `CONFIG_*` conditionals, so the Sketch must see the exact configuration used when building the Core. `-imacros` implicitly injects macro definitions into every translation unit without introducing declarations.
+- **`-fno-exceptions -fno-rtti`.** The Core lacks a C++ exception runtime; disabling both avoids ABI mismatches.
+- **Bounded C++ support.** Classes, templates, and `new`/`delete` (backed by the Core heap) work normally, while exceptions and RTTI are unavailable. This is an inherent trade-off of the prebuilt ABI model rather than a configuration issue.
 
-## 链接：`--just-symbols` 把 Core 变成一张地址簿
+## Linking: Turning the Core into an Address Book with `--just-symbols`
 
-Sketch 的链接命令（`recipe.c.combine.pattern`）长这样：
+The Sketch link command (`recipe.c.combine.pattern`) looks like this:
 
 ```bash
 g++ -mabi=ilp32d -march=rv32imafdc... -nostdlib -static \
@@ -105,64 +105,64 @@ g++ -mabi=ilp32d -march=rv32imafdc... -nostdlib -static \
     -o sketch.elf  sketch.o ... core.a  -lm -lgcc
 ```
 
-`--just-symbols=core.elf` 是关键：ld 只读取 `core.elf` 的符号表，把这些符号当作**绝对地址符号（absolute symbols）**，完全不把 Core 的代码段合并进来。输出的 `sketch.elf` 只含 Sketch 自己的段，但对 `digitalWrite` 的调用已经填好了真实地址。
+`--just-symbols=core.elf` is the core mechanism: `ld` reads only the symbol table of `core.elf` and treats those entries as **absolute symbols**, without merging any Core sections. The resulting `sketch.elf` contains only Sketch sections, while calls such as `digitalWrite` are already patched with their real Core addresses.
 
-配 `-nostdlib`：libc 是 Core 的，Sketch 里的 `memcpy`/`printf` 都解析到 Core 的实现；只有 libm 和 libgcc（软浮点辅助、`__muldi3` 之类）才取自工具链。
+With `-nostdlib`, libc calls (`memcpy`, `printf`, etc.) resolve to the Core's implementation; only `libm` and `libgcc` (soft-float helpers, `__muldi3`, etc.) are linked from the toolchain.
 
-`-u f101_sketch_header` 是个小陷阱：Sketch 头部只被链接脚本引用，没有任何符号引用它，不加 `-u` 强制拉进来的话，`--gc-sections` 会直接把它丢掉，板子上读到的就是一个空窗口。
+`-u f101_sketch_header` prevents a subtle trap: because the Sketch header is referenced only by the linker script and not by C/C++ code, `--gc-sections` would strip it unless forced via `-u`, leaving an empty window on the target.
 
-### 一个容易忽略的细节：14 MiB 超出了 `jal` 的范围
+### An Easily Overlooked Detail: 14 MiB Exceeds `jal` Range
 
-Sketch 在 `0x40E00000`，Core 在 `0x40000000`，相距 14 MiB。`jal` 的立即数是 20 位、最低位隐含为 0，偏移范围 ±2^20 字节，也就是 ±1 MiB。单条指令到不了，跨窗口调用只能拆成 `auipc` + `jalr` 两步：
+The Sketch resides at `0x40E00000` and the Core at `0x40000000`, a distance of 14 MiB. The `jal` instruction has a 20-bit immediate with an implicit zero LSB, limiting its reach to ±2^20 bytes (±1 MiB). A single instruction cannot bridge the gap, so cross-window calls split into an `auipc` + `jalr` pair:
 
 ```
-# 重定位之前（目标文件里）：两个立即数都是 0，等链接器填
+# Before relocation (in object file): both immediates are 0, pending linker resolution
 auipc  ra, 0        # R_RISCV_CALL
 jalr   ra, 0(ra)    # R_RISCV_CALL
 
-# 链接之后（假设调用点在 0x40E00010，digitalWrite 在 0x40000000）
+# After linking (assuming call site at 0x40E00010, digitalWrite at 0x40000000)
 40e00010:  auipc  ra, 0xff200    # ra = 0x40E00010 - 0xE00000 = 0x40000010
 40e00014:  jalr   ra, -16(ra)    # 0x40000010 - 16           = 0x40000000
 ```
 
-`auipc` 的 20 位立即数左移 12 位，覆盖 ±2 GiB，`jalr` 再补一个 12 位有符号偏移，14 MiB 的负向距离就这样被拆成“高位补偿 + 低位修正”。hi20 计算时要先加 `0x800` 再算术右移，所以高 20 位总是差一点，靠 `jalr` 那个负偏移补回来。
+`auipc` shifts its 20-bit immediate left by 12 bits to span ±2 GiB, and `jalr` adds a 12-bit signed offset, decomposing the negative 14 MiB displacement into a high-20-bit adjustment and a low-12-bit correction. Because `hi20` adds `0x800` before arithmetic right-shifting, the upper 20 bits are compensated by the signed negative offset in `jalr`.
 
-`-mno-relax` 和 `-msmall-data-limit=0` 就是为这两条指令服务的。距离已经超出 `jal` 范围，松弛帮不上忙，关掉它反而省事：`auipc`/`jalr` 序列原样保留，段大小也不因松弛而变动。`-msmall-data-limit=0` 则关掉 small data——Sketch 运行时 `gp` 没有按 Zephyr 的约定初始化，任何 gp 相对寻址都是错的。
+`-mno-relax` and `-msmall-data-limit=0` specifically support this sequence. Since the 14 MiB distance exceeds `jal` range, linker relaxation cannot shorten the sequence anyway; disabling relaxation preserves `auipc`/`jalr` intact and keeps section sizes deterministic. `-msmall-data-limit=0` disables small-data addressing because `gp` is not initialized to Zephyr's small-data base when Sketch code runs, making any `gp`-relative access invalid.
 
-这样 Sketch 镜像的布局（`.header` 在最前、`image_end` 决定拷贝长度）就完全可预测了。
+As a result, the Sketch image layout (`.header` at offset 0 and `image_end` determining copy length) remains completely predictable.
 
-## 坑一：`--gc-sections` 把 Core 自己的符号裁掉了
+## Pitfall 1: `--gc-sections` Strips Unused Core Symbols
 
-Sketch 链接时会得到一堆 undefined reference。`--gc-sections` 有个副作用：Core 镜像自己用不到的函数不会出现在 `core.elf` 里。libc 里的 `strtok`、某个驱动的公共 API、Zephyr 的 `k_mutex_lock`——Core 没调用，就被回收了，Sketch 想用的时候它们已经不存在。
+When linking a Sketch, undefined reference errors appear if `--gc-sections` pruned functions from `core.elf` that the Core itself never called — such as `strtok` from libc, a driver public API, or Zephyr's `k_mutex_lock`.
 
-`build-core` 的处理是**链接两次**：
+`build-core` resolves this by **linking twice**:
 
 ```mermaid
 flowchart TD
-    A["west build（第一次）<br/>得到 app.dir/*.obj 与 libc/libcpp .a"] --> B["nm -g --defined-only -P<br/>收集全局符号<br/>（排除 __device_dts_ord*, z_*)"]
-    B --> C["生成 exports.rsp<br/>每行 -u 符号名"]
+    A["west build (1st pass)<br/>produces app.dir/*.obj and libc/libcpp .a"] --> B["nm -g --defined-only -P<br/>collect global symbols<br/>(exclude __device_dts_ord*, z_*)"]
+    B --> C["generate exports.rsp<br/>one -u symbol per line"]
     C --> D["cmake -DARDUINO_EXPORTS=exports.rsp<br/>zephyr_ld_options(-Wl,@exports.rsp)"]
-    D --> E["ninja 重新链接<br/>所有符号被 -u 强制保留"]
-    E --> F["core.elf：约 2700 个导出全局符号"]
+    D --> E["ninja relink<br/>all symbols forced via -u"]
+    E --> F["core.elf: ~2700 exported global symbols"]
 ```
 
-先正常构建一遍，用 `nm` 把所有目标文件和静态库里的全局符号收集出来（排除掉设备树内部符号和 Zephyr 内部符号），生成一份 `-u` 列表，再重新链接一次。于是 `core.elf` 对 Sketch 来说是一份**稳定的 ABI**：Arduino API、libc、C++ 支持、Zephyr 的公开 API 全都在里面。
+First, a normal build runs. `nm` extracts all defined global symbols from the application object files and static libraries (excluding internal devicetree and Zephyr internal symbols), writes them as `-u` flags into an export list, and relinks the Core. `core.elf` thus exposes a **complete, stable ABI** covering the Arduino API, libc, C++ runtime support, and public Zephyr APIs.
 
-## 坑二：Sketch 和 Core 版本对不上怎么办
+## Pitfall 2: Version Mismatch Between Sketch and Core
 
-Sketch 链接时把 Core 的地址烧进了自己的指令里。如果板子上跑的是另一份 Core，函数地址全错，执行的是垃圾——而且不会有任何报错，只会跑飞。
+A Sketch hardcodes Core function addresses directly into its instruction stream. If a different Core image is flashed on the board, every call jumps to an arbitrary offset and crashes without warning.
 
-防护是一个叫 `core_id` 的绝对符号：
+Protection is provided by an absolute symbol `core_id`:
 
-- Core 链接时 `--defsym=f101_core_id_value=<id>` 定义一个绝对符号，值就是本次构建的 id；
-- Sketch 头里把这个符号的值写进 `core_id` 字段（`sketch_entry.cpp` 干的——它同样是被 `--just-symbols` 解析的，拿到的就是链接时那份 `core.elf` 的 id）；
-- Core 启动时比对，不一致就打印 `the sketch was built for another core (id ..., core ...)` 然后停住。
+- During Core linking, `--defsym=f101_core_id_value=<id>` defines an absolute symbol holding the build ID.
+- The Sketch header records this value in its `core_id` field (populated by `sketch_entry.cpp` and resolved via `--just-symbols` from the `core.elf` used at link time).
+- On startup, the Core compares its own ID against the Sketch header's `core_id`; on mismatch, it prints `the sketch was built for another core (id ..., core ...)` and halts.
 
-ABI 是静态绑定的，版本检查只能自己做：宁可在这里明确报错，也不要让板子去执行垃圾代码。
+Because the ABI is statically bound, explicit version validation is essential to fail loudly rather than execute garbage instructions.
 
-## 契约：一个头结构体 + 一个链接脚本
+## The Contract: One Header Struct and One Linker Script
 
-Sketch 没有 `main()`，也没有自己的启动代码，它由 Core 里的 `main()` 驱动。两者之间的契约写在一个头结构体里（`sketch_abi.h`）：
+A Sketch has no `main()` and no startup code of its own; it is driven by the Core's `main()`. The contract between them is defined by `sketch_abi.h`:
 
 ```c
 #define F101_SKETCH_BASE  0x40E00000u
@@ -175,171 +175,171 @@ struct f101_sketch_header {
     void (*loop)(void);
     void (*serial_event)(void);
     void (*serial_event1)(void);
-    void (**init_array_start)(void);   /* C++ 全局构造函数表 */
+    void (**init_array_start)(void);   /* C++ global constructor table */
     void (**init_array_end)(void);
-    uint32_t bss_start, bss_end;       /* Core 负责清零 */
-    uint32_t image_end;                /* 加载器据此知道拷贝多大 */
+    uint32_t bss_start, bss_end;       /* zeroed by Core */
+    uint32_t image_end;                /* used by loader to determine copy size */
 };
 ```
 
-这个头由 `sketch_entry.cpp`（每个 Sketch 都会编译它）填充，放进 `.f101_header` 段，`sketch.ld` 把它排在窗口最前面。
+This struct is populated by `sketch_entry.cpp` (compiled into every Sketch), placed in `.f101_header`, and positioned at the very start of the window by `sketch.ld`.
 
-这样做的好处是：`setup`/`loop` 的地址不靠符号约定，而是 Core 去读内存里的结构体。Core 因此完全不需要知道 Sketch 的任何符号——它只认识一个固定地址和一个结构体布局，两者之间只剩内存布局这一层耦合。
+Consequently, `setup` and `loop` are not located by symbol name; instead, the Core reads a struct at a fixed address. The Core requires zero knowledge of Sketch symbols — coupling is reduced strictly to a known base address and struct layout.
 
-`sketch.ld` 的段排布：
+Section layout in `sketch.ld`:
 
 ```
 0x40E00000  .header       f101_sketch_header
-            .text         代码
-            .rodata       只读数据
-            .init_array   C++ 构造函数表（__init_array_start/end）
-            .data         已初始化数据   ← __sketch_image_end
-            .bss (NOLOAD) 不占镜像，Core 在启动 Sketch 前 memset 清零
-0x41000000  窗口结束（2 MiB）
+            .text         code
+            .rodata       read-only data
+            .init_array   C++ constructor table (__init_array_start/end)
+            .data         initialized data   ← __sketch_image_end
+            .bss (NOLOAD) omitted from binary; zeroed by Core before Sketch start
+0x41000000  Window end (2 MiB)
 ```
 
-`.eh_frame`、`.comment`、`.note` 全部 `/DISCARD/`；`.bss` 标 `NOLOAD`，`sketch.bin` 里不含 bss，但窗口内为它预留了空间。不用 `-fpic`：SoC 上的 MMU 没有启用，所有地址都是物理地址，固定地址静态链接最简单也最可靠。
+`.eh_frame`, `.comment`, and `.note` are discarded via `/DISCARD/`. `.bss` is marked `NOLOAD`, so `sketch.bin` omits zero-filled bytes while reserving address space in the window. `-fpic` is unnecessary: the SoC MMU is disabled, all addresses are physical, and fixed-address static linking is both simplest and most reliable.
 
-## 内存怎么分
+## Memory Layout
 
-F101 的 MMU 虽然存在，但 Core 没有启用它：不做地址转换，没有页表，没有进程隔离。Core、Sketch、堆、栈全都直接使用物理地址，处在同一块平坦的地址空间里。
+Although the F101 has an MMU, the Core leaves it disabled — no address translation, no page tables, and no process isolation. Core, Sketch, heap, and stacks operate directly in a single flat physical address space.
 
-### PSRAM（16 MiB）
+### PSRAM (16 MiB)
 
 ```
-0x41000000 ┬──────────────────────────────  PSRAM 结束
+0x41000000 ┬──────────────────────────────  PSRAM End
            │
-           │   Sketch 窗口  2 MiB
+           │   Sketch Window  2 MiB
            │   .header / .text / .rodata / .init_array / .data / .bss
 0x40E00000 ┼──────────────────────────────  F101_SKETCH_BASE
            │
-           │   libc 堆（CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1）
-           │   —— 占用 Core 镜像之上到窗口之下的全部空间
-           │      String、new、malloc、SD 缓冲、帧缓冲都从这里来
+           │   libc Heap (CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1)
+           │   — occupies all space between Core image end and Sketch window
+           │     used by String, new, malloc, SD buffers, framebuffers
            │
-0x400E7xxx ┼──────────────────────────────  Core 镜像结束（约 925 KB）
+0x400E7xxx ┼──────────────────────────────  Core Image End (~925 KB)
            │   datas / sw_isr_table
-0x4008C2C0 ┤   noinit   ~358 KiB（栈、DMA 缓冲等）
+0x4008C2C0 ┤   noinit   ~358 KiB (stacks, DMA buffers, etc.)
 0x40071000 ┤   bss      ~109 KiB
            │   rodata   ~76 KiB
-           │   驱动 API 区、device_area、init_array 等
-           │   text     ~370 KiB   （Zephyr 内核 + 驱动 + Arduino API + 库）
+           │   driver API area, device_area, init_array, etc.
+           │   text     ~370 KiB   (Zephyr kernel + drivers + Arduino API + libs)
 0x40000640 ┤
-0x40000000 ┴──────────────────────────────  Core 入口 __start（rom_start）
+0x40000000 ┴──────────────────────────────  Core Entry __start (rom_start)
 ```
 
-> 数字取自 `size -A core.elf`，具体值随每次构建变化，仅作量级参考。
+> Sizes are taken from `size -A core.elf`; exact values vary per build and serve as order-of-magnitude references.
 
-有两点值得单独说。
+Two points stand out here:
 
-**一是 `prebuilt.overlay` 把 Zephyr 的 `&sram0` 缩成 `0x40000000 .. 0x40E00000`（14 MiB）**。libc 的 arena 定义是“链接地址之上所有可用 RAM”，把 SRAM 上限压到 Sketch 窗口边界，堆就自动在窗口之下结束，不可能踩到 Sketch。不用改任何 libc 代码，只改一个设备树节点。
+**First, `prebuilt.overlay` shrinks Zephyr's `&sram0` to `0x40000000 .. 0x40E00000` (14 MiB).** Because Zephyr's libc malloc arena spans "all available RAM above the link end," capping SRAM at the Sketch window boundary ensures the heap stops right below the Sketch window and never overwrites it — requiring only a single devicetree node change with zero libc edits.
 
-**二是 bss/noinit 排在 `datas` 之前**。这个布局下 `core.bin` 是平铺镜像，bss/noinit 会被补零写进文件，所以 `core.bin` 有约 925 KB，远大于 text + rodata 之和。这是下载速度和 RAM 使用之间的取舍——Core 只烧一次，可以接受。
+**Second, `bss`/`noinit` are placed before `datas`.** In this flat binary layout, `core.bin` pads zero-initialized sections into the image file, inflating `core.bin` to ~925 KB (far larger than `text + rodata`). This trades download speed for RAM partitioning simplicity — acceptable because the Core is flashed rarely.
 
-### SPI NOR（16 MiB）
+### SPI NOR (16 MiB)
 
 ```
-0x000000  ┬ 一阶段加载器（SyterKit app）   副本 1
-0x010000  ┤                                副本 2
-0x020000  ┤                                副本 3     ← 任一副本坏了仍能启动
-0x030000  ┼ Core 头页（4 KiB, "FARD"）
-0x031000  ┤ core.bin（最大 0x4CF000）
-0x500000  ┼ sketch.bin（最大 2 MiB，首字节即 f101_sketch_header）
-0x700000+ │ 空闲
+0x000000  ┬ Stage-1 Loader (SyterKit app)  Copy 1
+0x010000  ┤                                Copy 2
+0x020000  ┤                                Copy 3     ← boots even if a copy is corrupted
+0x030000  ┼ Core Header Page (4 KiB, "FARD")
+0x031000  ┤ core.bin (max 0x4CF000)
+0x500000  ┼ sketch.bin (max 2 MiB, starts with f101_sketch_header)
+0x700000+ │ Free
 ```
 
-Core 的头页是一个 8 个 u32 的小端结构 `struct arduino_boot_header`：
+The Core header page is an 8-word little-endian `struct arduino_boot_header`:
 
 ```
 +0x00  magic        0x44524146 "FARD"
 +0x04  version      1
-+0x08  core_load    0x40000000    PSRAM 地址，同时是入口
-+0x0C  core_size    core.bin 字节数
-+0x10  core_id      本次构建的 id
++0x08  core_load    0x40000000    PSRAM address and entry point
++0x0C  core_size    core.bin size in bytes
++0x10  core_id      build ID
 +0x14  sketch_load  0x40E00000
 +0x18  sketch_max   0x00200000
 +0x1C  reserved
-（其余补 0xFF 到 4 KiB）
+(padded with 0xFF to 4 KiB)
 ```
 
-## 上电之后发生了什么
+## Boot Sequence
 
 ```mermaid
 sequenceDiagram
     autonumber
     participant ROM as BROM
-    participant SPL as 加载器 (SRAM)
+    participant SPL as Loader (SRAM)
     participant NOR as SPI NOR
     participant PS as PSRAM
     participant Core as Zephyr Core
     participant SK as Sketch
 
-    ROM->>NOR: 读 0x0 处加载器（坏则试 0x10000/0x20000）
-    ROM->>SPL: 载入 SRAM 并执行
-    SPL->>SPL: 初始化 UART3 / PSRAM / SPIF
-    SPL->>NOR: 读 0x30000 头页，校验 "FARD"、version
+    ROM->>NOR: Read loader at 0x0 (fallback 0x10000/0x20000 on error)
+    ROM->>SPL: Load into SRAM and execute
+    SPL->>SPL: Init UART3 / PSRAM / SPIF
+    SPL->>NOR: Read 0x30000 header page, verify "FARD" and version
     NOR-->>PS: core.bin → 0x40000000
-    SPL->>NOR: 读 0x500000 sketch 头，取 image_end
+    SPL->>NOR: Read 0x500000 sketch header, get image_end
     NOR-->>PS: sketch.bin → 0x40E00000
-    SPL->>Core: 跳转 core_load (__start)
-    Note over Core: SoC early init：CPU CSR、缓存、控制台时钟<br/>Zephyr 内核启动：PRE_KERNEL / POST_KERNEL / APPLICATION 初始化
+    SPL->>Core: Jump to core_load (__start)
+    Note over Core: SoC early init: CPU CSRs, caches, console clocks<br/>Zephyr boot: PRE_KERNEL / POST_KERNEL / APPLICATION init
     Core->>Core: main(): init(), initVariant()
-    Core->>Core: 刷 D-cache、失效 I-cache
-    Core->>SK: 检查 magic / abi / core_id
-    alt 校验失败
-        Core->>Core: printk 提示并 idle 循环
-    else 通过
+    Core->>Core: Flush D-cache, invalidate I-cache
+    Core->>SK: Check magic / abi / core_id
+    alt Verification failed
+        Core->>Core: printk warning and idle loop
+    else Passed
         Core->>SK: memset(.bss)
-        Core->>SK: 依次调用 init_array（C++ 全局构造）
+        Core->>SK: Invoke init_array (C++ global constructors)
         Core->>SK: setup()
-        loop 永远
+        loop forever
             Core->>SK: loop()
-            Core->>SK: serialEvent / serialEvent1（有数据时）
+            Core->>SK: serialEvent / serialEvent1 (if data available)
             Core->>Core: yield()
         end
     end
 ```
 
-**① 为什么要刷缓存。** 加载器用 CPU/DMA 把 Sketch 写进 PSRAM，此时 Core 的 I-cache 和 D-cache 里可能还留着旧内容。`main()` 里先 `sys_cache_data_flush_and_invd_all()` 再 `sys_cache_instr_invd_all()`，确保 CPU 取到的是刚写进去的代码。漏掉这步的表现是“偶尔跑飞”，很难查。
+**1. Why caches must be flushed.** The loader writes the Sketch into PSRAM via CPU/DMA, leaving stale lines in the Core's I-cache and D-cache. `main()` calls `sys_cache_data_flush_and_invd_all()` followed by `sys_cache_instr_invd_all()` so the CPU fetches the newly loaded instructions. Omitting this causes intermittent, hard-to-diagnose crashes.
 
-**② 为什么 `.bss` 要由 Core 清零。** Sketch 没有 crt0，`.bss` 是 NOLOAD，加载器不会为它拷贝任何东西，镜像里也没有那些零。所以 Core 按头里的 `bss_start/bss_end` 做一次 `memset`。
+**2. Why `.bss` is zeroed by the Core.** A Sketch has no `crt0`, and `.bss` is marked `NOLOAD`; the loader copies nothing for it, and the binary contains no trailing zeros. The Core therefore runs `memset` over `bss_start..bss_end` from the header.
 
-**③ C++ 全局对象。** Core 遍历 `init_array_start..init_array_end` 依次调用，等价于标准 crt 的 `__libc_init_array`，所以 Sketch 里写 `String s = "x";` 这样的全局对象也能正常构造。
+**3. C++ global objects.** The Core iterates through `init_array_start..init_array_end`, equivalent to standard CRT `__libc_init_array`, ensuring globals such as `String s = "x";` are properly constructed.
 
-**④ `setup`/`loop` 跑在 Zephyr 的主线程里。** `main()` 就是 Zephyr 的 main 线程，栈给到 16 KiB（`CONFIG_MAIN_STACK_SIZE=16384`）——Sketch 经常在栈上放大数组，默认的 1 KiB 会悄无声息地崩溃。`yield()` 则把 CPU 让给 Zephyr 的其他线程（USB、音频、显示刷新……），这是 Arduino 单线程模型与 RTOS 共存的方式。
+**4. `setup`/`loop` run in Zephyr's main thread.** `main()` is Zephyr's main thread, given a 16 KiB stack (`CONFIG_MAIN_STACK_SIZE=16384`) because Sketches frequently allocate large stack buffers that would silently overflow a 1 KiB default stack. Calling `yield()` cedes CPU time to background Zephyr threads (USB, audio, display refresh, etc.), allowing Arduino's single-threaded model to coexist with the RTOS.
 
-**⑤ 延迟初始化设备。** 显示、背光 PWM、MIPI DBI、USB PHY 在设备树里都标了 `zephyr,deferred-init`，Zephyr 启动时不碰它们——它们共用同一批引脚和电源（比如显示和 DBI 共用 PD0..PD5，只能二选一）。只有库的 `begin()` 被调用时才 `device_init()`，用不到的外设不会占用你的引脚。
+**5. Deferred device initialization.** Display, backlight PWM, MIPI DBI, and USB PHY nodes are marked `zephyr,deferred-init` in the devicetree so Zephyr skips them at boot — many share pins and power rails (e.g., display and DBI share PD0..PD5 and are mutually exclusive). `device_init()` is invoked only when the corresponding library's `begin()` is called, so unused peripherals never claim pins.
 
-**⑥ `Serial` 独占控制台。** Core 的 `prj.conf` 关掉了 Shell 和 UART 日志后端，避免 Zephyr 的日志插进 `Serial` 的输出里。
+**6. Exclusive `Serial` console.** `prj.conf` disables Zephyr Shell and UART logging backends so kernel logs never interleave with `Serial` output.
 
-## 上传：从 IDE 到板子
+## Uploading: From IDE to Board
 
 ```bash
-xfel version                                # 确认在 FEL 模式
+xfel version                                # verify FEL mode
 xfel spinor write 0x0       boot.img
 xfel spinor write 0x30000   core.flash
 xfel spinor write 0x500000  sketch.bin
 xfel write 0x20000 arduino_boot_fel.bin && xfel exec 0x20000
 ```
 
-最后一步是把加载器写进 SRAM 的 `0x20000` 并直接执行，所以**不用断电重启**。烧录本身需要先按住 FEL 键上电，而 FEL 在 `exec` 之后就消失了，因此一次上传就是一次完整流程。之后板子每次上电都从 SPI NOR 自启动，不再依赖 PC。
+The final step loads the stage-1 loader into SRAM at `0x20000` and executes it directly, **eliminating the need for a power cycle**. Flashing requires holding the FEL button at power-on, and FEL exits once `exec` runs, making each upload self-contained. On subsequent resets, the board boots autonomously from SPI NOR without a host PC.
 
-## 代价
+## Trade-offs
 
-- **Sketch 只能是 Core 的“客户”**。想要的功能必须已经编进 Core。库是预先编进去的，即使 Sketch 不用也占 Flash/RAM——所以不用的驱动得在 Core 的 Kconfig 里按需关掉。
-- **ABI 脆弱**。Core 一重编，符号地址全变，所有 Sketch 都得重新链接。这正是 `core_id` 存在的原因。
-- **头文件必须与 Core 精确同步**。`autoconf.h`、结构体布局、libc 版本，任何一处不一致都会在运行时以奇怪的方式爆出来，而不是在编译期。
-- **固定窗口**。Sketch 最大 2 MiB，堆的上限是 14 MiB 减去 Core 镜像大小。
-- **C++ 受限**：无异常、无 RTTI。
+- **The Sketch is strictly a client of the Core.** Any desired functionality must already be compiled into the Core. Precompiled libraries consume Flash and RAM even when unused by a given Sketch, requiring unused drivers to be disabled in the Core's Kconfig.
+- **Fragile ABI.** Rebuilding the Core shifts every symbol address, requiring all Sketches to be relinked — hence `core_id`.
+- **Headers must stay strictly synchronized with the Core.** Any mismatch in `autoconf.h`, struct layout, or libc version manifests as subtle runtime corruption rather than compile-time errors.
+- **Fixed window.** Sketches are capped at 2 MiB, and heap capacity is 14 MiB minus the Core image size.
+- **Restricted C++.** No exceptions and no RTTI.
 
-换来的是：用户侧工具链约 85 MB，编译只涉及 Sketch 自己，没有运行时重定位，没有 GOT/PLT，没有页表和虚拟地址。
+In return, the user-side toolchain stays around 85 MB, compilation touches only the Sketch itself, and there is no runtime relocation, no GOT/PLT, and no page tables or virtual memory overhead.
 
-## 小结
+## Summary
 
-把 Zephyr 的复杂构建封进一个预编译的 `core.elf`，让 Sketch 只做一次普通的 gcc 编译与链接，中间靠三样东西粘合：
+Encapsulating Zephyr's build complexity inside a prebuilt `core.elf` lets a Sketch build with a single standard GCC compile and link step, bound together by three mechanisms:
 
-1. **`--just-symbols=core.elf`**——符号即地址，免去动态加载；
-2. **固定窗口 + 头结构体**（`0x40E00000` + `f101_sketch_header`）——让 Core 在不知道任何 Sketch 符号的情况下找到 `setup`/`loop`、构造函数表和 `.bss`；
-3. **`core_id` 绝对符号 + 二次链接导出（`-u`）**——保证符号既齐全，版本又一致。
+1. **`--just-symbols=core.elf`** — symbols resolve directly to fixed addresses, eliminating dynamic loading.
+2. **Fixed window + header struct** (`0x40E00000` + `f101_sketch_header`) — lets the Core invoke `setup`/`loop`, run global constructors, and clear `.bss` without knowing any Sketch symbols.
+3. **`core_id` absolute symbol + two-pass `-u` export** — ensures complete symbol availability and enforces version consistency.
 
-再配上 SyterKit 的两阶段启动（BROM → SRAM 加载器 → PSRAM 中的 Core → Sketch），就得到了“Arduino 的体验，Zephyr 的内核”。
+Combined with SyterKit's two-stage boot (BROM → SRAM loader → Core in PSRAM → Sketch), this delivers an Arduino workflow backed by the Zephyr kernel.

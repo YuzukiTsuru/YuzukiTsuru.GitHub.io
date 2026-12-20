@@ -1,10 +1,10 @@
 ---
-title: 'UTAU命令行参数'
+title: 'UTAU CLI Parameters'
 tags: [C++, UTAU]
 date: 2020-07-14 00:00:00
 ---
 
-命令行输出
+Command Line Output
 
 ```
 0: local                 | D:\UTAU\engines\commandline.exe
@@ -23,7 +23,7 @@ date: 2020-07-14 00:00:00
 13: pitches              | XcXbXYXUXOXHW+WzWnWaWKV6VoVUU/UpUST5TfTESoSMRuRPQwQQPvPNOsOJNnNEMhL+LaK3KUJxJPItILHpHJGpGJFrFNEwEUD3DaC+ClCNB3BkBSBDA2AtAmAgAdAdAgAjAoAvA1A7BABDBFBAA5AyAqAiAaASAKAD/9/4/0/w/u/t/t/u/w/y/1/4/7/+AA
 ```
 
-UST文件
+UST File
 
 ```
 [#0003]
@@ -60,6 +60,6 @@ PBS=-51
 PBW=100
 ```
 
-编辑器截图
+Editor Screenshot
 
 ![png](/images/post/2020-07-14-utau-cli-parameters/sa.PNG)
