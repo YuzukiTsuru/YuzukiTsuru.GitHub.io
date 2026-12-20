@@ -1,28 +1,24 @@
 ---
-title: libefex FES 模式操作
+title: libefex FES 模式操作与闪存数据传输机制
 tags: [Embedded, Allwinner, Firmware, C, libefex]
 date: 2026-04-30 00:00:00
 permalink: /posts/libefex-fes-mode/
 ---
 
-## FES 模式简介
+本文分析 libefex 中 FES（Firmware Extraction Stage）模式的协议交互、闪存读写与完整性校验机制。与运行于芯片 BootROM 的 FEL 模式不同，FES 模式需先在 FEL 阶段加载并运行专用的引导固件（通常为 U-Boot FES 组件），由固件接管 USB 通信后向主机暴露存储介质探测、大块分区烧录、CRC 校验及系统复位等高层接口。
 
-FES (Firmware Extraction Stage) 是 FEL 模式的升级版本，提供更高级的闪存操作能力。FES 模式需要先在 FEL 模式下加载特定固件才能进入。
+## 1. FES 模式特性与前置条件
 
-### FES vs FEL 对比
+FEL 模式与 FES 模式在运行环境与能力边界上的差异如下表所示。
 
-| 特性     | FEL 模式 | FES 模式     |
-| -------- | -------- | ------------ |
-| 内存访问 | 直接读写 | 通过固件代理 |
-| 闪存操作 | 不支持   | 完整支持     |
-| 代码执行 | 直接执行 | 通过固件     |
-| 设备状态 | BootROM  | 固件运行     |
+| 特性         | FEL 模式         | FES 模式                    |
+| ------------ | ---------------- | --------------------------- |
+| 设备运行状态 | 芯片内置 BootROM | 已加载并运行的 FES 固件     |
+| 内存访问方式 | 直接物理地址读写 | 通过固件协议代理            |
+| 闪存介质操作 | 不支持           | 完整支持（NAND/SPI/SD/MMC） |
+| 代码执行方式 | 直接跳转执行     | 通过固件接口调度            |
 
-## FES 模式检查
-
-FES 操作前需要确认设备处于 `DEVICE_MODE_SRV` 模式：
-
-源码位置: `src/efex-usb.c:106-108`
+在执行任何 FES 传输前，底层函数 `sunxi_usb_fes_xfer`（`src/efex-usb.c:106-108`）均会校验设备上下文是否处于 `DEVICE_MODE_SRV` 状态，否则直接返回 `EFEX_ERR_INVALID_PARAM`：
 
 ```c
 // FES 传输函数中的模式检查
@@ -31,9 +27,9 @@ if (ctx->resp.mode != DEVICE_MODE_SRV) {
 }
 ```
 
-## 存储查询实现
+## 2. 设备与存储介质查询接口
 
-源码位置: `src/efex-fes.c:13-16`
+FES 模式下的所有查询与控制命令均统一经由 `sunxi_usb_fes_xfer` 封装下发。以存储类型查询 `sunxi_efex_fes_query_storage`（`src/efex-fes.c:13-16`）为例，其向设备发送 `EFEX_CMD_FES_QUERY_STORAGE`（`0x0209`）并接收 4 字节存储介质枚举值：
 
 ```c
 int sunxi_efex_fes_query_storage(const struct sunxi_efex_ctx_t *ctx,
@@ -46,9 +42,7 @@ int sunxi_efex_fes_query_storage(const struct sunxi_efex_ctx_t *ctx,
 }
 ```
 
-该函数发送 `EFEX_CMD_FES_QUERY_STORAGE` 命令并接收存储类型响应。
-
-### 存储查询流程图
+其协议交互时序如下图所示。
 
 ```mermaid
 sequenceDiagram
@@ -66,12 +60,9 @@ sequenceDiagram
     USB-->>API: 接收 4 字节响应
 
     API-->>API: 返回 storage_type
-
 ```
 
-### 其他查询函数
-
-源码位置: `src/efex-fes.c:18-39`
+同文件（`src/efex-fes.c:18-39`）还实现了安全启动状态查询、闪存容量探测、闪存电源/访问开关以及 129 字节芯片唯一标识读取接口：
 
 ```c
 // 查询安全状态
@@ -122,9 +113,9 @@ int sunxi_efex_fes_get_chipid(const struct sunxi_efex_ctx_t *ctx,
 }
 ```
 
-## FES 数据传输结构
+## 3. 闪存数据上传与下载实现
 
-源码位置: `includes/efex-protocol.h:175-181`
+FES 块传输请求头由紧缩结构体 `sunxi_fes_trans_t`（`includes/efex-protocol.h:175-181`）描述，包含目标地址 `addr`、单次传输长度 `len` 及组合标志位 `flags`（编码数据类型与末尾块结束标记）：
 
 ```c
 EFEX_PACKED_BEGIN
@@ -136,11 +127,7 @@ struct sunxi_fes_trans_t {
 EFEX_PACKED_END
 ```
 
-## FES 数据上传下载实现
-
-### 核心 up_down 函数
-
-源码位置: `src/efex-fes.c:41-91`
+数据下载（`sunxi_efex_fes_down`）与上传（`sunxi_efex_fes_up`）共享同一内部实现 `sunxi_efex_fes_up_down`（`src/efex-fes.c:41-101`）。该函数按单块上限 64 KB（`EFEX_CODE_MAX_SIZE`）拆分待传数据；当处理至最后一块（`remain_data == 0`）时，在 `flags` 中叠加 `SUNXI_EFEX_TRANS_FINISH_TAG` 通知固件提交写入。值得注意的是地址递增策略：若数据类型标志匹配 `SUNXI_EFEX_DATA_TYPE_MASK`（如 DRAM 或逻辑数据类型），地址按字节长度递增；否则按 512 字节扇区数递增（`length / 512`）：
 
 ```c
 static int sunxi_efex_fes_up_down(const struct sunxi_efex_ctx_t *ctx,
@@ -195,7 +182,6 @@ static int sunxi_efex_fes_up_down(const struct sunxi_efex_ctx_t *ctx,
         addr_cur += is_data_type ? length : (length / 512);
         buff_ptr += length;
 
-        // 检查错误
         if (ret != EFEX_ERR_SUCCESS) {
             return ret;
         }
@@ -203,9 +189,25 @@ static int sunxi_efex_fes_up_down(const struct sunxi_efex_ctx_t *ctx,
 
     return EFEX_ERR_SUCCESS;
 }
+
+int sunxi_efex_fes_down(const struct sunxi_efex_ctx_t *ctx,
+                        const char *buf, const ssize_t len,
+                        const uint32_t addr,
+                        const enum sunxi_fes_data_type_t type) {
+    return sunxi_efex_fes_up_down(ctx, buf, len, addr, type,
+                                  EFEX_CMD_FES_DOWN);
+}
+
+int sunxi_efex_fes_up(const struct sunxi_efex_ctx_t *ctx,
+                      const char *buf, const ssize_t len,
+                      const uint32_t addr,
+                      const enum sunxi_fes_data_type_t type) {
+    return sunxi_efex_fes_up_down(ctx, buf, len, addr, type,
+                                  EFEX_CMD_FES_UP);
+}
 ```
 
-### FES up_down 详细流程图
+分块传输的迭代交互过程如下图所示。
 
 ```mermaid
 sequenceDiagram
@@ -236,7 +238,6 @@ sequenceDiagram
         USB-->>Iter: 返回结果
 
         Iter->>Iter: 更新 addr_cur, buff_ptr
-
         Iter->>Iter: 检查错误?
     end
 
@@ -244,40 +245,13 @@ sequenceDiagram
     API-->>API: 返回 SUCCESS
 ```
 
-### 数据下载函数
+## 4. 烧录校验与工具模式切换
 
-源码位置: `src/efex-fes.c:93-96`
+### 4.1 CRC 校验协议
 
-```c
-int sunxi_efex_fes_down(const struct sunxi_efex_ctx_t *ctx,
-                        const char *buf, const ssize_t len,
-                        const uint32_t addr,
-                        const enum sunxi_fes_data_type_t type) {
-    return sunxi_efex_fes_up_down(ctx, buf, len, addr, type,
-                                  EFEX_CMD_FES_DOWN);
-}
-```
-
-### 数据上传函数
-
-源码位置: `src/efex-fes.c:98-101`
+数据写入完成后，主机可按区间地址与长度（`EFEX_CMD_FES_VERIFY_VALUE`）或按状态标签（`EFEX_CMD_FES_VERIFY_STATUS`）查询固件侧计算出的校验结果。相关请求与响应结构定义于 `includes/efex-protocol.h:184-204`，对应实现位于 `src/efex-fes.c:103-133`：
 
 ```c
-int sunxi_efex_fes_up(const struct sunxi_efex_ctx_t *ctx,
-                      const char *buf, const ssize_t len,
-                      const uint32_t addr,
-                      const enum sunxi_fes_data_type_t type) {
-    return sunxi_efex_fes_up_down(ctx, buf, len, addr, type,
-                                  EFEX_CMD_FES_UP);
-}
-```
-
-## 验证相关结构体
-
-源码位置: `includes/efex-protocol.h:184-204`
-
-```c
-// 验证值请求
 EFEX_PACKED_BEGIN
 struct sunxi_fes_verify_value_t {
     uint32_t addr;
@@ -285,7 +259,6 @@ struct sunxi_fes_verify_value_t {
 } EFEX_PACKED;
 EFEX_PACKED_END
 
-// 验证状态请求
 EFEX_PACKED_BEGIN
 struct sunxi_fes_verify_status_t {
     uint32_t addr;
@@ -294,7 +267,6 @@ struct sunxi_fes_verify_status_t {
 } EFEX_PACKED;
 EFEX_PACKED_END
 
-// 验证响应
 EFEX_PACKED_BEGIN
 struct sunxi_fes_verify_resp_t {
     uint32_t flag;
@@ -302,14 +274,7 @@ struct sunxi_fes_verify_resp_t {
     int32_t media_crc;
 } EFEX_PACKED;
 EFEX_PACKED_END
-```
 
-## 验证函数实现
-
-源码位置: `src/efex-fes.c:103-133`
-
-```c
-// 验证数据值
 int sunxi_efex_fes_verify_value(const struct sunxi_efex_ctx_t *ctx,
                                 const uint32_t addr, const uint64_t size,
                                 const struct sunxi_fes_verify_resp_t *buf) {
@@ -326,7 +291,6 @@ int sunxi_efex_fes_verify_value(const struct sunxi_efex_ctx_t *ctx,
                               sizeof(struct sunxi_fes_verify_resp_t));
 }
 
-// 验证状态
 int sunxi_efex_fes_verify_status(const struct sunxi_efex_ctx_t *ctx,
                                  const uint32_t tag,
                                  const struct sunxi_fes_verify_resp_t *buf) {
@@ -345,11 +309,19 @@ int sunxi_efex_fes_verify_status(const struct sunxi_efex_ctx_t *ctx,
 }
 ```
 
-## 工具模式切换
+### 4.2 工具模式切换
 
-源码位置: `src/efex-fes.c:135-144`
+烧录流程结束时，通过 `sunxi_efex_fes_tool_mode`（`src/efex-fes.c:135-144`）向固件下发目标模式（如重启、关机或直接引导系统），模式枚举定义于 `includes/efex-protocol.h:105-111`：
 
 ```c
+enum sunxi_fes_tool_mode_t {
+    TOOL_MODE_NORMAL = 0x1,    // 正常模式
+    TOOL_MODE_REBOOT = 0x2,    // 重启
+    TOOL_MODE_POWEROFF = 0x3,  // 关机
+    TOOL_MODE_REUPDATE = 0x4,  // 重新更新
+    TOOL_MODE_BOOT = 0x5,      // 启动系统
+};
+
 int sunxi_efex_fes_tool_mode(const struct sunxi_efex_ctx_t *ctx,
                              const enum sunxi_fes_tool_mode_t tool_mode,
                              const enum sunxi_fes_tool_mode_t next_mode) {
@@ -367,137 +339,35 @@ int sunxi_efex_fes_tool_mode(const struct sunxi_efex_ctx_t *ctx,
 }
 ```
 
-### 工具模式定义
+## 5. 调用示例
 
-源码位置: `includes/efex-protocol.h:105-111`
-
-```c
-enum sunxi_fes_tool_mode_t {
-    TOOL_MODE_NORMAL = 0x1,    // 正常模式
-    TOOL_MODE_REBOOT = 0x2,    // 重启
-    TOOL_MODE_POWEROFF = 0x3,  // 关机
-    TOOL_MODE_REUPDATE = 0x4,  // 重新更新
-    TOOL_MODE_BOOT = 0x5,      // 启动系统
-};
-```
-
-## FES 传输流程图
-
-```mermaid
-flowchart TD
-    A[sunxi_efex_fes_down/up] --> B[检查参数]
-
-    B --> C[初始化传输状态]
-
-    C --> D{remain_data > 0?}
-
-    D -->|否| E[返回成功]
-
-    D -->|是| F[计算本次长度<br/>max 64KB]
-
-    F --> G[remain_data -= length]
-
-    G --> H{最后一块?}
-
-    H -->|是| I[添加 FINISH_TAG]
-    H -->|否| J[保持原类型]
-
-    I --> K[构建 trans 结构]
-    J --> K
-
-    K --> L[调用 sunxi_usb_fes_xfer]
-
-    L --> M[更新地址和指针]
-
-    M --> N{传输成功?}
-
-    N -->|否| O[返回错误]
-
-    N -->|是| P[更新 addr_cur]
-
-    P --> D
-```
-
-## FES API 使用示例
-
-### 存储查询示例
+下例演示了在 FES 模式下完成存储介质探测、闪存镜像下载及设备重启的典型流程：
 
 ```c
 #include <libefex.h>
 
-void query_storage_example(struct sunxi_efex_ctx_t *ctx) {
-    // 查询存储类型
-    uint32_t storage_type;
-    int ret = sunxi_efex_fes_query_storage(ctx, &storage_type);
+void fes_workflow_example(struct sunxi_efex_ctx_t *ctx,
+                          const char *firmware_data, size_t len) {
+    uint32_t storage_type = 0, flash_size = 0;
+    char chip_id[129] = {0};
 
-    if (ret == EFEX_ERR_SUCCESS) {
-        switch (storage_type) {
-            case 1:  // NAND
-                printf("Storage: NAND Flash\n");
-                break;
-            case 2:  // SPI
-                printf("Storage: SPI Flash\n");
-                break;
-            case 3:  // SDC
-                printf("Storage: SD/MMC Card\n");
-                break;
-            default:
-                printf("Storage: Unknown (%u)\n", storage_type);
-                break;
-        }
+    if (sunxi_efex_fes_query_storage(ctx, &storage_type) == EFEX_ERR_SUCCESS) {
+        printf("Storage type: %u (1=NAND, 2=SPI, 3=SDC)\n", storage_type);
     }
-
-    // 探测闪存大小
-    uint32_t flash_size;
-    ret = sunxi_efex_fes_probe_flash_size(ctx, &flash_size);
-    if (ret == EFEX_ERR_SUCCESS) {
+    if (sunxi_efex_fes_probe_flash_size(ctx, &flash_size) == EFEX_ERR_SUCCESS) {
         printf("Flash size: %u MB\n", flash_size / (1024 * 1024));
     }
-
-    // 获取芯片 ID
-    char chip_id[129];
-    ret = sunxi_efex_fes_get_chipid(ctx, chip_id);
-    if (ret == EFEX_ERR_SUCCESS) {
+    if (sunxi_efex_fes_get_chipid(ctx, chip_id) == EFEX_ERR_SUCCESS) {
         printf("Chip ID: %s\n", chip_id);
     }
-}
-```
 
-### 数据下载示例
-
-```c
-void download_firmware_example(struct sunxi_efex_ctx_t *ctx) {
-    // 准备固件数据
-    char firmware_data[4096];
-    // ... 加载固件数据 ...
-
-    uint32_t flash_addr = 0x00000000;  // 闪存起始地址
-
-    // 下载数据到闪存 (数据类型模式)
-    int ret = sunxi_efex_fes_down(ctx, firmware_data,
-                                  sizeof(firmware_data),
-                                  flash_addr,
-                                  SUNXI_EFEX_DATA_TYPE_DATA);
-
+    int ret = sunxi_efex_fes_down(ctx, firmware_data, (ssize_t) len,
+                                  0x00000000, SUNXI_EFEX_DATA_TYPE_DATA);
     if (ret != EFEX_ERR_SUCCESS) {
         printf("Download failed: %s\n", sunxi_efex_strerror(ret));
-    } else {
-        printf("Download completed successfully\n");
+        return;
     }
-}
-```
 
-### 设备重启示例
-
-```c
-void reboot_device_example(struct sunxi_efex_ctx_t *ctx) {
-    // 设置工具模式为重启
-    int ret = sunxi_efex_fes_tool_mode(ctx,
-                                        TOOL_MODE_REBOOT,
-                                        TOOL_MODE_NORMAL);
-
-    if (ret == EFEX_ERR_SUCCESS) {
-        printf("Device will reboot...\n");
-    }
+    sunxi_efex_fes_tool_mode(ctx, TOOL_MODE_REBOOT, TOOL_MODE_NORMAL);
 }
 ```
