@@ -7,7 +7,7 @@
   </h1>
   <% } %>
   <div class="promotion-grid">
-    <% var proms = site.data.promotion && site.data.promotion.prom; %> <% if (proms && proms.length)
+    <% var proms = (page.lang === 'zh-CN' && site.data.promotion_zh && site.data.promotion_zh.prom) || (site.data.promotion && site.data.promotion.prom); %> <% if (proms && proms.length)
     { %> <% proms.forEach(function(prom) { %>
     <a href="<%= prom.link %>" target="_blank" rel="noopener" class="promotion-card">
       <% if (prom.img) { %>

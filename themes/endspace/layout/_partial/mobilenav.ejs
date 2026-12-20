@@ -23,14 +23,25 @@
         />
       </div>
     </a>
-    <button
-      id="mobilenav-toggle"
-      class="w-10 h-10 flex items-center justify-center<% if (typeof isHomepage !== 'undefined' && isHomepage) { %> text-white<% } else { %> text-[var(--endspace-text-primary)]<% } %>"
-      aria-label="<%= __('toggle_menu') %>"
-    >
-      <span class="icon-open"><%- icon('menu', { size: 28 }) %></span>
-      <span class="icon-close hidden"><%- icon('close', { size: 28 }) %></span>
-    </button>
+    <div class="flex items-center gap-2">
+      <a
+        href="<%- url_for(langSwitchUrl(page)) %>"
+        data-no-swup
+        data-lang-switch
+        title="<%= __('switch_lang') %>"
+        class="px-2 py-1 text-xs font-mono font-bold border rounded<% if (typeof isHomepage !== 'undefined' && isHomepage) { %> text-white border-white/40<% } else { %> text-[var(--endspace-text-primary)] border-[var(--endspace-border-base)]<% } %>"
+      >
+        <%= isZhPage(page) ? 'EN' : '中' %>
+      </a>
+      <button
+        id="mobilenav-toggle"
+        class="w-10 h-10 flex items-center justify-center<% if (typeof isHomepage !== 'undefined' && isHomepage) { %> text-white<% } else { %> text-[var(--endspace-text-primary)]<% } %>"
+        aria-label="<%= __('toggle_menu') %>"
+      >
+        <span class="icon-open"><%- icon('menu', { size: 28 }) %></span>
+        <span class="icon-close hidden"><%- icon('close', { size: 28 }) %></span>
+      </button>
+    </div>
   </div>
 </nav>
 

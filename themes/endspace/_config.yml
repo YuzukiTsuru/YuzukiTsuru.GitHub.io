@@ -51,6 +51,16 @@ endspace:
   article_layout_vertical: false
   article_adjacent: true
 
+  i18n:
+    enable: true
+    default_lang: en
+    zh_prefix: zh
+    zh_posts_dir: _posts/zh
+    pages:
+      - aboutme
+      - friends
+      - promotion
+
 contact:
   email: mailto:gloomyghost@gloomyghost.com
   github: https://github.com/YuzukiTsuru

@@ -1261,9 +1261,7 @@ config RISCV_MMU_BOOT_INFO
 	default y
 ```
 
-   SoC 的 Kconfig 中增加总开关（`SUN252I_F101_MMU`，`select RISCV_MMU`），并在 `Kconfig.defconfig` 中为 `KERNEL_VM_SIZE` 设置默认值，本文为 `0x2000000`（32 MiB）。`KERNEL_VM_SIZE` 决定需要预备的二级页表数量，每 4 MiB 一张
-3. 链接脚本。`linker.ld` 中定义 `z_mapped_start`，并使镜像末尾按页对齐。通用内存管理代码通过 `z_mapped_start`/`z_mapped_end` 获知镜像占用的物理页
-4. 头文件 `include/zephyr/arch/riscv/mm.h`。包含 PTE 位定义（含软件位）、`struct riscv_mmu_region`、`ARCH_DATA_PAGE_*` 和 `ARCH_UNPAGED_ANON_*` 常量（通用代码使用）、CLINT/PLIC 的不翻译读写函数。在 `arch.h` 中 `#include` 该文件（`#ifdef CONFIG_MMU`），在 `irq.h` 中增加两个异常号：
+SoC 的 Kconfig 中增加总开关（`SUN252I_F101_MMU`，`select RISCV_MMU`），并在 `Kconfig.defconfig` 中为 `KERNEL_VM_SIZE` 设置默认值，本文为 `0x2000000`（32 MiB）。`KERNEL_VM_SIZE` 决定需要预备的二级页表数量，每 4 MiB 一张 3. 链接脚本。`linker.ld` 中定义 `z_mapped_start`，并使镜像末尾按页对齐。通用内存管理代码通过 `z_mapped_start`/`z_mapped_end` 获知镜像占用的物理页 4. 头文件 `include/zephyr/arch/riscv/mm.h`。包含 PTE 位定义（含软件位）、`struct riscv_mmu_region`、`ARCH_DATA_PAGE_*` 和 `ARCH_UNPAGED_ANON_*` 常量（通用代码使用）、CLINT/PLIC 的不翻译读写函数。在 `arch.h` 中 `#include` 该文件（`#ifdef CONFIG_MMU`），在 `irq.h` 中增加两个异常号：
 
 ```c
 #define RISCV_EXC_LOAD_PAGE_FAULT 13

@@ -88,6 +88,10 @@ pagination_dir: page
 include:
 exclude:
 ignore:
+  - '**/_posts/zh/**'
+  - '**/aboutme/**'
+  - '**/friends/**'
+  - '**/promotion/**'
 
 # Extensions
 theme: endspace

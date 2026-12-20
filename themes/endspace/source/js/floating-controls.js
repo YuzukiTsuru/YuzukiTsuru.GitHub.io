@@ -81,24 +81,8 @@
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } else if (action === 'theme' && window.__aicToggleTheme) {
       window.__aicToggleTheme();
-    } else if (action === 'lang') {
-      var p = window.location.pathname || '/';
-      var target;
-      if (p === '/zh' || p === '/zh/') {
-        target = '/';
-      } else if (p.indexOf('/zh/') === 0) {
-        target = p.slice(3);
-        if (target.indexOf('/tags/') === 0 && target !== '/tags/') {
-          target = '/tags/';
-        }
-      } else if (p === '/' || p === '/index.html') {
-        target = '/zh/';
-      } else if (p.indexOf('/tags/') === 0 && p !== '/tags/') {
-        target = '/zh/tags/';
-      } else {
-        target = '/zh' + (p.charAt(0) === '/' ? p : '/' + p);
-      }
-      window.location.href = target + (window.location.search || '') + (window.location.hash || '');
+    } else if (action === 'lang' && window.__aicSwitchLanguage) {
+      window.__aicSwitchLanguage();
     }
   });
 

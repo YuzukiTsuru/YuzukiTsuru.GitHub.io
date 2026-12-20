@@ -31,6 +31,11 @@
 />
 <meta property="og:type" content="<%= page.layout === 'post' ? 'article' : 'website' %>" />
 <meta property="og:url" content="<%- url_for(page.path) %>" />
+<% if (theme.endspace && theme.endspace.i18n && theme.endspace.i18n.enable !== false) { %>
+<% const _curZh = isZhPage(page); const _altHref = langSwitchUrl(page); %>
+<link rel="alternate" hreflang="<%= _curZh ? 'en' : 'zh-CN' %>" href="<%- url_for(_altHref) %>" />
+<link rel="alternate" hreflang="<%= _curZh ? 'zh-CN' : 'en' %>" href="<%- url_for(page.path) %>" />
+<% } %>
 <% if (page.cover) { %><meta property="og:image" content="<%= page.cover %>" /><% } %> <% } %>
 
 <link rel="icon" type="image/png" href="<%- url_for(theme.favicon || '/images/logo.png') %>" />

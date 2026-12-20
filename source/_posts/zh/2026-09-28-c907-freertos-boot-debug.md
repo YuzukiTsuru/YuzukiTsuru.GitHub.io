@@ -14,14 +14,14 @@ tags: [Allwinner, RISC-V, FreeRTOS, Debug]
 
 ## 环境
 
-| 项 | 版本 |
-|---|---|
-| 板子 | YuzukiNeko(`f101s3/yuzukineko`) |
-| SoC | Allwinner F101(`AWUSBFEX ID=0x00193700`) |
-| 核 | T-Head C907,RV32ACDFIMSUVX |
-| 工具链 | XTGccElfNewlib V3.2.0 |
-| 调试器 | CKLink-Lite(固件 App_ver 3.5)+ XT-DebugServer V5.18.5 |
-| 加载工具 | xfel v1.3.6 |
+| 项       | 版本                                                  |
+| -------- | ----------------------------------------------------- |
+| 板子     | YuzukiNeko(`f101s3/yuzukineko`)                       |
+| SoC      | Allwinner F101(`AWUSBFEX ID=0x00193700`)              |
+| 核       | T-Head C907,RV32ACDFIMSUVX                            |
+| 工具链   | XTGccElfNewlib V3.2.0                                 |
+| 调试器   | CKLink-Lite(固件 App_ver 3.5)+ XT-DebugServer V5.18.5 |
+| 加载工具 | xfel v1.3.6                                           |
 
 ---
 
@@ -53,19 +53,19 @@ pmpaddr2  = 0x10004000    → 0x40010000
 
 把 `pmpcfg0` 按 8 位拆开:
 
-| entry | cfg | 含义 |
-|---|---|---|
-| 0 | `0x88` | L=1, A=TOR, 无权限 |
-| 1 | `0x8b` | L=1, A=TOR, R+X |
-| 2 | `0x89` | L=1, A=TOR, **R only** |
+| entry | cfg    | 含义                   |
+| ----- | ------ | ---------------------- |
+| 0     | `0x88` | L=1, A=TOR, 无权限     |
+| 1     | `0x8b` | L=1, A=TOR, R+X        |
+| 2     | `0x89` | L=1, A=TOR, **R only** |
 
 `CONFIG_PMP_USE_TOR_MODE=y`,TOR 模式下 region 是**连续**的,所以实际布局是:
 
-| region | 范围 | 权限 |
-|---|---|---|
-| 0 | `[0x00000000, 0x00020000)` | 无 |
-| 1 | `[0x00020000, 0x40000000)` | R+X |
-| 2 | **`[0x40000000, 0x40010000)`** | **R only,且 L=1 锁定** |
+| region | 范围                           | 权限                   |
+| ------ | ------------------------------ | ---------------------- |
+| 0      | `[0x00000000, 0x00020000)`     | 无                     |
+| 1      | `[0x00020000, 0x40000000)`     | R+X                    |
+| 2      | **`[0x40000000, 0x40010000)`** | **R only,且 L=1 锁定** |
 
 而 `_start`、trap handler(`0x40000100`)、`pmp_enable()`(`0x400031c4`)—— **全都在这 64KB 里**。
 
@@ -92,10 +92,10 @@ sys_config 区先注册,code 区后注册,两者**完全重叠**。`mem_region_a
 
 对比其他板子的配置,一目了然:
 
-| board | `CONFIG_ARCH_START_ADDRESS` | 结果 |
-|---|---|---|
-| f101s3/evb1、f101s3/pro、f101s3/evb1_hal_v2、f101s2/evb1 | `0x40010000` | ✅ 不重叠 |
-| **f101s3/yuzukineko** | **`0x40000000`**(本地未提交改动) | ❌ 完全重叠 |
+| board                                                    | `CONFIG_ARCH_START_ADDRESS`      | 结果        |
+| -------------------------------------------------------- | -------------------------------- | ----------- |
+| f101s3/evb1、f101s3/pro、f101s3/evb1_hal_v2、f101s2/evb1 | `0x40010000`                     | ✅ 不重叠   |
+| **f101s3/yuzukineko**                                    | **`0x40000000`**(本地未提交改动) | ❌ 完全重叠 |
 
 而建板提交 `add yuzukineko board` 里,这个值**本来是 `0x40010000`**。
 
@@ -198,11 +198,11 @@ free run success!
 
 两者都要控制同一个核,必须**严格分先后**:
 
-| 板子状态 | xfel 可用? | GDB 可用? |
-|---|---|---|
-| 刚上电,停在 BROM/FES | ✅ | 部分 |
-| DebugServer 持有核(halt) | ❌ 报 `No FEL device found` | ✅ |
-| RTOS 已经跑起来 | ❌ | ✅ |
+| 板子状态                 | xfel 可用?                  | GDB 可用? |
+| ------------------------ | --------------------------- | --------- |
+| 刚上电,停在 BROM/FES     | ✅                          | 部分      |
+| DebugServer 持有核(halt) | ❌ 报 `No FEL device found` | ✅        |
+| RTOS 已经跑起来          | ❌                          | ✅        |
 
 正确的顺序是:**先全程用 xfel 把内存准备好,再让调试器接管**。不要交叉操作。
 
@@ -288,9 +288,9 @@ spinor: init nor flash failed
 
 ## 小结
 
-| 问题 | 根因 | 修复 |
-|---|---|---|
-| 上电即崩、无输出 | `ARCH_START` 与 `SYS_CONFIG_PACK_ADDRESS` 撞车,PMP 把 `.text` 锁成不可执行 | `ARCH_START` 改回 `0x40010000` |
-| 修好后仍无输出 | xfel/GDB 直载镜像时,没人把 sys_config pack 放到 `0x40000000` | 加载前 `xfel write 0x40000000 config.fex` |
+| 问题             | 根因                                                                       | 修复                                      |
+| ---------------- | -------------------------------------------------------------------------- | ----------------------------------------- |
+| 上电即崩、无输出 | `ARCH_START` 与 `SYS_CONFIG_PACK_ADDRESS` 撞车,PMP 把 `.text` 锁成不可执行 | `ARCH_START` 改回 `0x40010000`            |
+| 修好后仍无输出   | xfel/GDB 直载镜像时,没人把 sys_config pack 放到 `0x40000000`               | 加载前 `xfel write 0x40000000 config.fex` |
 
 两个问题都出在**"绕过了正常启动流程"**这件事上:一旦不用 boot0/SPL,它默默做的两件事(建立正确的 PMP 地址布局、加载 sys_config pack)就都得自己补上。

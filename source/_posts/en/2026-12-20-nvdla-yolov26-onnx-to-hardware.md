@@ -1,11 +1,11 @@
 ---
-
-title: "End-to-End YOLOv26 Deployment on NVDLA Architecture: From ONNX Computation Graph to Hardware Execution"
+title: 'End-to-End YOLOv26 Deployment on NVDLA Architecture: From ONNX Computation Graph to Hardware Execution'
 date: 2026-12-20 10:50:00
 tags: [NVDLA, NPU, YOLOv26, ONNX, Quantization, Embedded]
 mathjax: true
+---
 
-Using the YOLOv26 object detector as a concrete target, this article details the complete compilation and execution pipeline that transforms a floating-point ONNX computation graph—through graph optimization, operator fusion, symmetric INT8 quantization, hardware atomic memory repacking, and static memory planning—into real-time inference on fixed-function NVDLA (NVIDIA Deep Learning Accelerator) dataflow hardware. Accounting for YOLOv26's DFL-free (Distribution Focal Loss) regression head, native end-to-end (NMS-free) one-to-one prediction branches, and hybrid `C3k2` / `C2PSA` blocks, we analyze the partitioning boundary between the NVDLA hardware pipeline and CPU fallback paths, fixed-point numerical mappings, and low-level execution timing.
+Using the YOLOv26 object detector as a concrete target, this article details the complete compilation and execution pipeline that transforms a floating-point ONNX computation graph—through graph optimization, operator fusion, symmetric INT8 quantization, hardware atomic /memory repacking, and static memory planning—into real-time inference on fixed-function NVDLA (NVIDIA Deep Learning Accelerator) dataflow hardware. Accounting for YOLOv26's DFL-free (Distribution Focal Loss) regression head, native end-to-end (NMS-free) one-to-one prediction branches, and hybrid `C3k2` / `C2PSA` blocks, we analyze the partitioning boundary between the NVDLA hardware pipeline and CPU fallback paths, fixed-point numerical mappings, and low-level execution timing.
 
 ## 1. End-to-End Pipeline from ONNX to Hardware Execution
 

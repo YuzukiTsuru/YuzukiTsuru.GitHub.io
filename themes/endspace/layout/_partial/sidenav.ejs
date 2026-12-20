@@ -94,6 +94,18 @@
       </div>
     </div>
 
+    <div class="py-2 flex justify-center">
+      <a
+        href="<%- url_for(langSwitchUrl(page)) %>"
+        data-no-swup
+        data-lang-switch
+        title="<%= __('switch_lang') %>"
+        class="px-2 py-1 text-[11px] font-mono font-bold border border-[var(--endspace-border-base)] rounded text-[var(--endspace-text-secondary)] hover:text-[var(--endspace-text-primary)] hover:border-[var(--endspace-text-primary)] transition-colors"
+      >
+        <%= isZhPage(page) ? 'EN' : '中' %>
+      </a>
+    </div>
+
     <div class="py-4">
       <div class="flex justify-center">
         <button

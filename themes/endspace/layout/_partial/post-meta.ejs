@@ -12,6 +12,20 @@ post.length : (post.content ? String(post.content).replace(/<[^>]+>/g, '').lengt
         ><%= __('doc_id') %> <%= docId(post) %></span
       >
       <span class="flex-1"></span>
+      <% if (theme.endspace && theme.endspace.i18n && theme.endspace.i18n.enable !== false) { %>
+      <% const _isZh = isZhPage(post); const _altUrl = langSwitchUrl(post); %>
+      <span class="inline-flex items-center gap-1 border border-[var(--endspace-border-base)] rounded px-1.5 py-0.5 text-[11px] font-mono">
+        <% if (_isZh) { %>
+        <a href="<%- url_for(_altUrl) %>" data-no-swup class="text-[var(--endspace-text-muted)] hover:text-[var(--endspace-text-primary)] transition-colors">EN</a>
+        <span class="opacity-40">/</span>
+        <span class="font-bold text-[var(--endspace-text-primary)]">中文</span>
+        <% } else { %>
+        <span class="font-bold text-[var(--endspace-text-primary)]">EN</span>
+        <span class="opacity-40">/</span>
+        <a href="<%- url_for(_altUrl) %>" data-no-swup class="text-[var(--endspace-text-muted)] hover:text-[var(--endspace-text-primary)] transition-colors">中文</a>
+        <% } %>
+      </span>
+      <% } %>
       <span class="flex items-center gap-2">
         <span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
         <%= __('online') %>

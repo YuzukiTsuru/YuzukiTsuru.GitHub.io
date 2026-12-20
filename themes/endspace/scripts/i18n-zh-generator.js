@@ -77,8 +77,19 @@ function escapeXml(str) {
     .replace(/"/g, '&quot;');
 }
 
+hexo.extend.filter.register('post_permalink', function (permalink) {
+  return String(permalink || '').replace(/^live\/en\//, 'live/');
+});
+
 hexo.extend.generator.register('i18n_zh_mirror', function () {
-  const zhDir = path.join(hexo.source_dir, '_archived', 'zh');
+  const themeEndspace = (hexo.theme.config && hexo.theme.config.endspace) || {};
+  const i18nCfg = themeEndspace.i18n || {};
+  if (i18nCfg.enable === false) return [];
+
+  const zhDir = path.join(hexo.source_dir, i18nCfg.zh_posts_dir || '_posts/zh');
+  const i18nPages = Array.isArray(i18nCfg.pages)
+    ? i18nCfg.pages
+    : ['aboutme', 'friends', 'promotion'];
   if (!fs.existsSync(zhDir)) return [];
 
   const files = fs
@@ -264,36 +275,31 @@ hexo.extend.generator.register('i18n_zh_mirror', function () {
     });
   }
 
-  // 6. Chinese Static Pages (/zh/aboutme/, /zh/friends/, /zh/promotion/, /zh/search/)
-  const zhAboutPath = path.join(hexo.source_dir, '_archived', 'zh-pages', 'aboutme.md');
-  if (fs.existsSync(zhAboutPath)) {
-    const aboutParsed = yfm.parse(fs.readFileSync(zhAboutPath, 'utf8'));
-    const aboutHtml = hexo.render.renderSync({
-      text: aboutParsed._content || '',
-      engine: 'markdown'
-    });
-    routes.push({
-      path: 'zh/aboutme/index.html',
-      layout: ['page'],
-      data: {
-        lang: 'zh-CN',
-        title: '关于',
-        content: aboutHtml
-      }
-    });
+  // 6. Bilingual Static Pages (<page>/en/index.md -> /<page>/, <page>/zh/index.md -> /zh/<page>/)
+  for (const pageName of i18nPages) {
+    const variants = [
+      { sub: 'en', outPath: `${pageName}/index.html`, lang: 'en' },
+      { sub: 'zh', outPath: `zh/${pageName}/index.html`, lang: 'zh-CN' }
+    ];
+    for (const v of variants) {
+      const mdPath = path.join(hexo.source_dir, pageName, v.sub, 'index.md');
+      if (!fs.existsSync(mdPath)) continue;
+      const parsedPage = yfm.parse(fs.readFileSync(mdPath, 'utf8'));
+      const layoutName = parsedPage.layout || 'page';
+      const bodyHtml = parsedPage._content
+        ? hexo.render.renderSync({ text: parsedPage._content, engine: 'markdown' })
+        : '';
+      routes.push({
+        path: v.outPath,
+        layout: [layoutName],
+        data: {
+          lang: v.lang,
+          title: parsedPage.title || pageName,
+          content: bodyHtml
+        }
+      });
+    }
   }
-
-  routes.push({
-    path: 'zh/friends/index.html',
-    layout: ['friends'],
-    data: { lang: 'zh-CN', title: '友链' }
-  });
-
-  routes.push({
-    path: 'zh/promotion/index.html',
-    layout: ['promotion'],
-    data: { lang: 'zh-CN', title: '推广' }
-  });
 
   routes.push({
     path: 'zh/search/index.html',

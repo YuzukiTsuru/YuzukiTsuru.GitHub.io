@@ -94,15 +94,48 @@
     if (!items || !items.length) return null;
 
     var path = location.pathname;
-    if (path === '/' || /^\/page\/\d+/.test(path)) return items[0];
+    if (path === '/' || path === '/zh' || path === '/zh/' || /^(\/zh)?\/page\/\d+/.test(path)) {
+      return items[0];
+    }
 
     var normalized = path.replace(/\/page\/\d+\/?$/, '');
     for (var i = 0; i < items.length; i++) {
       var navPath = items[i].getAttribute('data-nav-path');
-      if (navPath && navPath !== '/' && normalized.indexOf(navPath) === 0) return items[i];
+      if (navPath && navPath !== '/' && navPath !== '/zh/' && normalized.indexOf(navPath) === 0) {
+        return items[i];
+      }
     }
     return null;
   };
+
+  runtime.switchLanguage = function switchLanguage() {
+    var p = location.pathname || '/';
+    var target;
+    if (p === '/zh' || p === '/zh/') {
+      target = '/';
+    } else if (p.indexOf('/zh/') === 0) {
+      target = p.slice(3);
+      if (target.indexOf('/tags/') === 0 && target !== '/tags/') {
+        target = '/tags/';
+      }
+    } else if (p === '/' || p === '/index.html') {
+      target = '/zh/';
+    } else if (p.indexOf('/tags/') === 0 && p !== '/tags/') {
+      target = '/zh/tags/';
+    } else {
+      target = '/zh' + (p.charAt(0) === '/' ? p : '/' + p);
+    }
+    location.href = target + (location.search || '') + (location.hash || '');
+  };
+
+  window.__aicSwitchLanguage = runtime.switchLanguage;
+
+  doc.addEventListener('click', function (e) {
+    var el = e.target && e.target.closest ? e.target.closest('[data-lang-switch]') : null;
+    if (!el) return;
+    e.preventDefault();
+    runtime.switchLanguage();
+  });
 
   runtime.toggleTheme = function toggleTheme() {
     var next = root.classList.contains('dark') ? 'light' : 'dark';

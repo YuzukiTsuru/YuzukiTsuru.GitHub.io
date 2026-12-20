@@ -1,5 +1,5 @@
 ---
-title: 'Edge and On-Device NPU Architecture and ISA Survey: NVDLA, Rockchip, Canaan K230, VeriSilicon VIP9000, AXERA AX8850, and Huawei DaVinci'
+title: Edge NPU Architectures and ISA Evolution
 date: 2026-12-20 12:30:00
 tags: [NPU, ISA, NVDLA, Rockchip, K230, VIP9000, AX8850, DaVinci, Survey]
 mathjax: true

@@ -1,5 +1,5 @@
 ---
-title: 端侧与边缘 NPU 架构与指令集（ISA）深度调研：NVDLA、Rockchip、嘉楠 K230、芯原 VIP9000、爱芯 AX8850 与华为 DaVinci 对比指南
+title: 端侧 NPU 架构与指令集演进对比
 date: 2026-12-20 12:30:00
 tags: [NPU, ISA, NVDLA, Rockchip, K230, VIP9000, AX8850, DaVinci, 调研报告]
 mathjax: true

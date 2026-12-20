@@ -70,7 +70,8 @@ hexo.extend.helper.register('icon', function (name, attrs) {
 });
 
 hexo.extend.helper.register('docId', function (post) {
-  const seed = (post && (post.path || post.source || post.title || '')) + '';
+  const raw = (post && (post.path || post.source || post.title || '')) + '';
+  const seed = raw.replace(/^\/?(?:zh\/)?/, '').replace(/index\.html$/, '');
   let h = 0;
   for (let i = 0; i < seed.length; i++) {
     h = ((h << 5) - h + seed.charCodeAt(i)) | 0;
@@ -131,6 +132,25 @@ hexo.extend.helper.register('themeMenu', function () {
       show: e.menu_search !== false
     }
   ].filter(i => i.show);
+});
+
+hexo.extend.helper.register('langSwitchUrl', function (page) {
+  const p = String((page && page.path) || 'index.html').replace(/^\/+/, '');
+  const isZh = (page && page.lang === 'zh-CN') || p === 'zh' || p.startsWith('zh/');
+  if (isZh) {
+    const stripped = p.replace(/^zh\/?/, '');
+    if (!stripped || stripped === 'index.html') return '/';
+    if (stripped.startsWith('tags/') && stripped !== 'tags/index.html') return '/tags/';
+    return '/' + stripped.replace(/index\.html$/, '');
+  }
+  if (!p || p === 'index.html') return '/zh/';
+  if (p.startsWith('tags/') && p !== 'tags/index.html') return '/zh/tags/';
+  return '/zh/' + p.replace(/index\.html$/, '');
+});
+
+hexo.extend.helper.register('isZhPage', function (page) {
+  const p = String((page && page.path) || '');
+  return (page && page.lang === 'zh-CN') || p === 'zh' || p.startsWith('zh/');
 });
 
 hexo.extend.helper.register('themeSocial', function () {

@@ -26,11 +26,11 @@ Zephyr 是另一个世界。`west` + CMake + Ninja，几千个 Kconfig 符号，
 
 后面所有的设计都是这三样需求各自的答案，以及答案带来的连锁反应。
 
-| 需求 | 答案 |
-|---|---|
-| 函数地址 | 链接期把 Core 当符号表：`ld --just-symbols=core.elf` |
-| 头文件 | 构建 Core 时探测式导出到 `prebuilt/include`，随包发布 |
-| libc | `-nostdinc` / `-nostdlib`，强制与 Core 用同一套 minimal libc |
+| 需求     | 答案                                                         |
+| -------- | ------------------------------------------------------------ |
+| 函数地址 | 链接期把 Core 当符号表：`ld --just-symbols=core.elf`         |
+| 头文件   | 构建 Core 时探测式导出到 `prebuilt/include`，随包发布        |
+| libc     | `-nostdinc` / `-nostdlib`，强制与 Core 用同一套 minimal libc |
 
 ## 总体形状
 
