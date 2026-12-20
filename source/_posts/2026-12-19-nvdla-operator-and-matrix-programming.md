@@ -11,44 +11,89 @@ mathjax: true
 
 典型嵌入式 int8 配置下的 NVDLA 由全局控制模块（`GLB`）及三条核心数据通路构成，分别为卷积计算管线、单点数据处理器（Single Data Processor, `SDP`）与平面数据处理器（Planar Data Processor, `PDP`）。各功能模块之间的数据流向如下图所示。
 
-```mermaid
-flowchart LR
-    DRAM[(DRAM 物理内存)]
-
-    subgraph CONV["卷积主干管线 (Convolution Pipeline)"]
-        direction LR
-        CDMA["CDMA<br/>特征/权重读取"] --> CBUF["CBUF<br/>片上共享缓存<br/>(Data + Weight Banks)"]
-        CBUF --> CSC["CSC<br/>滑窗与序列控制"]
-        CSC --> CMAC["CMAC<br/>int8 乘加阵列"]
-        CMAC --> CACC["CACC<br/>32-bit 累加器"]
-    end
-
-    subgraph SDP_BLK["单点数据处理器 (SDP)"]
-        direction LR
-        SDP_RDMA["SDP_RDMA<br/>特征/Bias/残差读取"]
-        BS["BS<br/>Bias + Scale + Shift"]
-        BN["BN<br/>ReLU / Norm"]
-        LUT["LUT<br/>256项查表激活"]
-        EW["EW<br/>逐元素/残差加"]
-        CVT["Output CVT<br/>重定量化 -> int8"]
-        BS --> BN --> LUT --> EW --> CVT
-    end
-
-    subgraph PDP_BLK["平面池化单元 (PDP)"]
-        direction LR
-        PDP_RDMA["PDP_RDMA<br/>特征读取"] --> PDP["PDP<br/>Line Buffer + Max/Avg"]
-    end
-
-    DRAM -->|Feature & Weight| CDMA
-    CACC -->|"Fly Mode (片上直连)"| BS
-    DRAM -.->|"Offline Mode / Bias / EW"| SDP_RDMA
-    SDP_RDMA --> BS
-    SDP_RDMA -.-> EW
-    CVT -->|int8 Feature| DRAM
-
-    DRAM -->|Feature| PDP_RDMA
-    PDP -->|int8 Feature| DRAM
-```
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 920 340" width="920" height="340" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <defs>
+    <marker id="arr-p1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--endspace-text-secondary, #4b5563)"/>
+    </marker>
+    <marker id="arr-p1-g" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#10b981"/>
+    </marker>
+  </defs>
+  <rect x="16" y="14" width="540" height="122" rx="8" fill="rgba(59,130,246,0.06)" stroke="#3b82f6" stroke-width="1.2" stroke-dasharray="5 3"/>
+  <text x="28" y="34" font-size="12" font-weight="600" fill="#3b82f6">卷积主干管线 (Convolution Pipeline)</text>
+  <rect x="28" y="50" width="90" height="68" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="73" y="77" text-anchor="middle" font-size="13" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">CDMA</text>
+  <text x="73" y="96" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">特征/权重 DMA</text>
+  <rect x="136" y="50" width="96" height="68" rx="6" fill="rgba(59,130,246,0.12)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="184" y="75" text-anchor="middle" font-size="13" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">CBUF</text>
+  <text x="184" y="92" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">片上共享缓存</text>
+  <text x="184" y="106" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Data + Weight Banks</text>
+  <rect x="250" y="50" width="88" height="68" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="294" y="77" text-anchor="middle" font-size="13" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">CSC</text>
+  <text x="294" y="96" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">滑窗序列控制</text>
+  <rect x="356" y="50" width="88" height="68" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="400" y="77" text-anchor="middle" font-size="13" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">CMAC</text>
+  <text x="400" y="96" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">int8 乘加阵列</text>
+  <rect x="462" y="50" width="82" height="68" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="503" y="77" text-anchor="middle" font-size="13" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">CACC</text>
+  <text x="503" y="96" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">32-bit 累加</text>
+  <line x1="118" y1="84" x2="134" y2="84" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p1)"/>
+  <line x1="232" y1="84" x2="248" y2="84" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p1)"/>
+  <line x1="338" y1="84" x2="354" y2="84" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p1)"/>
+  <line x1="444" y1="84" x2="460" y2="84" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p1)"/>
+  <rect x="598" y="14" width="306" height="202" rx="8" fill="rgba(16,185,129,0.06)" stroke="#10b981" stroke-width="1.2" stroke-dasharray="5 3"/>
+  <text x="610" y="34" font-size="12" font-weight="600" fill="#10b981">单点数据处理器 (SDP)</text>
+  <rect x="612" y="50" width="60" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.3"/>
+  <text x="642" y="74" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">BS</text>
+  <text x="642" y="92" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Bias/Mul</text>
+  <rect x="684" y="50" width="60" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.3"/>
+  <text x="714" y="74" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">BN</text>
+  <text x="714" y="92" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">ReLU</text>
+  <rect x="756" y="50" width="60" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.3"/>
+  <text x="786" y="74" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">LUT</text>
+  <text x="786" y="92" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">256项表</text>
+  <rect x="828" y="50" width="62" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.3"/>
+  <text x="859" y="74" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">EW</text>
+  <text x="859" y="92" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">残差加</text>
+  <line x1="672" y1="79" x2="682" y2="79" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p1)"/>
+  <line x1="744" y1="79" x2="754" y2="79" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p1)"/>
+  <line x1="816" y1="79" x2="826" y2="79" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p1)"/>
+  <rect x="612" y="144" width="132" height="56" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.3"/>
+  <text x="678" y="168" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">SDP_RDMA</text>
+  <text x="678" y="186" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">Offline / Bias / EW 读取</text>
+  <rect x="768" y="144" width="122" height="56" rx="6" fill="rgba(16,185,129,0.12)" stroke="#10b981" stroke-width="1.3"/>
+  <text x="829" y="168" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Output CVT</text>
+  <text x="829" y="186" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">重定量化 → int8</text>
+  <path d="M 859 108 L 859 126 L 829 126 L 829 142" fill="none" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p1)"/>
+  <path d="M 642 144 L 642 110" fill="none" stroke="#10b981" stroke-width="1.3" stroke-dasharray="4 2" marker-end="url(#arr-p1-g)"/>
+  <path d="M 712 144 L 712 126 L 844 126 L 844 110" fill="none" stroke="#10b981" stroke-width="1.2" stroke-dasharray="4 2" marker-end="url(#arr-p1-g)"/>
+  <line x1="544" y1="84" x2="610" y2="84" stroke="#10b981" stroke-width="2" marker-end="url(#arr-p1-g)"/>
+  <text x="577" y="75" text-anchor="middle" font-size="10" font-weight="600" fill="#10b981">Fly Mode</text>
+  <text x="577" y="98" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">片上直连</text>
+  <rect x="196" y="152" width="360" height="74" rx="8" fill="rgba(245,158,11,0.06)" stroke="#d97706" stroke-width="1.2" stroke-dasharray="5 3"/>
+  <text x="208" y="170" font-size="11.5" font-weight="600" fill="#d97706">平面池化单元 (PDP)</text>
+  <rect x="210" y="178" width="136" height="38" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#d97706" stroke-width="1.3"/>
+  <text x="278" y="201" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">PDP_RDMA</text>
+  <rect x="380" y="178" width="162" height="38" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#d97706" stroke-width="1.3"/>
+  <text x="461" y="201" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">PDP (LineBuf + Max/Avg)</text>
+  <line x1="346" y1="197" x2="378" y2="197" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p1)"/>
+  <rect x="16" y="268" width="888" height="54" rx="8" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.5"/>
+  <text x="460" y="294" text-anchor="middle" font-size="14" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">DRAM 物理内存 (Feature Cube / Weight Cube / Bias / Command List)</text>
+  <text x="460" y="311" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">DMA 绕过处理器 D-Cache 直接访问物理地址，提交前需 Clean，完成后需 Invalidate</text>
+  <line x1="73" y1="268" x2="73" y2="120" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p1)"/>
+  <text x="80" y="248" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">Feature &amp; Weight</text>
+  <line x1="278" y1="268" x2="278" y2="218" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p1)"/>
+  <text x="285" y="250" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">读特征</text>
+  <line x1="461" y1="216" x2="461" y2="266" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p1)"/>
+  <text x="468" y="250" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">写回 int8</text>
+  <line x1="678" y1="268" x2="678" y2="202" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" stroke-dasharray="4 2" marker-end="url(#arr-p1)"/>
+  <text x="685" y="250" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">Bias / EW / Offline</text>
+  <line x1="829" y1="200" x2="829" y2="266" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p1)"/>
+  <text x="836" y="250" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">写回 int8</text>
+</svg>
+</div>
 
 在执行机制上，NVDLA 呈现三项显著的架构特征。其一，`CACC` 与 `SDP` 之间支持片上直连模式（Fly Mode），32 位高精度卷积累加结果无需写回片外 DRAM，即可直接进入 `SDP` 依次完成偏置叠加、逐通道缩放、非线性激活、残差融合及定点饱和截断，从而显著降低外部存储带宽压力；同时，`SDP` 亦可切换至离线模式（Offline Mode），由 `SDP_RDMA` 独立从内存读取特征图并执行逐元素运算。其二，各运算单元均配置有双影子寄存器组（Ping-Pong Register Group 0/1），通过寄存器组指针 `*_S_POINTER` 切换当前配置目标，以支持硬件执行与软件预配置的重叠流水。
 
@@ -158,127 +203,199 @@ void nvdla_pack_weights(int8_t *dst, const int8_t *src,
 
 下图以 $C = 40$、$H \times W$ 的特征图为例，说明从逻辑坐标到内存字节的映射。通道被划分为 3 个通道组（40 = 16 + 16 + 8），末组的 8 个填充通道补零；组与组之间相隔 `surface_stride`，组内逐行逐像素排列，每个像素携带 16 个通道字节。
 
-```mermaid
-flowchart TB
-    subgraph T["逻辑张量 (H, W, C=40)"]
-        direction LR
-        c0["通道 0-15"]
-        c1["通道 16-31"]
-        c2["通道 32-39<br/>+ 8 个填充通道(补零)"]
-    end
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 880 300" width="880" height="300" style="width: 100%; max-width: 880px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <defs>
+    <marker id="arr-p2" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--endspace-text-secondary, #4b5563)"/>
+    </marker>
+  </defs>
+  <rect x="14" y="16" width="230" height="268" rx="8" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
+  <text x="129" y="38" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">逻辑张量 (H × W × C=40)</text>
+  <rect x="30" y="54" width="198" height="60" rx="6" fill="rgba(59,130,246,0.10)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="129" y="80" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">通道组 0 (C: 0..15)</text>
+  <text x="129" y="99" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">16 个有效通道</text>
+  <rect x="30" y="130" width="198" height="60" rx="6" fill="rgba(16,185,129,0.10)" stroke="#10b981" stroke-width="1.3"/>
+  <text x="129" y="156" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">通道组 1 (C: 16..31)</text>
+  <text x="129" y="175" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">16 个有效通道</text>
+  <rect x="30" y="206" width="198" height="60" rx="6" fill="rgba(245,158,11,0.10)" stroke="#d97706" stroke-width="1.3"/>
+  <text x="129" y="232" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">通道组 2 (C: 32..39)</text>
+  <text x="129" y="251" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">8 有效通道 + 8 填充通道 (补零)</text>
+  <rect x="296" y="16" width="570" height="268" rx="8" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
+  <text x="581" y="38" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">DRAM 线性布局 [ceil(C/16)][H][W][16]</text>
+  <rect x="312" y="54" width="538" height="60" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="322" y="71" font-size="10.5" font-weight="600" fill="#3b82f6" font-family="'JetBrains Mono', monospace">Surface 0  @ offset 0</text>
+  <rect x="322" y="78" width="110" height="28" rx="4" fill="rgba(59,130,246,0.12)" stroke="#3b82f6" stroke-width="1"/>
+  <text x="377" y="96" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">px(0,0) · 16 B</text>
+  <rect x="440" y="78" width="110" height="28" rx="4" fill="rgba(59,130,246,0.12)" stroke="#3b82f6" stroke-width="1"/>
+  <text x="495" y="96" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">px(1,0) · 16 B</text>
+  <text x="592" y="96" text-anchor="middle" font-size="13" fill="var(--endspace-text-secondary, #4b5563)">· · ·</text>
+  <rect x="634" y="78" width="204" height="28" rx="4" fill="rgba(59,130,246,0.12)" stroke="#3b82f6" stroke-width="1"/>
+  <text x="736" y="96" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">px(W-1, H-1) · 16 B</text>
+  <rect x="312" y="130" width="538" height="60" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.2"/>
+  <text x="322" y="147" font-size="10.5" font-weight="600" fill="#10b981" font-family="'JetBrains Mono', monospace">Surface 1  @ offset 1 × surface_stride</text>
+  <rect x="322" y="154" width="110" height="28" rx="4" fill="rgba(16,185,129,0.12)" stroke="#10b981" stroke-width="1"/>
+  <text x="377" y="172" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">px(0,0) · 16 B</text>
+  <rect x="440" y="154" width="110" height="28" rx="4" fill="rgba(16,185,129,0.12)" stroke="#10b981" stroke-width="1"/>
+  <text x="495" y="172" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">px(1,0) · 16 B</text>
+  <text x="592" y="172" text-anchor="middle" font-size="13" fill="var(--endspace-text-secondary, #4b5563)">· · ·</text>
+  <rect x="634" y="154" width="204" height="28" rx="4" fill="rgba(16,185,129,0.12)" stroke="#10b981" stroke-width="1"/>
+  <text x="736" y="172" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">px(W-1, H-1) · 16 B</text>
+  <rect x="312" y="206" width="538" height="60" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#d97706" stroke-width="1.2"/>
+  <text x="322" y="223" font-size="10.5" font-weight="600" fill="#d97706" font-family="'JetBrains Mono', monospace">Surface 2  @ offset 2 × surface_stride</text>
+  <rect x="322" y="230" width="110" height="28" rx="4" fill="rgba(245,158,11,0.12)" stroke="#d97706" stroke-width="1"/>
+  <text x="377" y="248" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">8 B + 8 B(0)</text>
+  <rect x="440" y="230" width="110" height="28" rx="4" fill="rgba(245,158,11,0.12)" stroke="#d97706" stroke-width="1"/>
+  <text x="495" y="248" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">8 B + 8 B(0)</text>
+  <text x="592" y="248" text-anchor="middle" font-size="13" fill="var(--endspace-text-secondary, #4b5563)">· · ·</text>
+  <rect x="634" y="230" width="204" height="28" rx="4" fill="rgba(245,158,11,0.12)" stroke="#d97706" stroke-width="1"/>
+  <text x="736" y="248" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">px(W-1, H-1) · 8 B + 8 B(0)</text>
+  <line x1="228" y1="84" x2="310" y2="84" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p2)"/>
+  <line x1="228" y1="160" x2="310" y2="160" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p2)"/>
+  <line x1="228" y1="236" x2="310" y2="236" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p2)"/>
+</svg>
+</div>
 
-    subgraph M["内存布局 [ceil(C/16)][H][W][16]"]
-        direction TB
-        subgraph S0["Surface 0 (偏移 0)"]
-            direction LR
-            p00["像素(0,0)<br/>16 B"] --> p01["像素(1,0)<br/>16 B"] --> pdots0["..."] --> pend0["像素(W-1,H-1)<br/>16 B"]
-        end
-        subgraph S1["Surface 1 (偏移 surface_stride)"]
-            direction LR
-            p10["像素(0,0)<br/>16 B"] --> p11["像素(1,0)<br/>16 B"] --> pdots1["..."] --> pend1["像素(W-1,H-1)<br/>16 B"]
-        end
-        subgraph S2["Surface 2 (偏移 2 x surface_stride)"]
-            direction LR
-            p20["像素(0,0)<br/>16 B"] --> p21["像素(1,0)<br/>16 B"] --> pdots2["..."] --> pend2["像素(W-1,H-1)<br/>16 B"]
-        end
-        S0 --> S1 --> S2
-    end
+权重与偏置在内存中的四级/二级嵌套结构如下图所示：
 
-    c0 --> S0
-    c1 --> S1
-    c2 --> S2
-```
-
-权重与偏置的嵌套关系由下图的实体关系表示，箭头方向为由外层到内层的包含关系：
-
-```mermaid
-erDiagram
-    WEIGHT_CUBE ||--|{ KERNEL_GROUP : "每组16个输出核"
-    KERNEL_GROUP ||--|{ CHANNEL_BLOCK : "每块32个输入通道"
-    CHANNEL_BLOCK ||--|{ KERNEL_POS : "(r, s) 行主序"
-    KERNEL_POS ||--|{ VECTOR : "组内核 x 块内通道"
-    BIAS_CUBE ||--|{ BIAS_BLOCK : "每块16个输出通道, 128 B"
-    BIAS_BLOCK ||--|{ BIAS_PAIR : "int32 bias + int32 multiplier"
-```
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 880 232" width="880" height="232" style="width: 100%; max-width: 880px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <rect x="14" y="14" width="524" height="204" rx="8" fill="rgba(139,92,246,0.06)" stroke="#8b5cf6" stroke-width="1.3"/>
+  <text x="26" y="34" font-size="12" font-weight="600" fill="#8b5cf6">Weight Cube (32 B 对齐)</text>
+  <rect x="28" y="46" width="496" height="158" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6" stroke-width="1.1"/>
+  <text x="40" y="65" font-size="11" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">1. Kernel Group (每组 16 输出核，末组取实际核数 Kg)</text>
+  <rect x="42" y="76" width="468" height="116" rx="6" fill="rgba(139,92,246,0.08)" stroke="#8b5cf6" stroke-width="1.1"/>
+  <text x="54" y="95" font-size="11" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">2. Channel Block (每块 32 输入通道，末块取实际通道数 Cn)</text>
+  <rect x="56" y="106" width="440" height="74" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6" stroke-width="1.1"/>
+  <text x="68" y="125" font-size="11" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">3. 核空间位置 (r, s) 按行主序 r·S + s 排列</text>
+  <rect x="70" y="136" width="412" height="32" rx="5" fill="rgba(139,92,246,0.16)" stroke="#8b5cf6" stroke-width="1.1"/>
+  <text x="276" y="156" text-anchor="middle" font-size="11" font-weight="600" fill="var(--endspace-text-primary, #1f2937)" font-family="'JetBrains Mono', monospace">4. 最内层连续字节: kin ∈ [0, Kg) × cin_b ∈ [0, Cn)</text>
+  <rect x="558" y="14" width="308" height="204" rx="8" fill="rgba(16,185,129,0.06)" stroke="#10b981" stroke-width="1.3"/>
+  <text x="570" y="34" font-size="12" font-weight="600" fill="#10b981">Bias / Scale Block (SDP BRDMA)</text>
+  <rect x="572" y="46" width="280" height="158" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.1"/>
+  <text x="584" y="65" font-size="11" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">每 16 输出通道 = 128 B 块</text>
+  <text x="584" y="81" font-size="10" fill="var(--endspace-text-secondary, #4b5563)" font-family="'JetBrains Mono', monospace">line_stride = surf_stride = 128</text>
+  <rect x="584" y="94" width="256" height="30" rx="5" fill="rgba(16,185,129,0.12)" stroke="#10b981" stroke-width="1"/>
+  <text x="712" y="113" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)" font-family="'JetBrains Mono', monospace">ch 0: { int32 bias, int32 mul } (8B)</text>
+  <rect x="584" y="130" width="256" height="30" rx="5" fill="rgba(16,185,129,0.12)" stroke="#10b981" stroke-width="1"/>
+  <text x="712" y="149" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)" font-family="'JetBrains Mono', monospace">ch 1: { int32 bias, int32 mul } (8B)</text>
+<text x="712" y="176" text-anchor="middle" font-size="12" fill="var(--endspace-text-secondary, #4b5563)">· · ·</text>
+<text x="712" y="194" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)" font-family="'JetBrains Mono', monospace">ch 15: offset +120 .. +127</text>
+</svg>
+</div>
 
 以 $1 \times 1$ 矩阵乘法为例，二维矩阵经折叠后落入同一套特征图布局，行索引 $m$ 与空间坐标 $(y, x)$ 的对应关系如下：
 
-```mermaid
-flowchart LR
-    A["A[M][K]<br/>行 m, 列 k"] -->|"y = m / W<br/>x = m mod W"| F["Feature Cube<br/>[ceil(K/16)][H][W][16]"]
-    F -->|"g = k / 16<br/>lane = k mod 16"| B["字节偏移<br/>g*H*W*16 + (y*W+x)*16 + lane"]
-    Bm["B[K][N]"] -->|"转置 + 16列分组 + 32行分块"| Wc["Weight Cube"]
-    F --> Conv["1x1 Conv"]
-    Wc --> Conv
-    Conv --> Y["Feature Cube<br/>[ceil(N/16)][H][W][16]"]
-    Y -->|"解包"| C["C[M][N]"]
-```
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 880 184" width="880" height="184" style="width: 100%; max-width: 880px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <defs>
+    <marker id="arr-p3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--endspace-text-secondary, #4b5563)"/>
+    </marker>
+  </defs>
+  <rect x="14" y="18" width="142" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="85" y="42" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">左矩阵 A[M][K]</text>
+  <text x="85" y="61" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">行 m, 列 k</text>
+  <rect x="242" y="18" width="190" height="58" rx="6" fill="rgba(59,130,246,0.10)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="337" y="41" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">输入 Feature Cube</text>
+  <text x="337" y="60" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)" font-family="'JetBrains Mono', monospace">[ceil(K/16)][H][W][16]</text>
+  <rect x="14" y="108" width="142" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6" stroke-width="1.3"/>
+  <text x="85" y="132" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">右矩阵 B[K][N]</text>
+  <text x="85" y="151" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">按列转置为卷积核</text>
+  <rect x="242" y="108" width="190" height="58" rx="6" fill="rgba(139,92,246,0.10)" stroke="#8b5cf6" stroke-width="1.3"/>
+  <text x="337" y="131" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">1×1 Weight Cube</text>
+  <text x="337" y="150" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)" font-family="'JetBrains Mono', monospace">[ceil(N/16)][ceil(K/32)][16][32]</text>
+  <rect x="480" y="60" width="108" height="64" rx="8" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="1.5"/>
+  <text x="534" y="88" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">1×1 Conv</text>
+  <text x="534" y="108" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">NVDLA + SDP</text>
+  <rect x="626" y="60" width="118" height="64" rx="6" fill="rgba(16,185,129,0.08)" stroke="#10b981" stroke-width="1.2"/>
+  <text x="685" y="86" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">输出 Feature</text>
+  <text x="685" y="106" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)" font-family="'JetBrains Mono', monospace">[N/16][H][W][16]</text>
+  <rect x="780" y="60" width="88" height="64" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3"/>
+  <text x="824" y="88" text-anchor="middle" font-size="12.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">C[M][N]</text>
+  <text x="824" y="108" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">Row-Major</text>
+  <line x1="156" y1="47" x2="240" y2="47" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p3)"/>
+  <text x="198" y="38" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)" font-family="'JetBrains Mono', monospace">y=m/W, x=m%W</text>
+  <line x1="156" y1="137" x2="240" y2="137" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p3)"/>
+  <text x="198" y="128" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">16列×32行重排</text>
+  <path d="M 432 47 L 456 47 L 456 80 L 478 80" fill="none" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p3)"/>
+  <path d="M 432 137 L 456 137 L 456 104 L 478 104" fill="none" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p3)"/>
+  <line x1="588" y1="92" x2="624" y2="92" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p3)"/>
+  <line x1="744" y1="92" x2="778" y2="92" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p3)"/>
+  <text x="761" y="83" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">解包</text>
+</svg>
+</div>
 
 ### 2.5 整体架构
 
-驱动自上而下分为模型与图执行层、算子层、命令编码与提交层、寄存器与中断层，其下为硬件管线。矩阵乘法位于算子层，经 $1 \times 1$ 卷积复用同一条路径。
+驱动自上而下分为应用层、图执行层、算子层、命令编码与提交层、寄存器与中断层，其下为硬件管线。矩阵乘法位于算子层，经 $1 \times 1$ 卷积复用同一条路径。
 
-```mermaid
-flowchart TB
-    subgraph APP["应用层"]
-        NET["网络/模型<br/>(Conv, Pool, Act, Linear)"]
-        GEMM["nvdla_gemm()"]
-    end
-
-    subgraph GRAPH["图执行层"]
-        SCHED["算子调度<br/>Conv+LUT 融合 / 不支持则回退"]
-        CPU["CPU 回退算子<br/>(Depthwise, Softmax, GAP 等)<br/>同一特征布局原地运算"]
-    end
-
-    subgraph OPS["算子层"]
-        CONV["nvdla_conv_tiled()<br/>CBUF 核算 + 2D Tiling"]
-        POOL["pool"]
-        SDPOP["relu / lut (Offline SDP)"]
-    end
-
-    subgraph SUBMIT["命令编码与提交层"]
-        REGS["寄存器序列生成<br/>(addr, value)"]
-        BATCH["Command List 批处理<br/>64-bit 条目 + XOR 校验"]
-        CACHE["D-Cache Clean / Invalidate"]
-    end
-
-    subgraph LOW["寄存器与中断层"]
-        MMIO["MMIO 写寄存器"]
-        IRQ["中断 arm / wait / 超时复位"]
-    end
-
-    subgraph HW["NVDLA 硬件"]
-        PIPE["CDMA, CBUF, CSC, CMAC, CACC"]
-        SDPH["SDP: BS, BN, LUT, EW, CVT"]
-        PDPH["PDP"]
-    end
-
-    DRAM[(DRAM)]
-
-    NET --> SCHED
-    GEMM -->|"折叠为 1x1 Conv"| CONV
-    SCHED --> CONV
-    SCHED --> POOL
-    SCHED --> SDPOP
-    SCHED -.->|"-ENOTSUP"| CPU
-    CONV --> REGS
-    POOL --> REGS
-    SDPOP --> REGS
-    REGS --> BATCH
-    BATCH --> CACHE
-    REGS --> MMIO
-    CACHE --> MMIO
-    MMIO --> PIPE
-    MMIO --> SDPH
-    MMIO --> PDPH
-    PIPE --> SDPH
-    PIPE <--> DRAM
-    SDPH <--> DRAM
-    PDPH <--> DRAM
-    SDPH --> IRQ
-    PDPH --> IRQ
-    IRQ --> SCHED
-```
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 880 450" width="880" height="450" style="width: 100%; max-width: 880px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <defs>
+    <marker id="arr-p4" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--endspace-text-secondary, #4b5563)"/>
+    </marker>
+  </defs>
+  <rect x="16" y="12" width="848" height="58" rx="7" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
+  <text x="30" y="45" font-size="11.5" font-weight="600" fill="var(--endspace-text-secondary, #4b5563)">应用层</text>
+  <rect x="148" y="21" width="320" height="40" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="308" y="45" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">神经网络推理 (Conv / Pool / Act / Linear)</text>
+  <rect x="520" y="21" width="220" height="40" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.2"/>
+  <text x="630" y="45" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)" font-family="'JetBrains Mono', monospace">nvdla_gemm()</text>
+  <rect x="16" y="84" width="848" height="62" rx="7" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
+  <text x="30" y="119" font-size="11.5" font-weight="600" fill="var(--endspace-text-secondary, #4b5563)">图执行层</text>
+  <rect x="148" y="94" width="320" height="42" rx="6" fill="rgba(59,130,246,0.08)" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="308" y="113" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">异构算子调度器</text>
+  <text x="308" y="129" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">Conv+LUT 自动融合 · 不支持则回退 CPU</text>
+  <rect x="520" y="94" width="326" height="42" rx="6" fill="rgba(139,92,246,0.10)" stroke="#8b5cf6" stroke-width="1.2"/>
+  <text x="683" y="113" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">CPU 同布局回退算子</text>
+  <text x="683" y="129" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">Depthwise / Softmax / GAP · 原地读写 NC16HW16</text>
+  <rect x="16" y="160" width="848" height="62" rx="7" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
+  <text x="30" y="195" font-size="11.5" font-weight="600" fill="var(--endspace-text-secondary, #4b5563)">算子层</text>
+  <rect x="148" y="170" width="286" height="42" rx="6" fill="rgba(59,130,246,0.12)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="291" y="189" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)" font-family="'JetBrains Mono', monospace">nvdla_conv_tiled()</text>
+  <text x="291" y="205" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">CBUF 核算 + 2D Tiling (兼承载 1×1 GEMM)</text>
+  <rect x="454" y="170" width="180" height="42" rx="6" fill="rgba(245,158,11,0.10)" stroke="#d97706" stroke-width="1.2"/>
+  <text x="544" y="195" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">PDP Pooling</text>
+  <rect x="654" y="170" width="192" height="42" rx="6" fill="rgba(16,185,129,0.10)" stroke="#10b981" stroke-width="1.2"/>
+  <text x="750" y="195" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Offline SDP (ReLU/LUT)</text>
+  <rect x="16" y="236" width="848" height="58" rx="7" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
+  <text x="30" y="269" font-size="11.5" font-weight="600" fill="var(--endspace-text-secondary, #4b5563)">编码提交层</text>
+  <rect x="148" y="245" width="210" height="40" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.2"/>
+  <text x="253" y="269" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">寄存器流 (addr, value)</text>
+  <rect x="382" y="245" width="246" height="40" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.2"/>
+  <text x="505" y="269" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Command List (64-bit + XOR)</text>
+  <rect x="652" y="245" width="194" height="40" rx="6" fill="rgba(245,158,11,0.10)" stroke="#d97706" stroke-width="1.2"/>
+  <text x="749" y="269" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">D-Cache Clean / Invalidate</text>
+  <rect x="16" y="308" width="848" height="52" rx="7" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
+  <text x="30" y="338" font-size="11.5" font-weight="600" fill="var(--endspace-text-secondary, #4b5563)">底层驱动层</text>
+  <rect x="148" y="316" width="320" height="36" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.2"/>
+  <text x="308" y="338" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">MMIO 寄存器读写 / GLB 启动</text>
+  <rect x="520" y="316" width="326" height="36" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.2"/>
+  <text x="683" y="338" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">中断 arm / 信号量 wait / 超时总线复位</text>
+  <rect x="16" y="374" width="848" height="62" rx="7" fill="rgba(59,130,246,0.06)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="30" y="409" font-size="11.5" font-weight="600" fill="#3b82f6">NVDLA 硬件</text>
+  <rect x="148" y="384" width="236" height="42" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="266" y="409" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">CDMA / CBUF / CSC / CMAC / CACC</text>
+  <rect x="398" y="384" width="186" height="42" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.2"/>
+  <text x="491" y="409" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">SDP (BS/BN/LUT/EW/CVT)</text>
+  <rect x="598" y="384" width="102" height="42" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#d97706" stroke-width="1.2"/>
+  <text x="649" y="409" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">PDP</text>
+  <rect x="714" y="384" width="132" height="42" rx="6" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3"/>
+  <text x="780" y="409" text-anchor="middle" font-size="12" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">DRAM</text>
+  <line x1="308" y1="61" x2="308" y2="92" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p4)"/>
+  <path d="M 630 61 L 630 74 L 494 74 L 494 152 L 360 152 L 360 168" fill="none" stroke="#10b981" stroke-width="1.4" marker-end="url(#arr-p4)"/>
+  <line x1="468" y1="115" x2="518" y2="115" stroke="#8b5cf6" stroke-width="1.3" stroke-dasharray="4 2" marker-end="url(#arr-p4)"/>
+  <line x1="291" y1="136" x2="291" y2="168" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p4)"/>
+  <line x1="253" y1="212" x2="253" y2="243" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p4)"/>
+  <line x1="358" y1="265" x2="380" y2="265" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p4)"/>
+  <line x1="628" y1="265" x2="650" y2="265" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p4)"/>
+  <line x1="308" y1="285" x2="308" y2="314" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p4)"/>
+  <line x1="308" y1="352" x2="308" y2="382" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-p4)"/>
+  <line x1="683" y1="384" x2="683" y2="354" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" stroke-dasharray="4 2" marker-end="url(#arr-p4)"/>
+</svg>
+</div>
 
 ## 3. 核心神经网络算子的硬件编程
 
@@ -322,15 +439,42 @@ $$1 \le \text{data_banks} \le 31 \quad \text{且} \quad \text{data_banks} + \tex
 
 当高分辨率特征图或大通道卷积超出上述容量上限时，驱动程序需实施沿输出通道维度与输出行维度的二维分块（2D Tiling）。基于第 2 节定义的原子内存布局，该分块过程可完全避免临时缓冲区的内存拷贝，其调度流程如下图所示。
 
-```mermaid
-flowchart TD
-    Start["完整 Conv2D<br/>(H, W, Cin -> Cout)"] --> SplitK["外层：按 16 对齐切分输出通道 Cout<br/>直到单片 weight_banks <= BANKS / 2"]
-    SplitK --> OffsetK["权重/Bias/输出指针直接偏移<br/>weights += (k0/16) * group_weights<br/>bias += (k0/16) * 128<br/>dst += (k0/16) * out_surf"]
-    OffsetK --> SplitH["内层：贪心切分输出行 Stripe (row .. row + rows)"]
-    SplitH --> CalcIn["反算输入有效行 [top, bottom]<br/>以及本条带独立的 pad_top / pad_bottom"]
-    CalcIn --> KeepSurf["保留原始完整张量的 src_surface / dst_surface<br/>仅偏移 src += top * in_line, dst += row * out_line"]
-    KeepSurf --> CmdList["编码追加到同一个 Command List<br/>一次启动、一次中断完成整层"]
-```
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 880 184" width="880" height="184" style="width: 100%; max-width: 880px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <defs>
+    <marker id="arr-p5" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--endspace-text-secondary, #4b5563)"/>
+    </marker>
+  </defs>
+  <rect x="12" y="42" width="128" height="96" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3"/>
+  <text x="76" y="78" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">完整 Conv2D</text>
+  <text x="76" y="98" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">(H, W, Cin → Cout)</text>
+  <text x="76" y="116" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">超出 32-Bank CBUF</text>
+  <rect x="166" y="18" width="186" height="144" rx="8" fill="rgba(139,92,246,0.06)" stroke="#8b5cf6" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="259" y="38" text-anchor="middle" font-size="11.5" font-weight="600" fill="#8b5cf6">外层：输出通道分片 (K)</text>
+  <rect x="178" y="48" width="162" height="44" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6" stroke-width="1.1"/>
+  <text x="259" y="67" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">按 16 对齐切分 Cout</text>
+  <text x="259" y="83" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">weight_banks ≤ BANKS/2</text>
+  <rect x="178" y="102" width="162" height="48" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6" stroke-width="1.1"/>
+  <text x="259" y="120" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)" font-family="'JetBrains Mono', monospace">weights += (k0/16)*grp</text>
+  <text x="259" y="137" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)" font-family="'JetBrains Mono', monospace">dst += (k0/16)*out_surf</text>
+  <rect x="378" y="18" width="290" height="144" rx="8" fill="rgba(59,130,246,0.06)" stroke="#3b82f6" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="523" y="38" text-anchor="middle" font-size="11.5" font-weight="600" fill="#3b82f6">内层：输出行条带切分 (Stripe)</text>
+  <rect x="390" y="48" width="266" height="44" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.1"/>
+  <text x="523" y="67" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">贪心取最大输出行数 rows，反算输入 [top, bottom]</text>
+  <text x="523" y="83" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">独立计算每段条带的 pad_top / pad_bottom</text>
+  <rect x="390" y="102" width="266" height="48" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.1"/>
+  <text x="523" y="121" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">零拷贝秘诀：保持母张量 surface_stride</text>
+  <text x="523" y="138" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)" font-family="'JetBrains Mono', monospace">src += top*in_line, dst += row*out_line</text>
+  <rect x="696" y="42" width="172" height="96" rx="8" fill="rgba(16,185,129,0.12)" stroke="#10b981" stroke-width="1.4"/>
+  <text x="782" y="76" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Command List 合并</text>
+  <text x="782" y="96" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">全部子任务编码至同一列表</text>
+  <text x="782" y="114" text-anchor="middle" font-size="10" fill="#10b981" font-weight="600">一次启动 · 一次中断</text>
+  <line x1="140" y1="90" x2="164" y2="90" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p5)"/>
+  <line x1="352" y1="90" x2="376" y2="90" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p5)"/>
+  <line x1="668" y1="90" x2="694" y2="90" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p5)"/>
+</svg>
+</div>
 
 具体而言，外层循环将输出通道数 `k_piece` 逐次折半并向上按 16 对齐，直至单片权重占用的 Bank 数不超过总容量的一半（即 $\le 16$），以保证数据缓存空间充足；由于权重、Bias 与输出特征均以 16 输出通道为基本分组单位，通道切片仅涉及基地址线性偏移。内层循环从当前输出行 `row` 出发，贪心求解满足 CBUF 约束的最大连续输出行数 `rows`，并据此反算所需的输入有效行区间：
 
@@ -410,24 +554,41 @@ $$\text{line_entries} = \left\lfloor \frac{G}{2} \right\rfloor \cdot W + (G \bmo
 
 因此，工程上应当将一维维度 $M$ 折叠（Reshape）为“窄宽度、多高度”的二维网格 $(H, W)$，如下图所示。
 
-```mermaid
-flowchart LR
-    subgraph MAT["逻辑矩阵 A (M × K)"]
-        R0["Row 0 .. W-1"]
-        R1["Row W .. 2W-1"]
-        R2["..."]
-        R3["Row (H-1)W .. M-1 + 尾部补零"]
-    end
-
-    subgraph CUBE["NVDLA Feature Cube (H × W × K)"]
-        S0["Stripe 0: y = 0 .. rows-1<br/>每行仅占少量 CBUF Entry"]
-        S1["Stripe 1: y = rows .. 2*rows-1"]
-        S2["Stripe k: ..."]
-    end
-
-    MAT -->|"选择偶数小宽度 W (如 16/32)<br/>H = ceil(M / W)"| CUBE
-    CUBE -->|"直接复用卷积 2D Tiling"| HW["CBUF 零拷贝流式分片执行"]
-```
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 880 198" width="880" height="198" style="width: 100%; max-width: 880px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <defs>
+    <marker id="arr-p6" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--endspace-text-secondary, #4b5563)"/>
+    </marker>
+  </defs>
+  <rect x="14" y="14" width="218" height="170" rx="8" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
+  <text x="123" y="34" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">逻辑左矩阵 A (M × K)</text>
+  <rect x="28" y="46" width="190" height="28" rx="4" fill="rgba(59,130,246,0.12)" stroke="#3b82f6" stroke-width="1"/>
+  <text x="123" y="64" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">Row 0 .. W-1</text>
+  <rect x="28" y="80" width="190" height="28" rx="4" fill="rgba(59,130,246,0.12)" stroke="#3b82f6" stroke-width="1"/>
+  <text x="123" y="98" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">Row W .. 2W-1</text>
+  <text x="123" y="128" text-anchor="middle" font-size="13" fill="var(--endspace-text-secondary, #4b5563)">⋮</text>
+  <rect x="28" y="140" width="190" height="30" rx="4" fill="rgba(245,158,11,0.12)" stroke="#d97706" stroke-width="1"/>
+  <text x="123" y="159" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">Row (H-1)W .. M-1 + 补零</text>
+  <rect x="334" y="14" width="270" height="170" rx="8" fill="rgba(59,130,246,0.06)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="469" y="34" text-anchor="middle" font-size="12" font-weight="600" fill="#3b82f6">折叠 Feature Cube (H × W × K)</text>
+  <rect x="348" y="48" width="242" height="36" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.1"/>
+  <text x="469" y="70" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">Stripe 0: y = 0 .. rows-1 (≤ 1 Bank/行)</text>
+  <rect x="348" y="92" width="242" height="36" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.1"/>
+  <text x="469" y="114" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">Stripe 1: y = rows .. 2·rows-1</text>
+  <rect x="348" y="136" width="242" height="34" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.1" stroke-dasharray="4 2"/>
+  <text x="469" y="157" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">Stripe k: 剩余行直至 H-1</text>
+  <rect x="698" y="44" width="168" height="110" rx="8" fill="rgba(16,185,129,0.12)" stroke="#10b981" stroke-width="1.4"/>
+  <text x="782" y="84" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">NVDLA 2D Tiling</text>
+  <text x="782" y="104" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-secondary, #4b5563)">直接复用行条带切分</text>
+  <text x="782" y="124" text-anchor="middle" font-size="10" font-weight="600" fill="#10b981">零拷贝流式执行</text>
+  <line x1="232" y1="99" x2="332" y2="99" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p6)"/>
+  <text x="282" y="88" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">偶数小宽度 W</text>
+  <text x="282" y="114" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)" font-family="'JetBrains Mono', monospace">H = ceil(M/W)</text>
+  <line x1="604" y1="99" x2="696" y2="99" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-p6)"/>
+  <text x="650" y="89" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">按 Stripe 喂入</text>
+</svg>
+</div>
 
 具体折叠参数的选择遵循以下准则：
 

@@ -11,32 +11,69 @@ mathjax: true
 
 将标准 ONNX 模型部署至嵌入式 NVDLA 硬件不能依赖运行期即时编译，而需拆分为**主机侧离线编译（Offline Compilation）**与**设备侧在线执行（Online Runtime）**两大阶段。离线阶段完成全部图变换、量化校准、张量重排与静态地址分配，输出可直接加载的扁平化二进制模型；在线阶段仅负责图像预处理、命令列表下发、异构算子调度与轻量级检测头解码。完整数据流如下图所示。
 
-```mermaid
-flowchart TB
-    subgraph HOST["主机侧离线编译期 (Offline Compiler)"]
-        direction TB
-        ONNX["YOLOv26 ONNX 浮点计算图"] --> SIMP["静态形状推导与常量折叠"]
-        SIMP --> FUSE["图重写与算子融合<br/>Conv+BN 折叠 / Conv+SiLU / Conv+Add"]
-        FUSE --> PTQ["PTQ 校准与对称 INT8 量化<br/>Per-Channel 权重 + 256 项 SiLU LUT"]
-        PTQ --> PACK["硬件布局重排<br/>Weight Cube / Bias-Mul / LUT"]
-        PACK --> ARENA["活跃区间分析与静态 Tensor Arena 规划"]
-        ARENA --> BIN["扁平化模型二进制<br/>Header + Tensors + Ops + Blobs"]
-    end
-
-    subgraph DEV["设备侧在线执行期 (Embedded Runtime)"]
-        direction TB
-        IMG["输入 RGB 图像"] --> PRE["Letterbox 缩放 + INT8 量化<br/>写入 [1][H][W][16] + D-Cache Clean"]
-        PRE --> SCHED["异构图执行器 (Graph Runner)"]
-        SCHED -->|"Conv / Conv+SiLU / Conv+EW / MaxPool"| NPU["NVDLA 硬件管线<br/>CBUF 2D Tiling + Command List + IRQ"]
-        SCHED -->|"C2PSA Attn / DWConv / Concat / Resize2x"| CPU["CPU 同布局原地回退<br/>直接操作 [C/16][H][W][16]"]
-        NPU --> ARENAMEM[(连续 Tensor Arena DRAM)]
-        CPU --> ARENAMEM
-        ARENAMEM --> DEC["无 NMS / Top-K 端到端检测头解码<br/>D-Cache Invalidate + 反量化"]
-        DEC --> BOX["最终检测框与类别输出"]
-    end
-
-    BIN -->|"静态加载 / 内存映射"| SCHED
-```
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 900 410" width="900" height="410" style="width: 100%; max-width: 900px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <defs>
+    <marker id="arr-y1" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--endspace-text-secondary, #4b5563)"/>
+    </marker>
+    <marker id="arr-y1-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#3b82f6"/>
+    </marker>
+  </defs>
+  <rect x="14" y="14" width="402" height="382" rx="8" fill="rgba(139,92,246,0.05)" stroke="#8b5cf6" stroke-width="1.3" stroke-dasharray="5 3"/>
+  <text x="215" y="36" text-anchor="middle" font-size="12.5" font-weight="600" fill="#8b5cf6">主机侧离线编译期 (Offline Compiler)</text>
+  <rect x="34" y="50" width="362" height="40" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6" stroke-width="1.2"/>
+  <text x="215" y="74" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">1. YOLOv26 ONNX 浮点图解析与形状推导</text>
+  <rect x="34" y="106" width="362" height="44" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6" stroke-width="1.2"/>
+  <text x="215" y="125" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">2. 图重写与硬件级融合</text>
+  <text x="215" y="141" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">Conv+BN 折叠 · Conv+SiLU(LUT) · Conv+Add(EW)</text>
+  <rect x="34" y="166" width="362" height="44" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6" stroke-width="1.2"/>
+  <text x="215" y="185" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">3. PTQ 校准与对称 INT8 定点化</text>
+  <text x="215" y="201" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">Per-Channel 权重 · {bias, mul, shift} · 256 项 SiLU LUT</text>
+  <rect x="34" y="226" width="362" height="44" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6" stroke-width="1.2"/>
+  <text x="215" y="245" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">4. 硬件原子布局重排</text>
+  <text x="215" y="261" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">Weight Cube (16×32) · 128 B Bias Block · LUT 表</text>
+  <rect x="34" y="286" width="362" height="40" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6" stroke-width="1.2"/>
+  <text x="215" y="310" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">5. 活跃区间分析与静态 Tensor Arena 复用规划</text>
+  <rect x="34" y="342" width="362" height="40" rx="6" fill="rgba(139,92,246,0.14)" stroke="#8b5cf6" stroke-width="1.4"/>
+  <text x="215" y="366" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">6. 扁平化模型二进制 (Header + Tensors + Ops + Blobs)</text>
+  <line x1="215" y1="90" x2="215" y2="104" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-y1)"/>
+  <line x1="215" y1="150" x2="215" y2="164" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-y1)"/>
+  <line x1="215" y1="210" x2="215" y2="224" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-y1)"/>
+  <line x1="215" y1="270" x2="215" y2="284" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-y1)"/>
+  <line x1="215" y1="326" x2="215" y2="340" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-y1)"/>
+  <rect x="462" y="14" width="424" height="382" rx="8" fill="rgba(59,130,246,0.05)" stroke="#3b82f6" stroke-width="1.3" stroke-dasharray="5 3"/>
+  <text x="674" y="36" text-anchor="middle" font-size="12.5" font-weight="600" fill="#3b82f6">设备侧在线执行期 (Embedded Runtime)</text>
+  <rect x="482" y="50" width="384" height="44" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="674" y="69" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">输入 RGB 预处理与打包</text>
+  <text x="674" y="85" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">Letterbox + INT8 量化 → [1][H][W][16] + D-Cache Clean</text>
+  <rect x="482" y="110" width="384" height="40" rx="6" fill="rgba(59,130,246,0.12)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="674" y="134" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">异构图执行器 (Graph Runner)</text>
+  <rect x="482" y="172" width="184" height="62" rx="6" fill="rgba(16,185,129,0.10)" stroke="#10b981" stroke-width="1.3"/>
+  <text x="574" y="194" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">NVDLA 硬件管线</text>
+  <text x="574" y="210" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Conv / Conv+SiLU / Pool</text>
+  <text x="574" y="224" text-anchor="middle" font-size="9.5" fill="#10b981">2D Tiling + CmdList + IRQ</text>
+  <rect x="682" y="172" width="184" height="62" rx="6" fill="rgba(245,158,11,0.10)" stroke="#d97706" stroke-width="1.3"/>
+  <text x="774" y="194" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">CPU 同布局回退</text>
+  <text x="774" y="210" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">C2PSA Attn / DWConv / Concat</text>
+  <text x="774" y="224" text-anchor="middle" font-size="9.5" fill="#d97706">原地读写 NC16HW16</text>
+  <rect x="482" y="254" width="384" height="38" rx="6" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3"/>
+  <text x="674" y="277" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">连续 Tensor Arena DRAM (64 B Cache Line 对齐)</text>
+  <rect x="482" y="310" width="384" height="72" rx="6" fill="rgba(16,185,129,0.12)" stroke="#10b981" stroke-width="1.4"/>
+  <text x="674" y="334" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">YOLOv26 无 NMS / 去 DFL 端到端解码</text>
+  <text x="674" y="352" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">D-Cache Invalidate → 反量化 → Logit 剪枝 + Top-K 筛选</text>
+  <text x="674" y="369" text-anchor="middle" font-size="10" font-weight="600" fill="#10b981">直接输出最终检测框与类别</text>
+  <line x1="674" y1="94" x2="674" y2="108" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-y1)"/>
+  <line x1="574" y1="150" x2="574" y2="170" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-y1)"/>
+  <line x1="774" y1="150" x2="774" y2="170" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-y1)"/>
+  <line x1="574" y1="234" x2="574" y2="252" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-y1)"/>
+  <line x1="774" y1="234" x2="774" y2="252" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-y1)"/>
+  <line x1="674" y1="292" x2="674" y2="308" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-y1)"/>
+  <path d="M 396 362 L 438 362 L 438 130 L 480 130" fill="none" stroke="#3b82f6" stroke-width="1.8" marker-end="url(#arr-y1-b)"/>
+  <text x="438" y="246" text-anchor="middle" font-size="10" font-weight="600" fill="#3b82f6" transform="rotate(-90 438 246)">静态加载 / 零拷贝映射</text>
+</svg>
+</div>
 
 ## 2. YOLOv26 计算图结构与 NVDLA 硬件映射边界
 
@@ -129,30 +166,54 @@ $$\text{LUT}[i] = \text{round}\!\left(\frac{s_x}{s_y} \cdot \sigma\big((i - 127)
 
 YOLOv26 包含数十个中间特征张量，若为每个张量单独分配内存，嵌入式片上或板载 DRAM 将迅速耗尽。由于推理图拓扑与各张量尺寸在编译期完全静态已知，编译器在拓扑排序后执行**活跃区间分析（Liveness Analysis）**：记录每个张量 $t_i$ 的产生算子编号 `birth[i]` 与最后一次作为输入的消费算子编号 `death[i]`，并通过区间内存分配算法（如按体积降序的首次适应复用）将全部活跃区间互不重叠的张量映射到同一块连续的 **Tensor Arena** 缓冲中，且每个张量偏移均按处理器缓存行（如 64 字节）对齐。
 
-```mermaid
-flowchart LR
-    subgraph LIFE["张量活跃区间 (按拓扑算子序号)"]
-        direction TB
-        T0["T0 (Input): op 0 .. 1"]
-        T1["T1 (Conv0): op 0 .. 2"]
-        T2["T2 (C3k2_a): op 1 .. 4"]
-        T3["T3 (C3k2_b): op 2 .. 5"]
-        T4["T4 (Skip): op 4 .. 12"]
-    end
-
-    subgraph ARENA["静态 Tensor Arena (64B Cache Line 对齐)"]
-        direction TB
-        S0["Slot A (offset 0x00000): T0 -> 释放后复用给 T3"]
-        S1["Slot B (offset 0x18000): T1 -> 释放后复用给 T4"]
-        S2["Slot C (offset 0x30000): T2 (与 T1/T3 并行活跃)"]
-    end
-
-    T0 --> S0
-    T3 --> S0
-    T1 --> S1
-    T4 --> S1
-    T2 --> S2
-```
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 880 284" width="880" height="284" style="width: 100%; max-width: 880px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <rect x="14" y="12" width="852" height="148" rx="8" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
+  <text x="28" y="33" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">张量生命周期活跃区间 (按拓扑算子序号 op 0 .. 12)</text>
+  <g stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1" stroke-dasharray="3 3">
+    <line x1="140" y1="42" x2="140" y2="144"/>
+    <line x1="255" y1="42" x2="255" y2="144"/>
+    <line x1="370" y1="42" x2="370" y2="144"/>
+    <line x1="485" y1="42" x2="485" y2="144"/>
+    <line x1="600" y1="42" x2="600" y2="144"/>
+    <line x1="715" y1="42" x2="715" y2="144"/>
+    <line x1="830" y1="42" x2="830" y2="144"/>
+  </g>
+  <g font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)" font-family="'JetBrains Mono', monospace" text-anchor="middle">
+    <text x="140" y="155">op 0</text>
+    <text x="255" y="155">op 2</text>
+    <text x="370" y="155">op 4</text>
+    <text x="485" y="155">op 6</text>
+    <text x="600" y="155">op 8</text>
+    <text x="715" y="155">op 10</text>
+    <text x="830" y="155">op 12</text>
+  </g>
+<text x="28" y="61" font-size="10.5" font-weight="600" fill="#3b82f6">Slot A (复用)</text>
+<rect x="140" y="46" width="60" height="22" rx="4" fill="rgba(59,130,246,0.18)" stroke="#3b82f6" stroke-width="1.2"/>
+<text x="170" y="61" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">T0 (In)</text>
+<rect x="255" y="46" width="172" height="22" rx="4" fill="rgba(59,130,246,0.28)" stroke="#3b82f6" stroke-width="1.2"/>
+<text x="341" y="61" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">T3 (C3k2_b · 复用 Slot A)</text>
+<text x="28" y="95" font-size="10.5" font-weight="600" fill="#10b981">Slot B (复用)</text>
+<rect x="140" y="80" width="115" height="22" rx="4" fill="rgba(16,185,129,0.18)" stroke="#10b981" stroke-width="1.2"/>
+<text x="197" y="95" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">T1 (Conv0)</text>
+<rect x="370" y="80" width="460" height="22" rx="4" fill="rgba(16,185,129,0.28)" stroke="#10b981" stroke-width="1.2"/>
+<text x="600" y="95" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">T4 (FPN Skip 分支 · 复用 Slot B)</text>
+<text x="28" y="129" font-size="10.5" font-weight="600" fill="#d97706">Slot C (独立)</text>
+<rect x="198" y="114" width="172" height="22" rx="4" fill="rgba(245,158,11,0.20)" stroke="#d97706" stroke-width="1.2"/>
+<text x="284" y="129" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">T2 (C3k2_a · 与 T1/T3 重叠)</text>
+  <rect x="14" y="176" width="852" height="96" rx="8" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
+  <text x="28" y="198" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">静态 Tensor Arena 物理内存映射 (64 B Cache Line 对齐)</text>
+  <rect x="28" y="210" width="268" height="48" rx="5" fill="rgba(59,130,246,0.14)" stroke="#3b82f6" stroke-width="1.3"/>
+  <text x="162" y="231" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Slot A: T0 → 释放后复用给 T3</text>
+  <text x="162" y="248" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)" font-family="'JetBrains Mono', monospace">offset 0x00000</text>
+  <rect x="306" y="210" width="268" height="48" rx="5" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="1.3"/>
+  <text x="440" y="231" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Slot B: T1 → 释放后复用给 T4</text>
+  <text x="440" y="248" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)" font-family="'JetBrains Mono', monospace">offset 0x18000</text>
+  <rect x="584" y="210" width="268" height="48" rx="5" fill="rgba(245,158,11,0.14)" stroke="#d97706" stroke-width="1.3"/>
+  <text x="718" y="231" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Slot C: T2 (并行活跃张量)</text>
+  <text x="718" y="248" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)" font-family="'JetBrains Mono', monospace">offset 0x30000</text>
+</svg>
+</div>
 
 需要特别注意的是，对于启用 `Conv + SiLU` 融合的算子对，中间张量从未写入 DRAM，因此可直接从 Arena 分配列表中剔除，进一步压低峰值内存需求。
 
@@ -209,32 +270,61 @@ void preprocess_rgb_to_nvdla(int8_t *dst, const uint8_t *rgb,
 
 硬件与 CPU 协同执行单帧推理的时序如下图所示。
 
-```mermaid
-sequenceDiagram
-    participant App as 应用程序
-    participant Runner as 异构图执行器
-    participant Driver as NVDLA 驱动 (Tiling / CmdList)
-    participant HW as NVDLA 硬件引擎
-    participant CPU as CPU 回退内核
-
-    App->>Runner: preprocess_rgb_to_nvdla + D-Cache Clean
-    loop 遍历 Op Table (0 .. N-1)
-        alt Conv / Conv+SiLU / Conv+EW / MaxPool
-            Runner->>Driver: 下发算子描述符
-            Driver->>Driver: CBUF 2D Tiling + 编码 64-bit Command List
-            Driver->>Driver: Clean 输入/命令列表/输出区 + irq_arm
-            Driver->>HW: 写 GLB_CMD_LIST_START
-            HW-->>Driver: 全部 Tile 执行完毕，触发 CMD_LIST_DONE 中断
-            Driver->>Driver: D-Cache Invalidate 输出区间
-            Driver-->>Runner: 返回 0
-        else C2PSA Attn / DWConv / Concat / Resize2x
-            Runner->>CPU: 在同一 NC16HW16 Arena 上原地计算
-            CPU-->>Runner: 返回 0
-        end
-    end
-    Runner-->>App: 网络推理完成
-    App->>App: D-Cache Invalidate 检测头输出 + 无 NMS Top-K 解码
-```
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 900 404" width="900" height="404" style="width: 100%; max-width: 900px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <defs>
+    <marker id="arr-y3" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--endspace-text-secondary, #4b5563)"/>
+    </marker>
+    <marker id="arr-y3-g" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#10b981"/>
+    </marker>
+  </defs>
+  <rect x="20" y="14" width="126" height="34" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.2"/>
+  <text x="83" y="35" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">应用程序</text>
+  <rect x="196" y="14" width="144" height="34" rx="6" fill="rgba(59,130,246,0.10)" stroke="#3b82f6" stroke-width="1.2"/>
+  <text x="268" y="35" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">异构图执行器</text>
+  <rect x="386" y="14" width="146" height="34" rx="6" fill="rgba(16,185,129,0.10)" stroke="#10b981" stroke-width="1.2"/>
+  <text x="459" y="35" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">NVDLA 驱动</text>
+  <rect x="578" y="14" width="136" height="34" rx="6" fill="rgba(16,185,129,0.16)" stroke="#10b981" stroke-width="1.3"/>
+  <text x="646" y="35" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">NVDLA 硬件</text>
+  <rect x="754" y="14" width="128" height="34" rx="6" fill="rgba(245,158,11,0.12)" stroke="#d97706" stroke-width="1.2"/>
+  <text x="818" y="35" text-anchor="middle" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">CPU 回退内核</text>
+  <g stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.3" stroke-dasharray="4 4">
+    <line x1="83" y1="48" x2="83" y2="390"/>
+    <line x1="268" y1="48" x2="268" y2="390"/>
+    <line x1="459" y1="48" x2="459" y2="390"/>
+    <line x1="646" y1="48" x2="646" y2="390"/>
+    <line x1="818" y1="48" x2="818" y2="390"/>
+  </g>
+  <line x1="83" y1="76" x2="266" y2="76" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-y3)"/>
+  <text x="175" y="69" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">preprocess_rgb + D-Cache Clean</text>
+  <rect x="180" y="94" width="704" height="238" rx="6" fill="none" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.1" stroke-dasharray="6 3"/>
+  <rect x="180" y="94" width="186" height="20" rx="4" fill="var(--endspace-bg-secondary, #f8fafc)" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1"/>
+  <text x="273" y="108" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">loop 遍历 Op Table (0 .. N-1)</text>
+  <rect x="192" y="122" width="516" height="134" rx="5" fill="rgba(16,185,129,0.05)" stroke="#10b981" stroke-width="1"/>
+  <text x="202" y="137" font-size="10" font-weight="600" fill="#10b981">[NPU 路径] Conv / Conv+SiLU / Conv+EW / MaxPool</text>
+  <line x1="268" y1="154" x2="457" y2="154" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-y3)"/>
+  <text x="362" y="148" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">下发算子描述符</text>
+  <rect x="448" y="162" width="22" height="24" rx="3" fill="rgba(16,185,129,0.22)" stroke="#10b981" stroke-width="1"/>
+  <text x="478" y="178" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">2D Tiling + 64-bit CmdList + Clean + irq_arm</text>
+  <line x1="459" y1="198" x2="644" y2="198" stroke="#10b981" stroke-width="1.5" marker-end="url(#arr-y3-g)"/>
+  <text x="552" y="192" text-anchor="middle" font-size="10" font-weight="600" fill="#10b981">写 GLB_CMD_LIST_START</text>
+  <line x1="646" y1="222" x2="461" y2="222" stroke="#10b981" stroke-width="1.5" stroke-dasharray="4 2" marker-end="url(#arr-y3-g)"/>
+  <text x="552" y="216" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">CMD_LIST_DONE 中断唤醒</text>
+  <line x1="459" y1="244" x2="270" y2="244" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" stroke-dasharray="4 2" marker-end="url(#arr-y3)"/>
+  <text x="362" y="238" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Invalidate 输出区 · 返回 0</text>
+  <rect x="192" y="264" width="680" height="58" rx="5" fill="rgba(245,158,11,0.06)" stroke="#d97706" stroke-width="1"/>
+  <text x="202" y="279" font-size="10" font-weight="600" fill="#d97706">[CPU 回退路径] C2PSA Attn / DWConv / Concat / Resize2x</text>
+  <line x1="268" y1="296" x2="816" y2="296" stroke="#d97706" stroke-width="1.3" marker-end="url(#arr-y3)"/>
+  <text x="542" y="290" text-anchor="middle" font-size="10" fill="var(--endspace-text-primary, #1f2937)">在同一 NC16HW16 Tensor Arena 上原地定点计算</text>
+  <line x1="818" y1="312" x2="270" y2="312" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.2" stroke-dasharray="4 2" marker-end="url(#arr-y3)"/>
+  <line x1="268" y1="352" x2="85" y2="352" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" stroke-dasharray="4 2" marker-end="url(#arr-y3)"/>
+  <text x="175" y="346" text-anchor="middle" font-size="10.5" fill="var(--endspace-text-primary, #1f2937)">整网推理完成</text>
+  <rect x="20" y="362" width="320" height="28" rx="5" fill="rgba(16,185,129,0.12)" stroke="#10b981" stroke-width="1.2"/>
+  <text x="180" y="380" text-anchor="middle" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Invalidate 输出头 → 反量化 → 无 NMS Top-K 解码</text>
+</svg>
+</div>
 
 ### 6.3 YOLOv26 无 NMS 端到端检测头解码
 
