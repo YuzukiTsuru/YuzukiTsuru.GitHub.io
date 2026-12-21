@@ -160,6 +160,27 @@
       height: auto;
     }
   }
+
+  .d2-diagram {
+    margin: 1.5rem 0;
+    overflow-x: auto;
+    text-align: center;
+    border: 1px solid var(--endspace-border-base);
+    border-radius: 4px;
+    padding: 0.5rem;
+    background: #fff;
+
+    svg {
+      display: block;
+      margin: 0 auto;
+      max-width: 100%;
+      height: auto;
+    }
+  }
+}
+
+.dark #notion-article .d2-diagram {
+  background: #1e1e2e;
 }
 
 #notion-article pre.mermaid svg {

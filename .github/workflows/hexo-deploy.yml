@@ -15,6 +15,9 @@ jobs:
       with:
         node-version: lts/*
 
+    - name: Install D2
+      run: curl -fsSL https://d2lang.com/install.sh | sh -s --
+
     - run: npm install
 
     - run: npm run build

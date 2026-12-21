@@ -30,17 +30,28 @@ The ROM window relies on the latter two properties: 16 MiB of contiguous virtual
 
 Translation operates at page granularity. In Sv32, each page is 4 KiB. A 32-bit virtual address splits into a 20-bit virtual page number (VPN) and a 12-bit page offset that passes through translation unchanged.
 
-```mermaid
-flowchart LR
-    VA["32-bit Virtual Address"] --> VPN1["VPN[1], bits 31..22, 10 bits"]
-    VA --> VPN0["VPN[0], bits 21..12, 10 bits"]
-    VA --> OFF["Page Offset, bits 11..0, 12 bits"]
-    VPN1 --> L1["Index Root Table by VPN1"]
-    VPN0 --> L2["Index L2 Table by VPN0"]
-    OFF --> PA
-    L1 --> L2
-    L2 --> PPN["Physical Page Number (PPN)"]
-    PPN --> PA["Physical Address = PPN concatenated with Offset"]
+```d2
+direction: right
+
+va: "32-bit Virtual Address (VA)"
+vpn1: "VPN[1]\nbits 31..22 (10 bits)"
+vpn0: "VPN[0]\nbits 21..12 (10 bits)"
+off: "Page Offset\nbits 11..0 (12 bits)"
+
+l1: "Index Root Table\nby VPN[1]"
+l2: "Index L2 Table\nby VPN[0]"
+ppn: "Physical Page Number\n(PPN)"
+pa: "Physical Address (PA)\nPPN || Page Offset"
+
+va -> vpn1
+va -> vpn0
+va -> off
+vpn1 -> l1
+l1 -> l2
+vpn0 -> l2
+l2 -> ppn
+ppn -> pa
+off -> pa
 ```
 
 ## Sv32: Two-Level Page Tables
@@ -52,14 +63,22 @@ Sv32 is RISC-V's 32-bit paging scheme using two levels:
 
 One L2 table covers 1024 pages, or 4 MiB of virtual space. A root entry can also act directly as a leaf, mapping a 4 MiB megapage without a second-level lookup. Megapages are used for peripherals and the kernel image.
 
-```mermaid
-flowchart TD
-    S["satp register, holds PPN of root table"] --> R["Root Page Table, 1024 entries"]
-    R -->|"Pointer entry: points to L2 table"| T["L2 Page Table, 1024 entries"]
-    R -->|"Leaf entry: 4 MiB megapage"| P4["Direct Physical Address"]
-    T -->|"Leaf entry: 4 KiB page"| P1["Obtain PPN"]
-    T -->|"V = 0: Invalid"| F["Page Fault"]
-    R -->|"V = 0: Invalid"| F
+```d2
+direction: down
+
+satp: "satp Register\nholds PPN of root table"
+root: "Root Page Table (L1)\n1024 entries"
+l2: "L2 Page Table (L2)\n1024 entries"
+p4: "Direct Physical Address\n(4 MiB megapage)"
+p1: "Obtain PPN\n(4 KiB page)"
+fault: "Page Fault"
+
+satp -> root
+root -> l2: "Pointer entry: L2 table"
+root -> p4: "Leaf entry: 4 MiB megapage"
+root -> fault: "V = 0: Invalid"
+l2 -> p1: "Leaf entry: 4 KiB page"
+l2 -> fault: "V = 0: Invalid"
 ```
 
 Each Page Table Entry (PTE) is 32 bits wide:
@@ -116,11 +135,15 @@ mGBA loads a ROM by opening a `VFile` and calling `map()` to obtain a pointer co
 
 Board memory is partitioned as follows:
 
-```mermaid
-pie showData title 16 MB PSRAM Allocation (Paged Configuration)
-    "Code, data, stacks, etc. (~4.1 MiB)" : 4208
-    "Static malloc arena (5 MiB)" : 5120
-    "Page frames: reserved for ROM pages and mappings (~6.8 MiB)" : 6992
+```d2
+psram: "16 MB PSRAM Allocation (Paged Configuration)" {
+  grid-rows: 1
+  grid-gap: 12
+
+  code: "Code, data, stacks, etc.\n4,208 KiB (~4.1 MiB)\n25.8%"
+  heap: "Static malloc arena\n5,120 KiB (5.0 MiB)\n31.4%"
+  frames: "Page frame pool (ROM & mappings)\n6,992 KiB (~6.8 MiB)\n42.8%"
+}
 ```
 
 Values are in KiB, totaling 16320 KiB — matching the SRAM region known to Zephyr (the first 64 KiB from `0x40000000` is excluded from Zephyr's SRAM node).
@@ -152,43 +175,53 @@ The following hardware constraints shape the design:
 
 # Overall Architecture
 
-```mermaid
-flowchart TD
-    subgraph APP["Application Layer"]
-        G["mGBA Core, reads ROM pointer"]
-        V["VFile, map returns window pointer"]
-    end
-    subgraph WIN["ROM Window, 16 MiB Virtual Memory"]
-        W["4096 pages, PTEs initially invalid"]
-    end
-    subgraph ARCH["RISC-V Arch Layer (Added)"]
-        PT["Page tables: root + 9 L2 tables, static"]
-        FH["Fault handler: z_riscv_mm_page_fault"]
-        AD["Software A/D bit emulation"]
-    end
-    subgraph KERNEL["Zephyr Generic MM"]
-        DPF["do_page_fault"]
-        EV["Eviction: LRU"]
-        PFD["Page frame database"]
-    end
-    subgraph BS["Backing Store (Added)"]
-        BSF["backing_store_fs"]
-        BUF["4 KiB aligned 1:1 bounce buffer"]
-    end
-    FS["FatFS Filesystem"]
-    SD["SD Card Driver, DMA"]
+```d2
+direction: down
 
-    G --> V --> W
-    W -->|"Access invalid page"| FH
-    FH --> DPF
-    DPF --> EV
-    DPF --> PFD
-    DPF --> BSF
-    BSF --> FS --> SD
-    SD --> BUF
-    BUF --> BSF
-    DPF -->|"Update PTE"| PT
-    AD --> PT
+app: "Application Layer" {
+  g: "mGBA Core\nreads ROM pointer"
+  v: "VFile\nmap returns window pointer"
+  g -> v
+}
+
+win: "ROM Window (16 MiB Virtual Memory)" {
+  w: "4096 pages\nPTEs initially invalid"
+}
+
+arch: "RISC-V Arch Layer (Added)" {
+  pt: "Page tables: root + 9 L2 tables (static)"
+  fh: "Fault handler\nz_riscv_mm_page_fault"
+  ad: "Software A/D bit emulation"
+  ad -> pt
+}
+
+kernel: "Zephyr Generic MM" {
+  dpf: "do_page_fault"
+  ev: "Eviction: LRU"
+  pfd: "Page frame database"
+  dpf -> ev
+  dpf -> pfd
+}
+
+bs: "Backing Store (Added)" {
+  bsf: "backing_store_fs"
+  buf: "4 KiB aligned 1:1 bounce buffer"
+  buf -> bsf
+}
+
+storage: "Storage Stack" {
+  fs: "FatFS Filesystem"
+  sd: "SD Card Driver (DMA)"
+  fs -> sd
+}
+
+app.v -> win.w
+win.w -> arch.fh: "Access invalid page"
+arch.fh -> kernel.dpf
+kernel.dpf -> arch.pt: "Update PTE"
+kernel.dpf -> bs.bsf
+bs.bsf -> storage.fs
+storage.sd -> bs.buf
 ```
 
 Files added or modified:
@@ -240,18 +273,32 @@ Per the RISC-V specification:
 
 Thus, thread code runs with translation enabled, while trap entry/exit code and ISRs run with translation disabled, toggled automatically by hardware.
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    state "Thread Running<br/>MPRV=1, MPP=U<br/>Data accesses translated" as Thread
-    state "In Trap<br/>MPP=M<br/>Data accesses untranslated" as Trap
-    state "Page Fault Handling<br/>MPP cleared to U<br/>Data accesses translated" as Fault
-    [*] --> Thread: New thread mstatus includes MPRV
-    Thread --> Trap: Interrupt or exception, hardware sets MPP=M
-    Trap --> Thread: mret, hardware sets MPP=U
-    Trap --> Fault: Software clears MPP to write via scratch page
-    Fault --> Trap: Software restores MPP=M
-    Trap --> Thread: Context switch, z_riscv_switch clears MPP
+```d2
+direction: right
+
+start: "" {
+  shape: circle
+  width: 16
+  height: 16
+}
+
+thread: "Thread Running\nMPRV=1, MPP=U\nData accesses translated" {
+  style.border-radius: 12
+}
+
+trap: "In Trap\nMPP=M\nData accesses untranslated" {
+  style.border-radius: 12
+}
+
+fault: "Page Fault Handling\nMPP cleared to U\nData accesses translated" {
+  style.border-radius: 12
+}
+
+start -> thread: "New thread mstatus includes MPRV"
+thread -> trap: "Interrupt/exception: HW sets MPP=M"
+trap -> thread: "mret (HW sets MPP=U) / context switch clears MPP"
+trap -> fault: "SW clears MPP (write via scratch page)"
+fault -> trap: "SW restores MPP=M"
 ```
 
 Three design rules follow from this state machine:
@@ -327,15 +374,15 @@ All five behaviors matched expectations, forming the basis for the Zephyr design
 
 The 16 MB PSRAM begins at `0x40000000`. Zephyr's SRAM region starts at `0x40010000`; the initial 64 KiB lies outside the devicetree SRAM node, though it is physically identical RAM.
 
-```mermaid
-flowchart TB
-    subgraph PHYS["Physical Memory 0x40000000 .. 0x40ffffff (16 MB)"]
-        direction TB
-        A["0x40000000..0x4000ffff, first 64 KiB, outside Zephyr SRAM"]
-        B["0x40010000..0x4092c000, kernel image, ~9.1 MiB incl. 5 MiB static malloc arena, 1:1"]
-        C["0x4092c000..0x40ffffff, page frames, ~6.8 MiB managed by kernel"]
-    end
-    A --> B --> C
+```d2
+phys: "Physical Memory 0x40000000 .. 0x40ffffff (16 MB)" {
+  grid-columns: 1
+  grid-gap: 8
+
+  r0: "0x40000000 .. 0x4000ffff | First 64 KiB (outside Zephyr SRAM)"
+  r1: "0x40010000 .. 0x4092c000 | Kernel image (~9.1 MiB, incl. 5 MiB static malloc arena, 1:1)"
+  r2: "0x4092c000 .. 0x40ffffff | Page frame pool (~6.8 MiB, kernel-managed)"
+}
 ```
 
 The static `malloc` arena inside the image supplies DMA buffers for drivers and must remain 1:1. Using `CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1` (all remaining RAM) would consume the page frame pool, handing non-1:1 `k_mem_map` frames to DMA and corrupting transfers. Therefore, the `malloc` arena is fixed to 5 MiB when the MMU is enabled.
@@ -344,17 +391,17 @@ The static `malloc` arena inside the image supplies DMA buffers for drivers and 
 
 Zephyr's MMU abstraction defines a kernel virtual address space (`CONFIG_KERNEL_VM_BASE` and `CONFIG_KERNEL_VM_SIZE`), configured here as 32 MiB starting at `0x40010000` (`0x40010000 .. 0x4200ffff`). Extending beyond physical RAM (`0x40ffffff`) allows `k_mem_map` to carve out contiguous virtual windows backed by arbitrary physical frames.
 
-```mermaid
-flowchart TB
-    subgraph VA["Virtual Address Space (Kernel View)"]
-        direction TB
-        P0["0x01c00000 ..., peripherals in 4 MiB blocks, 1:1"]
-        P1["0x10000000 PLIC, 0x14000000 CLINT, 1:1"]
-        I["0x40010000..0x4092c000, program image, 1:1"]
-        F["0x4092c000..0x40ffffff, virtual range exists with invalid PTEs; physical frames kernel-managed"]
-        W["0x41000000..0x4200ffff, virtual-only space; k_mem_map windows allocated here"]
-    end
-    P0 --> P1 --> I --> F --> W
+```d2
+va: "Virtual Address Space (Kernel View)" {
+  grid-columns: 1
+  grid-gap: 8
+
+  p0: "0x01c00000 ... | Peripherals in 4 MiB megapages (1:1)"
+  p1: "0x10000000 PLIC, 0x14000000 CLINT (1:1)"
+  img: "0x40010000 .. 0x4092c000 | Program image (1:1)"
+  frames: "0x4092c000 .. 0x40ffffff | Virtual range with invalid PTEs (physical frames kernel-managed)"
+  win: "0x41000000 .. 0x4200ffff | Virtual-only space (k_mem_map windows allocated here)"
+}
 ```
 
 For instance, FireRed's ROM window is mapped at `0x4100e000` — an address with no corresponding physical RAM at that offset, backed dynamically by paged frames.
@@ -517,13 +564,32 @@ This stage can be verified independently before enabling demand paging: check th
 
 Under demand paging, each PTE transitions among three states:
 
-```mermaid
-stateDiagram-v2
-    [*] --> Unmapped: all zeros, V=0, RSW=0
-    Unmapped --> PagedOut: k_mem_map_unpaged registers window, RSW=1, PPN holds location
-    PagedOut --> Mapped: page fault loads frame, sets PPN, V=1, A=0, D=0
-    Mapped --> PagedOut: evicted, V=0, RSW=1, PPN holds location
-    Mapped --> Unmapped: k_mem_unmap
+```d2
+direction: right
+
+start: "" {
+  shape: circle
+  width: 16
+  height: 16
+}
+
+unmapped: "Unmapped\nall zeros (V=0, RSW=0)" {
+  style.border-radius: 12
+}
+
+paged_out: "PagedOut\nV=0, RSW=1\nPPN holds location" {
+  style.border-radius: 12
+}
+
+mapped: "Mapped\nV=1, A=0, D=0\nPPN holds frame" {
+  style.border-radius: 12
+}
+
+start -> unmapped
+unmapped -> paged_out: "k_mem_map_unpaged registers window"
+paged_out -> mapped: "page fault loads frame"
+mapped -> paged_out: "evicted (V=0, RSW=1)"
+mapped -> unmapped: "k_mem_unmap"
 ```
 
 - **Unmapped:** `V=0`, software bit = 0, PPN = 0. Accessing it triggers a fatal error.
@@ -585,17 +651,38 @@ Without `pte_sync`, modified mappings intermittently behave as if the old PTE we
 
 While PTEs map virtual pages to physical frames, Zephyr's generic layer tracks per-frame state in the page frame database:
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> Free: z_mem_manage_init
-    Free --> MappedEvictable: allocated on fault, data loaded, appended to LRU
-    MappedEvictable --> Free: k_mem_unmap
-    MappedEvictable --> MappedEvictable: evicted and immediately reused for another page
-    MappedEvictable --> Pinned: k_mem_pin, removed from LRU
-    Pinned --> MappedEvictable: k_mem_unpin
-    state "Copy exists in backing store (BACKED)" as Backed
-    MappedEvictable --> Backed: marked by backing store finalize
+```d2
+direction: right
+
+start: "" {
+  shape: circle
+  width: 16
+  height: 16
+}
+
+free: "Free" {
+  style.border-radius: 12
+}
+
+evictable: "MappedEvictable\n(in LRU queue)" {
+  style.border-radius: 12
+}
+
+pinned: "Pinned\n(removed from LRU)" {
+  style.border-radius: 12
+}
+
+backed: "Copy in backing store\n(BACKED)" {
+  style.border-radius: 12
+}
+
+start -> free: "z_mem_manage_init"
+free -> evictable: "allocated on fault, loaded, added to LRU"
+evictable -> free: "k_mem_unmap"
+evictable -> evictable: "evicted & immediately reused"
+evictable -> pinned: "k_mem_pin"
+pinned -> evictable: "k_mem_unpin"
+evictable -> backed: "marked by backing store finalize"
 ```
 
 The `BACKED` flag is central to the read-only file backing store: it indicates an identical copy already exists on disk, so an unmodified frame can be discarded immediately on eviction without writeback. Image frames are marked reserved/pinned and excluded from paging.
@@ -629,21 +716,33 @@ Load/store page faults (`mcause` 13 and 15) enter `z_riscv_fault` (`arch/riscv/c
 
 Returning `true` retries the faulting instruction; returning `false` proceeds to the fatal error handler. Logic of `z_riscv_mm_page_fault` (`arch/riscv/core/mmu.c`):
 
-```mermaid
-flowchart TD
-    S["z_riscv_mm_page_fault(addr, is_store)"] --> L["Lookup L2 PTE"]
-    L --> N{"pte == NULL? Outside kernel VM"}
-    N -->|"Yes"| FALSE["return false (real fault)"]
-    N -->|"No"| V{"V == 1?"}
-    V -->|"Yes, resident"| PERM{"Permission error? No R, store without W, or A/D already set"}
-    PERM -->|"Yes"| FALSE
-    PERM -->|"No, missing A or D"| SET["Set A (and D on store), pte_sync, sfence.vma"]
-    SET --> ACC["Notify LRU: k_mem_paging_eviction_accessed"]
-    ACC --> TRUE["return true, retry"]
-    V -->|"No"| PO{"PAGED_OUT == 1?"}
-    PO -->|"No"| FALSE
-    PO -->|"Yes"| PIN["page_in (see fault flow)"]
-    PIN --> TRUE
+```d2
+direction: down
+
+entry: "z_riscv_mm_page_fault\n(addr, is_store)"
+lookup: "Lookup L2 PTE"
+is_null: "pte == NULL?\n(outside kernel VM)" {shape: diamond}
+is_valid: "V == 1?" {shape: diamond}
+perm_err: "Permission error?\n(no R, store w/o W, or A/D set)" {shape: diamond}
+is_po: "PAGED_OUT == 1?" {shape: diamond}
+
+set_ad: "Set A (and D on store)\npte_sync + sfence.vma"
+acc: "Notify LRU\nk_mem_paging_eviction_accessed"
+page_in: "page_in\n(see fault flow)"
+ret_false: "return false (real fault)"
+ret_true: "return true (retry)"
+
+entry -> lookup -> is_null
+is_null -> ret_false: "Yes"
+is_null -> is_valid: "No"
+is_valid -> perm_err: "Yes (resident)"
+is_valid -> is_po: "No"
+perm_err -> ret_false: "Yes"
+perm_err -> set_ad: "No (missing A/D)"
+set_ad -> acc -> ret_true
+is_po -> ret_false: "No"
+is_po -> page_in: "Yes"
+page_in -> ret_true
 ```
 
 Implementation:
@@ -705,14 +804,23 @@ Rules:
 - **Select** (`k_mem_paging_eviction_select`): evicts the head frame (least recently used) and checks its `D` bit to determine whether it is dirty.
 - **Clear `A` on head advance**: whenever the head frame is removed (evicted or promoted to tail), the new head frame's `A` bit is cleared via `arch_page_info_get(..., clear_accessed=true)` inside `lru_pf_remove`. If the new head is still actively used, it immediately triggers an `A=0` fault and moves back to the tail rather than being evicted.
 
-```mermaid
-flowchart LR
-    subgraph Q["LRU Queue (head on left, evicted first)"]
-        direction LR
-        H["Frame 7, A=0"] --> M1["Frame 3, A=1"] --> M2["Frame 9, A=1"] --> T["Frame 1, A=1"]
-    end
-    X["Access page in Frame 3, faults on A=0"] -.->|"Set A, move to tail"| Q
-    Y["Need frame: take head 7"] -.->|"Evict, clear A on new head"| Q
+```d2
+direction: down
+
+q: "LRU Queue (head on left, evicted first)" {
+  direction: right
+  h: "Frame 7\nA=0 (head)"
+  m1: "Frame 3\nA=1"
+  m2: "Frame 9\nA=1"
+  t: "Frame 1\nA=1 (tail)"
+  h -> m1 -> m2 -> t
+}
+
+x: "Access page in Frame 3\nfaults on A=0"
+y: "Need free frame\ntake head Frame 7"
+
+x -> q: "Set A, move to tail" {style.stroke-dash: 4}
+y -> q: "Evict, clear A on new head" {style.stroke-dash: 4}
 ```
 
 Cold pages migrate toward the head while hot pages stay near the tail. Operations are O(1) and cause no extra faults once the working set stabilizes.
@@ -727,39 +835,37 @@ Passing this test validates all three PTE states, `A/D` handling, LRU eviction, 
 
 Trace of reading a byte from the ROM window when the target page is not in memory:
 
-```mermaid
-sequenceDiagram
-    participant T as Thread (mGBA), translation on
-    participant HW as CPU Hardware
-    participant X as z_riscv_fault & z_riscv_mm_page_fault
-    participant K as Zephyr MM do_page_fault
-    participant B as backing_store_fs
-    participant F as FatFS & SD Card
+```d2
+shape: sequence_diagram
 
-    T->>HW: lw reads address in window
-    HW->>HW: Walk page table, V=0, RSW=1
-    HW->>X: Trap mcause=13, mtval=addr, MPP=M, translation off
-    X->>X: leaf_pte finds entry, RSW=1 -> paged out
-    X->>X: page_in: clear MPP (translation on), re-enable IRQs if previously enabled
-    X->>K: k_mem_page_fault(addr)
-    K->>K: Acquire paging mutex
-    K->>K: arch_page_location_get returns file offset
-    K->>K: Get free frame, or evict one via LRU
-    K->>K: If evicting: arch_mem_page_out marks old PTE paged-out; arch_mem_scratch maps scratch page
-    K->>B: do_backing_store_page_in(offset)
-    B->>F: fs_seek (if needed), fs_read 4 KiB into 1:1 buffer
-    Note over B,F: Thread sleeps waiting on SD DMA; other threads continue running
-    F-->>B: Data ready in bounce buffer
-    B->>B: memcpy to scratch page (new physical frame)
-    B-->>K: Return
-    K->>K: arch_mem_page_in(addr, frame): V=1, A=0, D=0
-    K->>K: finalize sets BACKED, eviction_add appends to LRU tail
-    K-->>X: Return true
-    X->>X: Restore MPP=M
-    X-->>HW: Return; trap exit restores mstatus, mret
-    HW->>T: Re-execute lw
-    T->>HW: Now V=1, A=0 -> second fault sets A
-    HW->>T: Third execution of lw succeeds
+t: "Thread (mGBA)\ntranslation on"
+hw: "CPU Hardware"
+x: "z_riscv_fault &\nz_riscv_mm_page_fault"
+k: "Zephyr MM\ndo_page_fault"
+b: "backing_store_fs"
+f: "FatFS & SD Card"
+
+t -> hw: "lw reads address in window"
+hw -> hw: "Walk page table: V=0, RSW=1"
+hw -> x: "Trap mcause=13, mtval=addr, MPP=M (translation off)"
+x -> x: "leaf_pte finds entry, RSW=1 (paged out)"
+x -> x: "page_in: clear MPP (translation on), re-enable IRQs if enabled"
+x -> k: "k_mem_page_fault(addr)"
+k -> k: "Acquire paging mutex; arch_page_location_get returns file offset"
+k -> k: "Get free frame or LRU evict; arch_mem_page_out + scratch map"
+k -> b: "do_backing_store_page_in(offset)"
+b -> f: "fs_seek (if needed) + fs_read 4 KiB into 1:1 buffer"
+b."Thread sleeps waiting on SD DMA; other threads continue running"
+f -> b: "Data ready in bounce buffer" {style.stroke-dash: 3}
+b -> b: "memcpy to scratch page (new physical frame)"
+b -> k: "Return" {style.stroke-dash: 3}
+k -> k: "arch_mem_page_in: V=1, A=0, D=0; finalize(BACKED) + LRU tail"
+k -> x: "Return true" {style.stroke-dash: 3}
+x -> x: "Restore MPP=M"
+x -> hw: "Trap exit restores mstatus, mret" {style.stroke-dash: 3}
+hw -> t: "Re-execute lw"
+t -> hw: "V=1, A=0 -> second fault sets A"
+hw -> t: "Third execution of lw succeeds"
 ```
 
 Step-by-step details:
@@ -796,30 +902,41 @@ Clearing `MPP` enables translation for scratch-page access; conditionally unlock
 
 4. **Generic paging.** `k_mem_page_fault` calls `do_page_fault` in `kernel/mmu.c`:
 
-```mermaid
-flowchart TD
-    A["do_page_fault(addr)"] --> L1["Acquire paging lock: mutex or k_sched_lock"]
-    L1 --> L2["Acquire spinlock, record current thread"]
-    L2 --> Q["arch_page_location_get: location and status"]
-    Q --> B{"Status"}
-    B -->|"BAD"| R0["return false, fatal fault"]
-    B -->|"Already resident"| OUT["No-op, return true"]
-    B -->|"Paged out"| ST["Increment pagefault counter"]
-    ST --> FREE{"Free frame available?"}
-    FREE -->|"Yes"| P
-    FREE -->|"No"| EV["do_eviction_select: LRU picks frame and dirty status"]
-    EV --> P["page_frame_prepare_locked: map scratch page if writeback needed, get old location, arch_mem_page_out marks old PTE"]
-    P --> UL["Release spinlock, IRQs enabled"]
-    UL --> D{"Old page dirty?"}
-    D -->|"Yes"| PO["do_backing_store_page_out(old_loc)"]
-    D -->|"No, clean or BACKED"| PI
-    PO --> PI["do_backing_store_page_in(new_loc)"]
-    PI --> RL["Re-acquire spinlock, clear BUSY"]
-    RL --> MP["frame_mapped_set: bind frame to VA"]
-    MP --> AP["arch_mem_page_in: V=1, A=0, D=0"]
-    AP --> FIN["k_mem_paging_backing_store_page_finalize: set BACKED"]
-    FIN --> LRU["k_mem_paging_eviction_add: append to LRU tail"]
-    LRU --> UNL["Unlock, return true"]
+```d2
+direction: down
+
+a: "do_page_fault(addr)"
+l1: "Acquire paging lock (mutex or k_sched_lock)"
+l2: "Acquire spinlock, record current thread"
+q: "arch_page_location_get\nget location and status"
+st_chk: "Status?" {shape: diamond}
+r0: "return false (fatal fault)"
+out: "No-op, return true"
+st: "Increment pagefault counter"
+free_chk: "Free frame available?" {shape: diamond}
+ev: "do_eviction_select\nLRU picks frame & dirty status"
+prep: "page_frame_prepare_locked\nmap scratch, mark old PTE paged-out"
+ul: "Release spinlock (IRQs enabled)"
+dirty_chk: "Old page dirty?" {shape: diamond}
+po: "do_backing_store_page_out(old_loc)"
+pi: "do_backing_store_page_in(new_loc)"
+rl: "Re-acquire spinlock, clear BUSY"
+mp: "frame_mapped_set\nbind frame to VA"
+ap: "arch_mem_page_in\nV=1, A=0, D=0"
+fin: "page_finalize (set BACKED)\n+ eviction_add (LRU tail)"
+unl: "Unlock, return true"
+
+a -> l1 -> l2 -> q -> st_chk
+st_chk -> r0: "BAD"
+st_chk -> out: "Already resident"
+st_chk -> st: "Paged out"
+st -> free_chk
+free_chk -> prep: "Yes"
+free_chk -> ev: "No"
+ev -> prep -> ul -> dirty_chk
+dirty_chk -> po: "Yes"
+dirty_chk -> pi: "No (clean or BACKED)"
+po -> pi -> rl -> mp -> ap -> fin -> unl
 ```
 
 5. **Backing-store read.** `fs_read` loads 4 KiB into a 1:1 aligned bounce buffer and `memcpy`s into `K_MEM_SCRATCH_PAGE` (a reserved kernel VA mapped to the target frame via `arch_mem_scratch(phys)`), decoupling the backing store from the final target VA.
@@ -865,26 +982,31 @@ Key design points:
 - **Read-only; clean pages are discarded directly.** Because ROM contents never change on disk, frames marked `BACKED` are treated as clean upon eviction and reused without writeback.
 - **One file, one static bounce buffer.** Because paging operations are serialized by the kernel, a single static buffer suffices.
 
-```mermaid
-classDiagram
-    class backing_store_fs {
-        file : struct fs_file_t
-        opened : bool
-        base : void*
-        mapped : size_t
-        file_pos : off_t
-        buffer : uint8_t[4096], 64-byte aligned
-    }
-    class API_Functions {
-        k_mem_paging_map_file(path, size, flags) returns window VA
-        k_mem_paging_unmap_file(addr)
-        location_get(pf, location) frame to file offset
-        location_query(addr) VA to file offset
-        page_in(location) read file to scratch page
-        page_out(location) warn only, no writeback
-        page_finalize(pf, location) set BACKED flag
-    }
-    backing_store_fs --> API_Functions
+```d2
+direction: right
+
+backing_store_fs: {
+  shape: class
+  file: "struct fs_file_t"
+  opened: "bool"
+  base: "void*"
+  mapped: "size_t"
+  file_pos: "off_t"
+  buffer: "uint8_t[4096] (64-byte aligned)"
+}
+
+api: "API Functions" {
+  shape: class
+  "k_mem_paging_map_file(path, size, flags)": "void* (window VA)"
+  "k_mem_paging_unmap_file(addr)": "void"
+  "location_get(pf, location)": "frame -> file offset"
+  "location_query(addr)": "VA -> file offset"
+  "page_in(location)": "read file to scratch page"
+  "page_out(location)": "warn only, no writeback"
+  "page_finalize(pf, location)": "set BACKED flag"
+}
+
+backing_store_fs -> api
 ```
 
 ```c
@@ -1049,15 +1171,19 @@ By default with `CONFIG_MMU`, Zephyr's `device_map()` allocates a fresh virtual 
 
 This manifested as a hang inside `fs_mount`:
 
-```mermaid
-flowchart TD
-    A["Shell backend enables UART TX IRQ"] --> B["uart_ns16550_isr runs untranslated"]
-    B --> C["Attempts to clear TX enable in IER via device_map VA 0x4200ec04"]
-    C --> D["Translation off: 0x4200ec04 treated as PA, writes nowhere"]
-    D --> E["Real IER remains set, UART TX IRQ stays asserted"]
-    E --> F["External IRQ priority > timer IRQ, preempts continuously"]
-    F --> G["Timer IRQ starved, mtimecmp far behind mtime"]
-    G --> H["Sleeping main thread never wakes, hangs in fs_mount"]
+```d2
+direction: down
+
+a: "Shell backend enables UART TX IRQ"
+b: "uart_ns16550_isr runs untranslated"
+c: "Attempts to clear TX enable in IER\nvia device_map VA 0x4200ec04"
+d: "Translation off: 0x4200ec04 treated as PA\nwrites nowhere"
+e: "Real IER remains set, UART TX IRQ stays asserted"
+f: "External IRQ priority > timer IRQ, preempts continuously"
+g: "Timer IRQ starved, mtimecmp far behind mtime"
+h: "Sleeping main thread never wakes\nhangs in fs_mount"
+
+a -> b -> c -> d -> e -> f -> g -> h
 ```
 
 JTAG diagnosis steps:
@@ -1165,23 +1291,24 @@ void _pristineCow(struct GBA* gba) {
 
 ## Load Timeline
 
-```mermaid
-sequenceDiagram
-    participant M as gba_open
-    participant K as Kernel
-    participant G as mGBA GBALoadROM
-    participant P as Fault Path
+```d2
+shape: sequence_diagram
 
-    M->>K: k_mem_paging_map_file(path, RW)
-    K->>K: Open file, register 4096 paged-out pages
-    K-->>M: Window pointer (e.g. 0x4100e000)
-    M->>K: k_mem_pin(page 0), page in and pin
-    M->>G: loadROM(VFileFromConstMemory(window, size))
-    G->>G: vf->map returns window pointer
-    G->>P: doCrc32 scans entire ROM sequentially
-    P->>P: 4096 faults (~0.7 ms each), LRU evicts oldest pages
-    G-->>M: Done in ~3 seconds
-    M->>G: Emulation begins; subsequent reads mostly hit RAM
+m: "gba_open"
+k: "Kernel"
+g: "mGBA GBALoadROM"
+p: "Fault Path"
+
+m -> k: "k_mem_paging_map_file(path, RW)"
+k -> k: "Open file, register 4096 paged-out pages"
+k -> m: "Window pointer (e.g. 0x4100e000)" {style.stroke-dash: 3}
+m -> k: "k_mem_pin(page 0), page in and pin"
+m -> g: "loadROM(VFileFromConstMemory(window, size))"
+g -> g: "vf->map returns window pointer"
+g -> p: "doCrc32 scans entire ROM sequentially"
+p -> p: "4096 faults (~0.7 ms each), LRU evicts oldest pages"
+g -> m: "Done (~3 seconds)" {style.stroke-dash: 3}
+m -> g: "Emulation begins; subsequent reads mostly hit RAM"
 ```
 
 Initial load takes ~3 seconds, dominated by the full 16 MiB CRC32 pass. During gameplay, strong locality keeps paging down to a handful of faults every 5 seconds.
@@ -1219,13 +1346,21 @@ The boot log should show `ROM /SD:/xxx.gba, 16777216 bytes`, matching the CRC lo
 
 Staged bring-up from a working Sv32 RISC-V Zephyr port:
 
-```mermaid
-flowchart LR
-    S0["Bare-metal probe: verify HW behavior"] --> M1["Stage 1: 1:1 MMU only, no paging"]
-    M1 -->|"Checkpoint: existing demos identical"| M2["Stage 2: Fault handler + anon paging"]
-    M2 -->|"Checkpoint: demand_paging_anon passes"| M3["Stage 3: File backing store"]
-    M3 -->|"Checkpoint: demand_paging_fs passes, CRC match"| M4["Stage 4: App integration"]
-    M4 -->|"Checkpoint: game runs, identical frame CRCs"| DONE["Done"]
+```d2
+direction: right
+
+s0: "Bare-metal probe\nverify HW behavior"
+m1: "Stage 1\n1:1 MMU only\nno paging"
+m2: "Stage 2\nFault handler +\nanon paging"
+m3: "Stage 3\nFile backing store"
+m4: "Stage 4\nApp integration"
+done: "Done"
+
+s0 -> m1
+m1 -> m2: "existing demos identical"
+m2 -> m3: "anon test passes"
+m3 -> m4: "fs test & CRC match"
+m4 -> done: "game runs & frame CRCs match"
 ```
 
 1. **Bare-metal probe:** Confirm `MPRV=1, MPP=U` translates data only, traps set `MPP=M` and `mret` restores `U`, missing PMP faults, `A=0` faults, and CLINT/PLIC return `0xffffffff` under translation.

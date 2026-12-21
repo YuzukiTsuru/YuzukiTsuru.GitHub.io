@@ -30,17 +30,28 @@ ROM 窗口使用后两条：虚拟地址空间中有连续 16 MiB，物理内存
 
 翻译以页为单位。Sv32 中一页为 4 KiB。32 位虚拟地址分为两段，高 20 位是虚拟页号，低 12 位是页内偏移，翻译前后偏移不变。
 
-```mermaid
-flowchart LR
-    VA["32 位虚拟地址"] --> VPN1["VPN[1], 31..22, 10 位"]
-    VA --> VPN0["VPN[0], 21..12, 10 位"]
-    VA --> OFF["页内偏移, 11..0, 12 位"]
-    VPN1 --> L1["查根页表第 VPN1 项"]
-    VPN0 --> L2["查二级页表第 VPN0 项"]
-    OFF --> PA
-    L1 --> L2
-    L2 --> PPN["物理页号"]
-    PPN --> PA["物理地址 = 物理页号 拼上 页内偏移"]
+```d2
+direction: right
+
+va: "32 位虚拟地址 (VA)"
+vpn1: "VPN[1]\n31..22 (10 位)"
+vpn0: "VPN[0]\n21..12 (10 位)"
+off: "页内偏移\n11..0 (12 位)"
+
+l1: "查根页表\n第 VPN[1] 项"
+l2: "查二级页表\n第 VPN[0] 项"
+ppn: "物理页号 (PPN)"
+pa: "物理地址 (PA)\nPPN 拼接页内偏移"
+
+va -> vpn1
+va -> vpn0
+va -> off
+vpn1 -> l1
+l1 -> l2
+vpn0 -> l2
+l2 -> ppn
+ppn -> pa
+off -> pa
 ```
 
 ## Sv32：两级页表
@@ -52,14 +63,22 @@ Sv32 是 RISC-V 32 位的分页方案，使用两级页表：
 
 一张二级页表覆盖 1024 页，即 4 MiB 虚拟地址。根页表项也可以直接作为叶子，此时映射一整块 4 MiB 的超页，不再查第二级。外设和程序镜像的映射会用到超页。
 
-```mermaid
-flowchart TD
-    S["satp 寄存器, 保存根页表的物理页号"] --> R["根页表, 1024 项"]
-    R -->|"项是指针: 指向二级页表"| T["二级页表, 1024 项"]
-    R -->|"项是叶子: 4 MiB 超页"| P4["直接得到物理地址"]
-    T -->|"项是叶子: 4 KiB 页"| P1["得到物理页号"]
-    T -->|"V = 0: 无效"| F["缺页异常"]
-    R -->|"V = 0: 无效"| F
+```d2
+direction: down
+
+satp: "satp 寄存器\n保存根页表的物理页号"
+root: "根页表 (L1)\n1024 项"
+l2: "二级页表 (L2)\n1024 项"
+p4: "直接得到物理地址\n(4 MiB 超页)"
+p1: "得到物理页号\n(4 KiB 页)"
+fault: "缺页异常"
+
+satp -> root
+root -> l2: "指针项: 指向二级页表"
+root -> p4: "叶子项: 4 MiB 超页"
+root -> fault: "V = 0: 无效"
+l2 -> p1: "叶子项: 4 KiB 页"
+l2 -> fault: "V = 0: 无效"
 ```
 
 页表项（PTE）为 32 位：
@@ -116,11 +135,15 @@ mGBA 加载 ROM 的方式是：取得一个 `VFile`，调用其 `map()` 得到�
 
 板子的内存分配如下：
 
-```mermaid
-pie showData title 16 MB PSRAM 的实际用法(分页配置)
-    "代码、数据、栈等(约 4.1 MiB)" : 4208
-    "静态 malloc 区(5 MiB)" : 5120
-    "页帧:留给 ROM 页和其它映射(约 6.8 MiB)" : 6992
+```d2
+psram: "16 MB PSRAM 的实际用法 (分页配置)" {
+  grid-rows: 1
+  grid-gap: 12
+
+  code: "代码、数据、栈等\n4,208 KiB (~4.1 MiB)\n25.8%"
+  heap: "静态 malloc 区\n5,120 KiB (5.0 MiB)\n31.4%"
+  frames: "页帧池 (ROM 页与其它映射)\n6,992 KiB (~6.8 MiB)\n42.8%"
+}
 ```
 
 单位为 KiB，三项合计 16320 KiB，等于 Zephyr 识别的 SRAM 大小。`0x40000000` 起的前 64 KiB 不在 Zephyr 的 SRAM 范围内。
@@ -152,43 +175,53 @@ pie showData title 16 MB PSRAM 的实际用法(分页配置)
 
 # 整体结构
 
-```mermaid
-flowchart TD
-    subgraph APP["应用层"]
-        G["mGBA 核心, 读 ROM 指针"]
-        V["VFile, map 返回窗口指针"]
-    end
-    subgraph WIN["ROM 窗口, 16 MiB 虚拟内存"]
-        W["4096 个页, 页表项初始无效"]
-    end
-    subgraph ARCH["RISC-V 架构层, 新增"]
-        PT["页表: 根表加 9 张二级表, 静态"]
-        FH["缺页处理: z_riscv_mm_page_fault"]
-        AD["A/D 位软件模拟"]
-    end
-    subgraph KERNEL["Zephyr 通用内存管理"]
-        DPF["do_page_fault"]
-        EV["置换: LRU"]
-        PFD["页帧数据库"]
-    end
-    subgraph BS["后备存储, 新增"]
-        BSF["backing_store_fs"]
-        BUF["4 KiB 对齐的 1:1 缓冲区"]
-    end
-    FS["FatFS 文件系统"]
-    SD["SD 卡驱动, DMA"]
+```d2
+direction: down
 
-    G --> V --> W
-    W -->|"访问无效页"| FH
-    FH --> DPF
-    DPF --> EV
-    DPF --> PFD
-    DPF --> BSF
-    BSF --> FS --> SD
-    SD --> BUF
-    BUF --> BSF
-    DPF -->|"改页表项"| PT
-    AD --> PT
+app: "应用层" {
+  g: "mGBA 核心\n读 ROM 指针"
+  v: "VFile\nmap 返回窗口指针"
+  g -> v
+}
+
+win: "ROM 窗口 (16 MiB 虚拟内存)" {
+  w: "4096 个页\n页表项初始无效"
+}
+
+arch: "RISC-V 架构层 (新增)" {
+  pt: "页表: 根表 + 9 张二级表 (静态)"
+  fh: "缺页处理\nz_riscv_mm_page_fault"
+  ad: "A/D 位软件模拟"
+  ad -> pt
+}
+
+kernel: "Zephyr 通用内存管理" {
+  dpf: "do_page_fault"
+  ev: "置换策略: LRU"
+  pfd: "页帧数据库"
+  dpf -> ev
+  dpf -> pfd
+}
+
+bs: "后备存储 (新增)" {
+  bsf: "backing_store_fs"
+  buf: "4 KiB 对齐 1:1 缓冲区"
+  buf -> bsf
+}
+
+storage: "存储驱动栈" {
+  fs: "FatFS 文件系统"
+  sd: "SD 卡驱动 (DMA)"
+  fs -> sd
+}
+
+app.v -> win.w
+win.w -> arch.fh: "访问无效页"
+arch.fh -> kernel.dpf
+kernel.dpf -> arch.pt: "改页表项"
+kernel.dpf -> bs.bsf
+bs.bsf -> storage.fs
+storage.sd -> bs.buf
 ```
 
 新增和修改的文件：
@@ -240,18 +273,32 @@ Linux 等系统的标准布局是 SBI 在 M 态，内核在 S 态，应用在 U 
 
 线程代码在翻译开启下运行，中断和异常的入口代码以及中断处理函数在翻译关闭下运行，切换由硬件自动完成。
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    state "线程运行<br/>MPRV 为 1 且 MPP 为 U<br/>数据访存翻译" as Thread
-    state "陷入<br/>MPP 为 M<br/>数据访存不翻译" as Trap
-    state "缺页处理中<br/>MPP 被改成 U<br/>数据访存翻译" as Fault
-    [*] --> Thread: 新线程的初始 mstatus 带 MPRV
-    Thread --> Trap: 中断或异常，硬件写入 MPP 为 M
-    Trap --> Thread: mret，硬件写入 MPP 为 U
-    Trap --> Fault: 软件清除 MPP，为了访问非直接映射的 scratch 页
-    Fault --> Trap: 软件把 MPP 设回 M
-    Trap --> Thread: 上下文切换，z_riscv_switch 清 MPP
+```d2
+direction: right
+
+start: "" {
+  shape: circle
+  width: 16
+  height: 16
+}
+
+thread: "线程运行\nMPRV=1, MPP=U\n数据访存翻译" {
+  style.border-radius: 12
+}
+
+trap: "陷入 (Trap)\nMPP=M\n数据访存不翻译" {
+  style.border-radius: 12
+}
+
+fault: "缺页处理中\nMPP 改成 U\n数据访存翻译" {
+  style.border-radius: 12
+}
+
+start -> thread: "新线程初始 mstatus 带 MPRV"
+thread -> trap: "中断/异常: 硬件写 MPP=M"
+trap -> thread: "mret (硬件写 MPP=U) / 上下文切换清 MPP"
+trap -> fault: "软件清 MPP (访问非直接映射 scratch 页)"
+fault -> trap: "软件把 MPP 设回 M"
 ```
 
 由此产生三个结果：
@@ -327,15 +374,15 @@ csr_write(pmpcfg0, PMP_ALL_CFG);
 
 板子的 16 MB PSRAM 起始于 `0x40000000`。Zephyr 识别的 SRAM 起始于 `0x40010000`，前 64 KiB 不在设备树的 SRAM 节点中，物理上同样是内存。
 
-```mermaid
-flowchart TB
-    subgraph PHYS["物理内存 0x40000000 .. 0x40ffffff, 共 16 MB"]
-        direction TB
-        A["0x40000000..0x4000ffff, 前 64 KiB, 不在 Zephyr 的 SRAM 里"]
-        B["0x40010000..0x4092c000, 程序镜像, 约 9.1 MiB, 含 5 MiB 静态 malloc 区, 1:1 映射"]
-        C["0x4092c000..0x40ffffff, 页帧, 约 6.8 MiB, 由内核分配"]
-    end
-    A --> B --> C
+```d2
+phys: "物理内存 0x40000000 .. 0x40ffffff (共 16 MB)" {
+  grid-columns: 1
+  grid-gap: 8
+
+  r0: "0x40000000 .. 0x4000ffff | 前 64 KiB (不在 Zephyr 的 SRAM 里)"
+  r1: "0x40010000 .. 0x4092c000 | 程序镜像 (~9.1 MiB, 含 5 MiB 静态 malloc 区, 1:1 映射)"
+  r2: "0x4092c000 .. 0x40ffffff | 页帧池 (~6.8 MiB, 由内核分配)"
+}
 ```
 
 镜像中的静态 malloc 区用于驱动的 DMA 缓冲区，必须是 1:1 的。如果让 libc 的 malloc 使用全部剩余内存（`CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=-1`），它会占用页帧，而页帧是 `k_mem_map` 映射出的非 1:1 页，DMA 会读写错误的地址。因此启用 MMU 时 malloc 区必须设置为有限的静态大小，本文设置为 5 MiB。
@@ -344,17 +391,17 @@ flowchart TB
 
 Zephyr 的 MMU 抽象中有内核虚拟地址空间（起始于 `CONFIG_KERNEL_VM_BASE`，大小 `CONFIG_KERNEL_VM_SIZE`）。本文设置为从 `0x40010000` 起 32 MiB，即 `0x40010000 .. 0x4200ffff`。该范围大于物理内存（物理内存止于 `0x40ffffff`），原因是 `k_mem_map` 需要在虚拟空间中找到一块连续地址，而物理页帧可以任意分布。
 
-```mermaid
-flowchart TB
-    subgraph VA["虚拟地址空间(内核可见部分)"]
-        direction TB
-        P0["0x01c00000 ..., 外设, 以 4 MiB 为单位, 1:1"]
-        P1["0x10000000 PLIC, 0x14000000 CLINT, 1:1"]
-        I["0x40010000..0x4092c000, 程序镜像, 1:1"]
-        F["0x4092c000..0x40ffffff, 虚拟地址存在, 但页表项无效, 物理页帧由内核管理"]
-        W["0x41000000..0x4200ffff, 只有虚拟地址, 没有对应的物理内存, k_mem_map 窗口在这里分配"]
-    end
-    P0 --> P1 --> I --> F --> W
+```d2
+va: "虚拟地址空间 (内核可见部分)" {
+  grid-columns: 1
+  grid-gap: 8
+
+  p0: "0x01c00000 ... | 外设 (4 MiB 超页, 1:1)"
+  p1: "0x10000000 PLIC, 0x14000000 CLINT (1:1)"
+  img: "0x40010000 .. 0x4092c000 | 程序镜像 (1:1)"
+  frames: "0x4092c000 .. 0x40ffffff | 虚拟地址存在但 PTE 无效 (物理页帧由内核管理)"
+  win: "0x41000000 .. 0x4200ffff | 纯虚拟空间 (无对应物理内存, k_mem_map 窗口分配于此)"
+}
 ```
 
 例如 FireRed 的 ROM 窗口映射在 `0x4100e000`，物理内存中不存在该地址，它是纯虚拟地址，每一页由页表指向某个页帧，或者当前不在内存中。
@@ -517,13 +564,32 @@ if ((root & RISCV_PTE_V) != 0U && !pte_is_table(root)) {
 
 请求调页中，一个页表项在三种状态之间切换。
 
-```mermaid
-stateDiagram-v2
-    [*] --> 未映射: 全零, V=0, 软件位=0
-    未映射 --> 已换出: k_mem_map_unpaged 登记窗口, 软件位置 1, PPN 里放位置
-    已换出 --> 已映射: 缺页, 页被读入页帧, 填物理页号, V=1, A=0, D=0
-    已映射 --> 已换出: 被淘汰, V 清零, 软件位置 1, PPN 里放位置
-    已映射 --> 未映射: k_mem_unmap
+```d2
+direction: right
+
+start: "" {
+  shape: circle
+  width: 16
+  height: 16
+}
+
+unmapped: "未映射\n全零 (V=0, RSW=0)" {
+  style.border-radius: 12
+}
+
+paged_out: "已换出\nV=0, RSW=1\nPPN 存后备位置" {
+  style.border-radius: 12
+}
+
+mapped: "已映射\nV=1, A=0, D=0\nPPN 存物理页号" {
+  style.border-radius: 12
+}
+
+start -> unmapped
+unmapped -> paged_out: "k_mem_map_unpaged 登记窗口"
+paged_out -> mapped: "缺页读入页帧"
+mapped -> paged_out: "被淘汰 (清 V, 置 RSW=1)"
+mapped -> unmapped: "k_mem_unmap"
 ```
 
 - 未映射：V=0，软件位=0，PPN 全零。访问会缺页，但不属于调页，按真实错误处理
@@ -585,17 +651,38 @@ static inline void pte_sync(uint32_t *pte)
 
 页表项描述虚拟页到物理页的关系。Zephyr 通用代码还为每个物理页帧维护状态（页帧数据库）：
 
-```mermaid
-stateDiagram-v2
-    direction LR
-    [*] --> 空闲: z_mem_manage_init
-    空闲 --> 已映射可淘汰: 缺页时被取走, 读入数据, 加入 LRU
-    已映射可淘汰 --> 空闲: k_mem_unmap
-    已映射可淘汰 --> 已映射可淘汰: 被淘汰后立即复用给另一页
-    已映射可淘汰 --> 固定: k_mem_pin, 移出 LRU
-    固定 --> 已映射可淘汰: k_mem_unpin
-    state "后备存储有一份拷贝(BACKED)" as 备份
-    已映射可淘汰 --> 备份: backing store 的 finalize 打上标记
+```d2
+direction: right
+
+start: "" {
+  shape: circle
+  width: 16
+  height: 16
+}
+
+free: "空闲" {
+  style.border-radius: 12
+}
+
+evictable: "已映射可淘汰\n(位于 LRU 队列)" {
+  style.border-radius: 12
+}
+
+pinned: "固定 (Pinned)\n已移出 LRU" {
+  style.border-radius: 12
+}
+
+backed: "后备存储有一份拷贝\n(BACKED)" {
+  style.border-radius: 12
+}
+
+start -> free: "z_mem_manage_init"
+free -> evictable: "缺页取走, 读入数据, 加入 LRU"
+evictable -> free: "k_mem_unmap"
+evictable -> evictable: "淘汰后立即复用给另一页"
+evictable -> pinned: "k_mem_pin"
+pinned -> evictable: "k_mem_unpin"
+evictable -> backed: "backing store finalize 打标记"
 ```
 
 BACKED 标志是文件后备存储的关键：它表示该页的内容在后备存储中有一份相同的拷贝，淘汰时按干净页处理，直接丢弃，不写回。镜像占用的页帧被标记为保留/固定，不参与调页。
@@ -629,21 +716,33 @@ RISC-V 规范允许两种实现：硬件在访问时自动置位 A、D；或者�
 
 返回 true 表示已处理，重新执行出错指令；返回 false 才进入原有的致命错误处理。`z_riscv_mm_page_fault` 的逻辑（`arch/riscv/core/mmu.c`）：
 
-```mermaid
-flowchart TD
-    S["z_riscv_mm_page_fault, 参数: 出错地址, 是不是写"] --> L["找到二级页表项 pte"]
-    L --> N{"pte 为空? 地址不在内核虚拟空间"}
-    N -->|"是"| FALSE["返回 false, 真错误"]
-    N -->|"否"| V{"V = 1?"}
-    V -->|"是, 页在内存里"| PERM{"权限不够? 没有 R, 或写但没有 W, 或 A/D 已经齐了"}
-    PERM -->|"是"| FALSE
-    PERM -->|"否, 只是 A 或 D 没置"| SET["pte 置 A, 写则同时置 D, pte_sync, sfence.vma"]
-    SET --> ACC["通知 LRU: k_mem_paging_eviction_accessed"]
-    ACC --> TRUE["返回 true, 重试"]
-    V -->|"否"| PO{"软件位 PAGED_OUT = 1?"}
-    PO -->|"否"| FALSE
-    PO -->|"是"| PIN["page_in, 见后面缺页流程一节"]
-    PIN --> TRUE
+```d2
+direction: down
+
+entry: "z_riscv_mm_page_fault\n(出错地址, 是否写)"
+lookup: "找到二级页表项 pte"
+is_null: "pte 为空?\n(不在内核虚拟空间)" {shape: diamond}
+is_valid: "V = 1?" {shape: diamond}
+perm_err: "权限不够?\n(无 R / 写无 W / A,D 已齐)" {shape: diamond}
+is_po: "PAGED_OUT = 1?" {shape: diamond}
+
+set_ad: "置 A (写则同时置 D)\npte_sync + sfence.vma"
+acc: "通知 LRU\nk_mem_paging_eviction_accessed"
+page_in: "page_in\n(见后文缺页流程)"
+ret_false: "返回 false (真错误)"
+ret_true: "返回 true (重试指令)"
+
+entry -> lookup -> is_null
+is_null -> ret_false: "是"
+is_null -> is_valid: "否"
+is_valid -> perm_err: "是 (页在内存)"
+is_valid -> is_po: "否"
+perm_err -> ret_false: "是"
+perm_err -> set_ad: "否 (仅缺 A/D)"
+set_ad -> acc -> ret_true
+is_po -> ret_false: "否"
+is_po -> page_in: "是"
+page_in -> ret_true
 ```
 
 对应代码：
@@ -705,14 +804,23 @@ struct lru_pf_idx {
 - 选择（`k_mem_paging_eviction_select`）：取队首页帧（最久未使用），并读取其 D 位判断是否为脏页
 - 取出时清 A：页帧从队列中取出（被淘汰，或被访问而移到队尾）时，若其原为队首，则新队首页的 A 位清零（`lru_pf_remove` 中的 `arch_page_info_get(..., clear_accessed=true)`）。新队首页若仍在使用，会立即因 A=0 缺页并被移到队尾，不会被淘汰
 
-```mermaid
-flowchart LR
-    subgraph Q["LRU 队列, 左边是队首, 最先被淘汰"]
-        direction LR
-        H["页帧 7, A=0"] --> M1["页帧 3, A=1"] --> M2["页帧 9, A=1"] --> T["页帧 1, A=1"]
-    end
-    X["访问页帧 3 的页, 缺页发现 A=0"] -.->|"置 A, 移到队尾"| Q
-    Y["需要页帧: 取队首 7"] -.->|"淘汰, 并清下一个队首的 A"| Q
+```d2
+direction: down
+
+q: "LRU 队列 (左侧队首最先被淘汰)" {
+  direction: right
+  h: "页帧 7\nA=0 (队首)"
+  m1: "页帧 3\nA=1"
+  m2: "页帧 9\nA=1"
+  t: "页帧 1\nA=1 (队尾)"
+  h -> m1 -> m2 -> t
+}
+
+x: "访问页帧 3 的页\n缺页发现 A=0"
+y: "需要空闲页帧\n取队首页帧 7"
+
+x -> q: "置 A, 移到队尾" {style.stroke-dash: 4}
+y -> q: "淘汰, 并清下一队首的 A" {style.stroke-dash: 4}
 ```
 
 不常访问的页集中在队首，常用的页位于队尾。算法复杂度为 O(1)，页集合稳定时不产生额外缺页。
@@ -727,39 +835,37 @@ flowchart LR
 
 以下是程序读取 ROM 窗口中一个字节，而该页不在内存中时的完整流程。
 
-```mermaid
-sequenceDiagram
-    participant T as 线程(mGBA), 翻译开启
-    participant HW as CPU 硬件
-    participant X as z_riscv_fault 和 z_riscv_mm_page_fault
-    participant K as Zephyr 内存管理 do_page_fault
-    participant B as backing_store_fs
-    participant F as FatFS 和 SD 卡
+```d2
+shape: sequence_diagram
 
-    T->>HW: lw 读窗口里的地址
-    HW->>HW: 查页表, V=0, 软件位=1
-    HW->>X: 异常 mcause=13, mtval=地址, MPP 变成 M, 翻译关闭
-    X->>X: leaf_pte 找到表项, 软件位=1, 是已换出的页
-    X->>X: page_in: 清 MPP 打开翻译, 若原来开着中断就重新开中断
-    X->>K: k_mem_page_fault(地址)
-    K->>K: 取得调页互斥锁
-    K->>K: arch_page_location_get 得到文件偏移
-    K->>K: 取空闲页帧, 没有就让 LRU 淘汰一个
-    K->>K: 淘汰时 arch_mem_page_out 把旧页改成已换出, arch_mem_scratch 把 scratch 页指向目标页帧
-    K->>B: do_backing_store_page_in(偏移)
-    B->>F: fs_seek(必要时), fs_read 4 KiB 到 1:1 缓冲区
-    Note over B,F: 线程在这里睡眠, 等 SD 卡 DMA, 其它线程照常运行
-    F-->>B: 数据在缓冲区里
-    B->>B: memcpy 到 scratch 页, 即新页帧
-    B-->>K: 返回
-    K->>K: arch_mem_page_in(地址, 页帧): V=1, A=0, D=0
-    K->>K: finalize 打上 BACKED 标记, eviction_add 加入 LRU 队尾
-    K-->>X: 返回 true
-    X->>X: 把 MPP 设回 M
-    X-->>HW: 返回, 出口代码恢复 mstatus, mret
-    HW->>T: 重新执行 lw
-    T->>HW: 这次 V=1 但 A=0, 再缺页一次, 处理程序置 A
-    HW->>T: 第三次执行 lw, 成功
+t: "线程 (mGBA)\n翻译开启"
+hw: "CPU 硬件"
+x: "z_riscv_fault &\nz_riscv_mm_page_fault"
+k: "Zephyr MM\ndo_page_fault"
+b: "backing_store_fs"
+f: "FatFS & SD 卡"
+
+t -> hw: "lw 读窗口地址"
+hw -> hw: "查页表: V=0, RSW=1"
+hw -> x: "异常 mcause=13, mtval=地址, MPP=M (翻译关闭)"
+x -> x: "leaf_pte 找到表项, RSW=1 (已换出)"
+x -> x: "page_in: 清 MPP 开翻译, 按原状态重开中断"
+x -> k: "k_mem_page_fault(地址)"
+k -> k: "取得调页互斥锁; arch_page_location_get 得文件偏移"
+k -> k: "取空闲页帧, 无则 LRU 淘汰; arch_mem_page_out + scratch 映射"
+k -> b: "do_backing_store_page_in(偏移)"
+b -> f: "fs_seek(必要时) + fs_read 4 KiB 到 1:1 缓冲区"
+b."线程睡眠等待 SD DMA, 其它线程照常运行"
+f -> b: "数据就绪于 1:1 缓冲区" {style.stroke-dash: 3}
+b -> b: "memcpy 到 scratch 页 (新页帧)"
+b -> k: "返回" {style.stroke-dash: 3}
+k -> k: "arch_mem_page_in: V=1, A=0, D=0; finalize(BACKED) + LRU 入队尾"
+k -> x: "返回 true" {style.stroke-dash: 3}
+x -> x: "把 MPP 设回 M"
+x -> hw: "退出 trap, 恢复 mstatus, mret" {style.stroke-dash: 3}
+hw -> t: "重新执行 lw"
+t -> hw: "V=1 但 A=0 -> 再缺页一次, 处理程序置 A"
+hw -> t: "第三次执行 lw, 成功"
 ```
 
 各步骤说明：
@@ -796,30 +902,41 @@ static bool page_in(uintptr_t va, const struct arch_esf *esf)
 
 4. 通用调页。`k_mem_page_fault` 调用 `kernel/mmu.c` 中的 `do_page_fault`，这是调页的主流程：
 
-```mermaid
-flowchart TD
-    A["do_page_fault(地址)"] --> L1["取调页锁: 互斥锁, 或者 k_sched_lock"]
-    L1 --> L2["取自旋锁, 记下当前线程"]
-    L2 --> Q["arch_page_location_get: 页的位置和状态"]
-    Q --> B{"状态"}
-    B -->|"BAD"| R0["返回 false, 真错误"]
-    B -->|"已在内存里"| OUT["什么都不做, 返回 true"]
-    B -->|"已换出"| ST["统计缺页次数加一"]
-    ST --> FREE{"空闲页帧列表里有页帧?"}
-    FREE -->|"有"| P
-    FREE -->|"没有"| EV["do_eviction_select: LRU 选一个页帧, 得到它是否脏"]
-    EV --> P["page_frame_prepare_locked: 如需写出就把 scratch 页指向它, 取得旧页的位置, arch_mem_page_out 把旧页改成已换出"]
-    P --> UL["放开自旋锁, 此时中断可以进来"]
-    UL --> D{"旧页是脏的?"}
-    D -->|"是"| PO["do_backing_store_page_out(旧位置)"]
-    D -->|"否, 干净或者 BACKED"| PI
-    PO --> PI["do_backing_store_page_in(新位置)"]
-    PI --> RL["重新取自旋锁, 清 BUSY 标志"]
-    RL --> MP["frame_mapped_set: 记录页帧属于哪个虚拟地址"]
-    MP --> AP["arch_mem_page_in: V=1, A=0, D=0"]
-    AP --> FIN["k_mem_paging_backing_store_page_finalize: 标记 BACKED"]
-    FIN --> LRU["k_mem_paging_eviction_add: 加入 LRU 队尾"]
-    LRU --> UNL["放锁, 返回 true"]
+```d2
+direction: down
+
+a: "do_page_fault(地址)"
+l1: "取调页锁 (互斥锁或 k_sched_lock)"
+l2: "取自旋锁, 记下当前线程"
+q: "arch_page_location_get\n获取页位置与状态"
+st_chk: "状态?" {shape: diamond}
+r0: "返回 false (真错误)"
+out: "无操作, 返回 true"
+st: "缺页计数 +1"
+free_chk: "有空闲页帧?" {shape: diamond}
+ev: "do_eviction_select\nLRU 选帧并判断脏否"
+prep: "page_frame_prepare_locked\n映射 scratch, 标记旧页已换出"
+ul: "放开自旋锁 (允许中断)"
+dirty_chk: "旧页是脏的?" {shape: diamond}
+po: "do_backing_store_page_out(旧位置)"
+pi: "do_backing_store_page_in(新位置)"
+rl: "重取自旋锁, 清 BUSY 标志"
+mp: "frame_mapped_set\n绑定页帧与虚拟地址"
+ap: "arch_mem_page_in\nV=1, A=0, D=0"
+fin: "page_finalize (标记 BACKED)\n+ eviction_add (加入 LRU 队尾)"
+unl: "放锁, 返回 true"
+
+a -> l1 -> l2 -> q -> st_chk
+st_chk -> r0: "BAD"
+st_chk -> out: "已在内存"
+st_chk -> st: "已换出"
+st -> free_chk
+free_chk -> prep: "有"
+free_chk -> ev: "没有"
+ev -> prep -> ul -> dirty_chk
+dirty_chk -> po: "是"
+dirty_chk -> pi: "否 (干净或 BACKED)"
+po -> pi -> rl -> mp -> ap -> fin -> unl
 ```
 
 5. 后备存储读页，见下一节。过程是 `fs_read` 把 4 KiB 读入一个 1:1 的对齐缓冲区，再 `memcpy` 到 scratch 页。scratch 页是内核在虚拟地址空间中预留的一页专用地址（`K_MEM_SCRATCH_PAGE`），需要向某个物理页帧写数据时，先由架构层把它映射到该页帧（`arch_mem_scratch(phys)`），再通过这个固定的虚拟地址读写。后备存储代码因此不需要知道页帧对应的虚拟地址，该页帧此时尚未映射
@@ -865,26 +982,31 @@ flowchart TD
 - 只读，干净页直接丢弃。ROM 内容不变，内存中的页不会比文件新，因此内核淘汰页帧时，只要该页帧带有 BACKED 标志，就按干净页处理，不写回，页帧直接复用
 - 一次一个文件，一个缓冲区。调页操作由内核串行化，一个静态缓冲区足够
 
-```mermaid
-classDiagram
-    class backing_store_fs {
-        file : struct fs_file_t
-        opened : bool
-        base : void*
-        mapped : size_t
-        file_pos : off_t
-        buffer : uint8_t[4096], 64 字节对齐
-    }
-    class 接口函数 {
-        k_mem_paging_map_file(path, size, flags) 返回窗口地址
-        k_mem_paging_unmap_file(addr)
-        location_get(pf, location) 由页帧得到文件偏移
-        location_query(addr) 由地址得到文件偏移
-        page_in(location) 读文件到 scratch 页
-        page_out(location) 只告警, 不写
-        page_finalize(pf, location) 打 BACKED 标志
-    }
-    backing_store_fs --> 接口函数
+```d2
+direction: right
+
+backing_store_fs: {
+  shape: class
+  file: "struct fs_file_t"
+  opened: "bool"
+  base: "void*"
+  mapped: "size_t"
+  file_pos: "off_t"
+  buffer: "uint8_t[4096] (64B 对齐)"
+}
+
+api: "接口函数" {
+  shape: class
+  "k_mem_paging_map_file(path, size, flags)": "void* (窗口 VA)"
+  "k_mem_paging_unmap_file(addr)": "void"
+  "location_get(pf, location)": "页帧 -> 文件偏移"
+  "location_query(addr)": "VA -> 文件偏移"
+  "page_in(location)": "读文件到 scratch 页"
+  "page_out(location)": "只告警, 不写回"
+  "page_finalize(pf, location)": "打 BACKED 标志"
+}
+
+backing_store_fs -> api
 ```
 
 ```c
@@ -1057,15 +1179,19 @@ Zephyr 驱动初始化时调用 `device_map()` 把设备寄存器映射到虚拟
 
 该问题的表现是系统停在 `fs_mount`：
 
-```mermaid
-flowchart TD
-    A["shell 后端用 UART 发送中断"] --> B["中断处理函数 uart_ns16550_isr 运行, 翻译关闭"]
-    B --> C["要清 IER 的发送中断使能位, 地址是 device_map 给的 0x4200ec04"]
-    C --> D["翻译关闭, 0x4200ec04 被当成物理地址, 写到了不存在的位置"]
-    D --> E["真正的 IER 没被清, UART 发送中断一直挂着"]
-    E --> F["外部中断的优先级高于定时器中断, 一直抢占"]
-    F --> G["定时器中断得不到服务, mtimecmp 早就小于 mtime"]
-    G --> H["sleep 中的主线程一直无法唤醒, 表现为停在 fs_mount"]
+```d2
+direction: down
+
+a: "shell 后端启用 UART 发送中断"
+b: "中断处理函数 uart_ns16550_isr 运行 (翻译关闭)"
+c: "试图清 IER 发送中断使能位\n地址为 device_map 分配的 0x4200ec04"
+d: "翻译关闭: 0x4200ec04 被当成物理地址\n写入不存在的位置"
+e: "真实 IER 未清零, UART 发送中断持续挂起"
+f: "外部中断优先级高于定时器中断, 持续抢占"
+g: "定时器中断饿死, mtimecmp 远落后于 mtime"
+h: "sleep 中的主线程永不唤醒\n表现为卡死在 fs_mount"
+
+a -> b -> c -> d -> e -> f -> g -> h
 ```
 
 排查通过 JTAG 完成：
@@ -1175,23 +1301,24 @@ void _pristineCow(struct GBA* gba) {
 
 ## 加载时序
 
-```mermaid
-sequenceDiagram
-    participant M as gba_open
-    participant K as 内核
-    participant G as mGBA GBALoadROM
-    participant P as 缺页路径
+```d2
+shape: sequence_diagram
 
-    M->>K: k_mem_paging_map_file(路径, 可写)
-    K->>K: 打开文件, 登记 4096 页的窗口, 全部已换出
-    K-->>M: 窗口指针, 例如 0x4100e000
-    M->>K: k_mem_pin(第一页), 立即换入并固定
-    M->>G: loadROM(VFileFromConstMemory(窗口, 大小))
-    G->>G: vf->map 得到窗口指针
-    G->>P: doCrc32 顺序读完整个 ROM
-    P->>P: 4096 次缺页, 每次约 0.7 ms, 页帧不够时 LRU 淘汰最早的页
-    G-->>M: 完成, 约 3 秒
-    M->>G: 开始模拟, 之后的读基本都命中内存
+m: "gba_open"
+k: "内核"
+g: "mGBA GBALoadROM"
+p: "缺页路径"
+
+m -> k: "k_mem_paging_map_file(路径, 可写)"
+k -> k: "打开文件, 登记 4096 页窗口 (全部已换出)"
+k -> m: "返回窗口指针 (如 0x4100e000)" {style.stroke-dash: 3}
+m -> k: "k_mem_pin(第一页), 立即换入并固定"
+m -> g: "loadROM(VFileFromConstMemory(窗口, 大小))"
+g -> g: "vf->map 得到窗口指针"
+g -> p: "doCrc32 顺序读完整个 ROM"
+p -> p: "4096 次缺页 (~0.7 ms/次), LRU 淘汰最早页"
+g -> m: "完成 (~3 秒)" {style.stroke-dash: 3}
+m -> g: "开始模拟, 后续读取大多命中内存"
 ```
 
 加载约需 3 秒，主要用于 CRC 计算时读取全部 16 MiB。之后游戏运行时 ROM 访问的局部性较强，每 5 秒只有几次到几十次缺页。
@@ -1229,13 +1356,21 @@ CONFIG_COMMON_LIBC_MALLOC_ARENA_SIZE=5242880
 
 以下按顺序说明从零实现的过程，起点为支持 Sv32 的 RISC-V 板子和可运行的 Zephyr。每个阶段设有检查点，按顺序进行，出现问题时排查范围较小。
 
-```mermaid
-flowchart LR
-    S0["裸机探针: 确认硬件行为"] --> M1["阶段一: 只做 1:1 映射, 不开调页"]
-    M1 -->|"检查点: 原有例子行为完全一样"| M2["阶段二: 缺页入口加匿名内存调页"]
-    M2 -->|"检查点: demand_paging_anon 通过"| M3["阶段三: 文件后备存储"]
-    M3 -->|"检查点: demand_paging_fs 通过, CRC 一致"| M4["阶段四: 接入应用"]
-    M4 -->|"检查点: 游戏能运行, 画面校验和不变"| DONE["完成"]
+```d2
+direction: right
+
+s0: "裸机探针\n确认硬件行为"
+m1: "阶段一\n只做 1:1 映射\n不开调页"
+m2: "阶段二\n缺页入口 +\n匿名内存调页"
+m3: "阶段三\n文件后备存储"
+m4: "阶段四\n接入应用"
+done: "完成"
+
+s0 -> m1
+m1 -> m2: "原有例子一致"
+m2 -> m3: "anon 测试通过"
+m3 -> m4: "fs 测试 & CRC 一致"
+m4 -> done: "游戏运行 & 画面一致"
 ```
 
 1. 裸机探针。确认以下行为，整个设计以此为前提：`MPRV=1, MPP=U` 时数据访存按页表翻译、取指不翻译；陷入时 MPP 变为 M、`mret` 之后变回 U；没有 PMP 放行项时产生访问异常；缺页的 `mcause`/`mtval`/`mepc` 符合预期；A 位为 0 时缺页（硬件不自动置位）；CLINT/PLIC 在翻译开启时读出全 1。CPU 行为与此不同时（例如硬件自动置 A/D），设计中相应部分需要调整
