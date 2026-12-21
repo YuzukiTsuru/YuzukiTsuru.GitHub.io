@@ -13,7 +13,7 @@ To quantify real PSRAM bandwidth utilization, code execution efficiency from PSR
 Hardware and software setup:
 
 - SoC: Allwinner `sun252i_f101`, single XuanTie C907 (`rv32imafdc`), 32 KiB L1 I-Cache and 32 KiB L1 D-Cache
-- Memory: 16 MiB `APS128M` PSRAM, `dram_clk = 252 MHz`, 16-bit DDR, theoretical peak bandwidth $252 \times 2 \times 2 = 1008\text{ MB/s}$
+- Memory: 16 MiB `APS128M` PSRAM, `dram_clk = 252 MHz`, 16-bit DDR, theoretical peak bandwidth `252 × 2 × 2 = 1008 MB/s`
 - Display: MIPI DSI panel `1024×768 @ 59.92 Hz`, RGB565
 - OS: Zephyr 4.2.2, linked and loaded at `0x40000000`
 - Video clips on SD card: `video720p.h264` (1280×720 raw H.264) and `video540p.mp4` (960×540 H.264 MP4)

@@ -13,7 +13,7 @@ YuzukiNeko 搭载全志 F101（`sun252i_f101`）单核 RISC-V SoC，封装内合
 硬件与系统参数：
 
 - SoC：全志 `sun252i_f101`，玄铁 C907 单核（`rv32imafdc`），L1 I-Cache / D-Cache 均为 32 KiB
-- 内存：16 MiB `APS128M` PSRAM，`dram_clk = 252 MHz`，16-bit DDR，理论峰值带宽 $252 \times 2 \times 2 = 1008\text{ MB/s}$
+- 内存：16 MiB `APS128M` PSRAM，`dram_clk = 252 MHz`，16-bit DDR，理论峰值带宽 `252 × 2 × 2 = 1008 MB/s`
 - 显示：MIPI DSI 面板 `1024×768 @ 59.92 Hz`，RGB565
 - 系统：Zephyr 4.2.2，固件链接并加载于 `0x40000000`
 - 视频素材：SD 卡上的 `video720p.h264`（1280×720 裸 H.264）与 `video540p.mp4`（960×540 H.264 MP4）
