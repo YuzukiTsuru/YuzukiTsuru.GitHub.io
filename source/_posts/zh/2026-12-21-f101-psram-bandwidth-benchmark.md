@@ -53,77 +53,56 @@ F101 片上各主设备通过 MBUS 仲裁器共享 16 MiB PSRAM 的硬件拓扑�
       <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#d97706"/>
     </marker>
   </defs>
-
-  <!-- Left: Bus Masters -->
   <rect x="14" y="14" width="248" height="292" rx="8" fill="rgba(59,130,246,0.04)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
   <text x="138" y="36" text-anchor="middle" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">片上总线主设备 (MBUS Masters)</text>
-
   <rect x="28" y="48" width="220" height="44" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.3"/>
   <text x="138" y="67" text-anchor="middle" font-size="11.5" font-weight="600" fill="#3b82f6">玄铁 C907 CPU (rv_sys, M39)</text>
   <text x="138" y="83" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">32K I$ / 32K D$ · 默认限流 500 MB/s</text>
-
   <rect x="28" y="100" width="220" height="44" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6" stroke-width="1.3"/>
   <text x="138" y="119" text-anchor="middle" font-size="11.5" font-weight="600" fill="#8b5cf6">VE 硬件视频解码器 (ve)</text>
   <text x="138" y="135" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">H.264 码流读取 + 2D 参考帧/NV12 写回</text>
-
   <rect x="28" y="152" width="220" height="44" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.3"/>
   <text x="138" y="171" text-anchor="middle" font-size="11.5" font-weight="600" fill="#10b981">G2D 2D 图形加速 (g2d)</text>
   <text x="138" y="187" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">300 MHz · Fill / Copy / CSC / 旋转 / Blend</text>
-
   <rect x="28" y="204" width="220" height="44" rx="6" fill="rgba(245,158,11,0.08)" stroke="#d97706" stroke-width="1.4"/>
   <text x="138" y="223" text-anchor="middle" font-size="11.5" font-weight="600" fill="#d97706">DE 显示引擎 (de, M16)</text>
   <text x="138" y="239" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">1024×768@60Hz · 最高优先级 prio=3</text>
-
   <rect x="28" y="256" width="220" height="38" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#64748b" stroke-width="1.2"/>
   <text x="138" y="279" text-anchor="middle" font-size="11" font-weight="600" fill="#64748b">SMHC0 / DMA 外设通道 (mahb)</text>
-
-  <!-- Arrows Masters -> MBUS -->
   <line x1="248" y1="70" x2="318" y2="118" stroke="#3b82f6" stroke-width="1.4" marker-end="url(#arr-mbus-zh-b)"/>
   <line x1="248" y1="122" x2="318" y2="138" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-mbus-zh)"/>
   <line x1="248" y1="174" x2="318" y2="158" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-mbus-zh)"/>
   <line x1="248" y1="226" x2="318" y2="178" stroke="#d97706" stroke-width="1.5" marker-end="url(#arr-mbus-zh-a)"/>
   <line x1="248" y1="275" x2="318" y2="196" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.2" stroke-dasharray="4 2" marker-end="url(#arr-mbus-zh)"/>
-
-  <!-- Middle: MBUS Arbiter & PMU -->
   <rect x="322" y="44" width="240" height="232" rx="8" fill="rgba(16,185,129,0.05)" stroke="#10b981" stroke-width="1.4"/>
   <text x="442" y="68" text-anchor="middle" font-size="12.5" font-weight="700" fill="#10b981">MBUS 仲裁器 &amp; PMU</text>
   <text x="442" y="85" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">基址 0x03102000 · 时钟 252 MHz</text>
-
   <rect x="338" y="98" width="208" height="72" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.2"/>
   <text x="442" y="118" text-anchor="middle" font-size="11" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">QoS 仲裁与限流 (MSC / BWLR)</text>
   <text x="442" y="136" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">• DE (M16): priority = 3 优先保显示</text>
   <text x="442" y="152" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">• CPU (M39): BWLR = 500 MB/s 或 0</text>
   <text x="442" y="165" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">限流寄存器 = 256 × MB/s / 252</text>
-
   <rect x="338" y="182" width="208" height="80" rx="6" fill="rgba(59,130,246,0.08)" stroke="#3b82f6" stroke-width="1.2"/>
   <text x="442" y="201" text-anchor="middle" font-size="11" font-weight="600" fill="#3b82f6">硬件带宽监控 PMU (+0x9c)</text>
   <text x="442" y="218" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">16 组 32-bit 自由累加字节计数器</text>
   <text x="442" y="234" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">rv_sys / ve / g2d / de / mahb ...</text>
   <text x="442" y="250" text-anchor="middle" font-size="9.5" fill="#d97706">注：F101 硬件 TOTAL=0，软件求和</text>
-
-  <!-- Arrow MBUS -> PSRAM -->
   <line x1="562" y1="160" x2="626" y2="160" stroke="#10b981" stroke-width="2.2" marker-end="url(#arr-mbus-zh)"/>
   <text x="594" y="148" text-anchor="middle" font-size="9.5" font-weight="600" fill="#10b981">16-bit DDR</text>
   <text x="594" y="176" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">1008 MB/s</text>
-
-  <!-- Right: 16 MiB PSRAM -->
   <rect x="630" y="14" width="276" height="292" rx="8" fill="rgba(139,92,246,0.05)" stroke="#8b5cf6" stroke-width="1.4"/>
   <text x="768" y="37" text-anchor="middle" font-size="12.5" font-weight="700" fill="#8b5cf6">16 MiB APS128M PSRAM</text>
   <text x="768" y="54" text-anchor="middle" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">0x40000000 ~ 0x40FFFFFF · 252 MHz DDR</text>
-
   <rect x="648" y="68" width="240" height="44" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#3b82f6" stroke-width="1.2"/>
   <text x="768" y="87" text-anchor="middle" font-size="10.5" font-weight="600" fill="#3b82f6">Zephyr 镜像 (.text / .rodata / .bss)</text>
   <text x="768" y="103" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">~2.25 MiB（含 227 KiB I-Cache 压测代码）</text>
-
   <rect x="648" y="120" width="240" height="42" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#d97706" stroke-width="1.2"/>
   <text x="768" y="138" text-anchor="middle" font-size="10.5" font-weight="600" fill="#d97706">DE 显示帧缓冲 (Framebuffer)</text>
   <text x="768" y="154" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">1024×768 RGB565 = 1.50 MiB（G2D 复用）</text>
-
   <rect x="648" y="170" width="240" height="58" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6" stroke-width="1.2"/>
   <text x="768" y="190" text-anchor="middle" font-size="10.5" font-weight="600" fill="#8b5cf6">VE 解码缓冲与 DPB 参考帧池</text>
   <text x="768" y="206" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">720p H.264 约 8~9 MiB / 540p 约 4.5 MiB</text>
   <text x="768" y="220" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">no_cache_ops=true 避免 CPU 刷 Cache 污染</text>
-
   <rect x="648" y="236" width="240" height="54" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981" stroke-width="1.2"/>
   <text x="768" y="256" text-anchor="middle" font-size="10.5" font-weight="600" fill="#10b981">动态堆区（按场景申请 / 用完即释）</text>
   <text x="768" y="272" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">G2D 表面 · CPU 2×2 MiB · 512 KiB 码流窗</text>
@@ -147,85 +126,59 @@ F101 片上各主设备通过 MBUS 仲裁器共享 16 MiB PSRAM 的硬件拓扑�
       <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#10b981"/>
     </marker>
   </defs>
-
-  <!-- Top Section: Thread Priority & Scheduling -->
   <rect x="14" y="12" width="892" height="122" rx="8" fill="rgba(59,130,246,0.04)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
   <text x="32" y="33" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">线程优先级分级与任务协作（防止 CPU 满载循环饿死主控与采样）</text>
-
   <rect x="30" y="48" width="160" height="70" rx="6" fill="rgba(239,68,68,0.08)" stroke="#ef4444" stroke-width="1.4"/>
   <text x="110" y="68" text-anchor="middle" font-size="11" font-weight="700" fill="#ef4444">mtop_sampler</text>
   <text x="110" y="84" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Priority = 1（最高）</text>
   <text x="110" y="100" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">定时唤醒读 PMU 寄存器</text>
   <text x="110" y="112" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">控制 in_window / done</text>
-
   <line x1="190" y1="83" x2="220" y2="83" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-flow-zh)"/>
-
   <rect x="224" y="48" width="168" height="70" rx="6" fill="rgba(139,92,246,0.08)" stroke="#8b5cf6" stroke-width="1.3"/>
   <text x="308" y="68" text-anchor="middle" font-size="11" font-weight="700" fill="#8b5cf6">主控 / VE 解码线程</text>
   <text x="308" y="84" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Priority = 5（临时提升）</text>
   <text x="308" y="100" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">SD 读码流 → vdec_feed</text>
   <text x="308" y="112" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">解码完成送 DE 显示</text>
-
   <line x1="392" y1="83" x2="422" y2="83" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-flow-zh)"/>
-
   <rect x="426" y="48" width="152" height="70" rx="6" fill="rgba(16,185,129,0.08)" stroke="#10b981" stroke-width="1.3"/>
   <text x="502" y="68" text-anchor="middle" font-size="11" font-weight="700" fill="#10b981">conc_g2d 线程</text>
   <text x="502" y="84" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Priority = 6</text>
   <text x="502" y="100" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">持续提交 g2d_blit</text>
   <text x="502" y="112" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">硬件中断唤醒零轮询</text>
-
   <line x1="578" y1="83" x2="608" y2="83" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" marker-end="url(#arr-flow-zh)"/>
-
   <rect x="612" y="48" width="152" height="70" rx="6" fill="rgba(59,130,246,0.08)" stroke="#3b82f6" stroke-width="1.3"/>
   <text x="688" y="68" text-anchor="middle" font-size="11" font-weight="700" fill="#3b82f6">conc_cpu 线程</text>
   <text x="688" y="84" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">Priority = 10</text>
   <text x="688" y="100" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">全速 memcpy / 取指</text>
   <text x="688" y="112" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">填满剩余总线周期</text>
-
   <line x1="764" y1="83" x2="794" y2="83" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.3" stroke-dasharray="3 2" marker-end="url(#arr-flow-zh)"/>
-
   <rect x="798" y="48" width="92" height="70" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#64748b" stroke-width="1.2"/>
   <text x="844" y="72" text-anchor="middle" font-size="10.5" font-weight="600" fill="#64748b">Shell</text>
   <text x="844" y="88" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">Prio = 14</text>
   <text x="844" y="104" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">结束恢复</text>
-
-  <!-- Bottom Section: Sampling Timeline Simulation -->
   <rect x="14" y="150" width="892" height="133" rx="8" fill="rgba(16,185,129,0.04)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
   <text x="32" y="171" font-size="12" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">稳态多窗口采样时序（排除冷启动与文件打开抖动）</text>
-
-  <!-- Timeline axis -->
   <line x1="36" y1="242" x2="884" y2="242" stroke="var(--endspace-text-secondary, #4b5563)" stroke-width="1.4" marker-end="url(#arr-flow-zh)"/>
-
-  <!-- Warmup -->
   <rect x="44" y="186" width="150" height="44" rx="5" fill="rgba(245,158,11,0.14)" stroke="#d97706" stroke-width="1.3"/>
   <text x="119" y="205" text-anchor="middle" font-size="11" font-weight="600" fill="#d97706">预热阶段 (Warmup)</text>
   <text x="119" y="221" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">1000 ms · 不计入统计</text>
   <text x="44" y="258" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">t = 0s</text>
-
-  <!-- Window 1 -->
   <rect x="204" y="186" width="166" height="44" rx="5" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="1.3"/>
   <text x="287" y="205" text-anchor="middle" font-size="11" font-weight="600" fill="#10b981">采样窗口 #1</text>
   <text x="287" y="221" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">1000 ms · Δbytes / Δms</text>
   <text x="204" y="258" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">t = 1s</text>
-
-  <!-- Window 2 -->
   <rect x="380" y="186" width="166" height="44" rx="5" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="1.3"/>
   <text x="463" y="205" text-anchor="middle" font-size="11" font-weight="600" fill="#10b981">采样窗口 #2</text>
   <text x="463" y="221" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">1000 ms · 统计帧/ops</text>
   <text x="380" y="258" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">t = 2s</text>
-
-  <!-- Window 3 -->
   <rect x="556" y="186" width="166" height="44" rx="5" fill="rgba(16,185,129,0.14)" stroke="#10b981" stroke-width="1.3"/>
   <text x="639" y="205" text-anchor="middle" font-size="11" font-weight="600" fill="#10b981">采样窗口 #3</text>
   <text x="639" y="221" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">1000 ms · 更新 Min/Max</text>
   <text x="556" y="258" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">t = 3s</text>
   <text x="714" y="258" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">t = 4s</text>
-
-  <!-- Output -->
   <rect x="738" y="186" width="146" height="44" rx="5" fill="rgba(59,130,246,0.12)" stroke="#3b82f6" stroke-width="1.3"/>
   <text x="811" y="205" text-anchor="middle" font-size="10.5" font-weight="600" fill="#3b82f6">汇总报告 + CSV</text>
   <text x="811" y="221" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">Avg/Min/Max · Util%</text>
-
   <text x="463" y="274" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">in_window = 1（仅在窗口内累加业务帧率与操作次数，保证业务吞吐与 PMU 采样严格对齐）</text>
 </svg>
 </div>
@@ -240,60 +193,42 @@ F101 片上各主设备通过 MBUS 仲裁器共享 16 MiB PSRAM 的硬件拓扑�
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 318" width="920" height="318" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
-  <!-- Left Panel: CPU default vs uncapped -->
   <rect x="14" y="10" width="440" height="298" rx="8" fill="rgba(59,130,246,0.03)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
   <text x="234" y="34" text-anchor="middle" font-size="12" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">CPU 四种访存模式：默认限流 vs 解除限流</text>
-
-  <!-- Legend Left -->
   <rect x="116" y="45" width="11" height="10" rx="2" fill="#93c5fd"/>
   <text x="132" y="54" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">default (499 MB/s)</text>
   <rect x="248" y="45" width="11" height="10" rx="2" fill="#2563eb"/>
   <text x="264" y="54" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">uncapped (不限流)</text>
-
-  <!-- Y axis: y=268 (0) to y=74 (1008 MB/s), height=194 => 0.19246 px per MB/s -->
   <line x1="56" y1="74" x2="56" y2="268" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1"/>
   <line x1="56" y1="268" x2="436" y2="268" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1"/>
-  <!-- 1008 peak line -->
   <line x1="56" y1="74" x2="436" y2="74" stroke="#ef4444" stroke-width="1.2" stroke-dasharray="4 3"/>
   <text x="50" y="78" text-anchor="end" font-size="9" font-weight="600" fill="#ef4444">1008</text>
-  <!-- 500 cap line: 268 - 500*0.19246 = 171.8 -->
   <line x1="56" y1="172" x2="436" y2="172" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4 3"/>
   <text x="50" y="175" text-anchor="end" font-size="9" fill="#3b82f6">500</text>
   <text x="50" y="271" text-anchor="end" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">0</text>
-
-  <!-- cpu_read: 498.7 (h=96, y=172), 896.4 (h=172.5, y=95.5) -->
   <rect x="78" y="172" width="28" height="96" rx="2" fill="#93c5fd"/>
   <text x="92" y="167" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #4b5563)">499</text>
   <rect x="110" y="96" width="28" height="172" rx="2" fill="#2563eb"/>
   <text x="124" y="90" text-anchor="middle" font-size="9" font-weight="700" fill="#2563eb">896</text>
   <text x="108" y="285" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">seq_read</text>
-
-  <!-- cpu_write: 499.0 (h=96, y=172), 955.1 (h=183.8, y=84.2) -->
   <rect x="170" y="172" width="28" height="96" rx="2" fill="#93c5fd"/>
   <text x="184" y="167" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #4b5563)">499</text>
   <rect x="202" y="84" width="28" height="184" rx="2" fill="#2563eb"/>
   <text x="216" y="79" text-anchor="middle" font-size="9" font-weight="700" fill="#2563eb">955</text>
   <text x="200" y="285" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">seq_write</text>
-
-  <!-- cpu_copy: 498.8 (h=96, y=172), 902.1 (h=173.6, y=94.4) -->
   <rect x="262" y="172" width="28" height="96" rx="2" fill="#93c5fd"/>
   <text x="276" y="167" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #4b5563)">499</text>
   <rect x="294" y="94" width="28" height="174" rx="2" fill="#2563eb"/>
   <text x="308" y="89" text-anchor="middle" font-size="9" font-weight="700" fill="#2563eb">902</text>
   <text x="292" y="285" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">memcpy</text>
-
-  <!-- cpu_stride64: 498.7 (h=96, y=172), 881.0 (h=169.5, y=98.5) -->
   <rect x="354" y="172" width="28" height="96" rx="2" fill="#93c5fd"/>
   <text x="368" y="167" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #4b5563)">499</text>
   <rect x="386" y="98" width="28" height="170" rx="2" fill="#2563eb"/>
   <text x="400" y="93" text-anchor="middle" font-size="9" font-weight="700" fill="#2563eb">881</text>
   <text x="384" y="285" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">stride64</text>
-
-  <!-- Right Panel: G2D 5 operators -->
   <rect x="466" y="10" width="440" height="298" rx="8" fill="rgba(16,185,129,0.03)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
   <text x="686" y="34" text-anchor="middle" font-size="12" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">G2D 五种 2D 算子实测带宽 (MB/s)</text>
   <text x="686" y="52" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">单 Master 压测（DE 关闭，G2D_FLAG_NO_CACHE_OPS）</text>
-
   <line x1="508" y1="74" x2="508" y2="268" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1"/>
   <line x1="508" y1="268" x2="888" y2="268" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1"/>
   <line x1="508" y1="74" x2="888" y2="74" stroke="#ef4444" stroke-width="1.2" stroke-dasharray="4 3"/>
@@ -301,32 +236,22 @@ F101 片上各主设备通过 MBUS 仲裁器共享 16 MiB PSRAM 的硬件拓扑�
   <line x1="508" y1="172" x2="888" y2="172" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="0.8" stroke-dasharray="3 3"/>
   <text x="502" y="175" text-anchor="end" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">500</text>
   <text x="502" y="271" text-anchor="end" font-size="9" fill="var(--endspace-text-secondary, #4b5563)">0</text>
-
-  <!-- g2d_copy: 878.8 (h=169, y=99) -->
   <rect x="528" y="99" width="44" height="169" rx="3" fill="#10b981"/>
   <text x="550" y="93" text-anchor="middle" font-size="9.5" font-weight="700" fill="#10b981">878.8</text>
   <text x="550" y="285" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">copy</text>
   <text x="550" y="298" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #4b5563)">87.2%</text>
-
-  <!-- g2d_fill: 820.7 (h=158, y=110) -->
   <rect x="602" y="110" width="44" height="158" rx="3" fill="#10b981"/>
   <text x="624" y="104" text-anchor="middle" font-size="9.5" font-weight="700" fill="#10b981">820.7</text>
   <text x="624" y="285" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">fill</text>
   <text x="624" y="298" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #4b5563)">81.4%</text>
-
-  <!-- g2d_blend: 757.4 (h=146, y=122) -->
   <rect x="676" y="122" width="44" height="146" rx="3" fill="#059669"/>
   <text x="698" y="116" text-anchor="middle" font-size="9.5" font-weight="700" fill="#059669">757.4</text>
   <text x="698" y="285" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">blend</text>
   <text x="698" y="298" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #4b5563)">75.1%</text>
-
-  <!-- g2d_yuv2rgb: 611.9 (h=118, y=150) -->
   <rect x="750" y="150" width="44" height="118" rx="3" fill="#0d9488"/>
   <text x="772" y="144" text-anchor="middle" font-size="9.5" font-weight="700" fill="#0d9488">611.9</text>
   <text x="772" y="285" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">yuv2rgb</text>
   <text x="772" y="298" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #4b5563)">60.7%</text>
-
-  <!-- g2d_rot90: 408.6 (h=79, y=189) -->
   <rect x="824" y="189" width="44" height="79" rx="3" fill="#d97706"/>
   <text x="846" y="183" text-anchor="middle" font-size="9.5" font-weight="700" fill="#d97706">408.6</text>
   <text x="846" y="285" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">rot90</text>
@@ -340,8 +265,6 @@ F101 片上各主设备通过 MBUS 仲裁器共享 16 MiB PSRAM 的硬件拓扑�
 <svg viewBox="0 0 920 294" width="920" height="294" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
   <rect x="14" y="10" width="892" height="274" rx="8" fill="rgba(139,92,246,0.03)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
   <text x="34" y="34" font-size="12" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">显示与视频解码通路各 Master 带宽分解（MB/s，标尺 0 ~ 600 MB/s）</text>
-
-  <!-- Legend -->
   <rect x="520" y="24" width="11" height="10" rx="2" fill="#8b5cf6"/>
   <text x="536" y="33" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">VE</text>
   <rect x="566" y="24" width="11" height="10" rx="2" fill="#10b981"/>
@@ -352,8 +275,6 @@ F101 片上各主设备通过 MBUS 仲裁器共享 16 MiB PSRAM 的硬件拓扑�
   <text x="680" y="33" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">RV_SYS</text>
   <rect x="734" y="24" width="11" height="10" rx="2" fill="#64748b"/>
   <text x="750" y="33" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">MAHB</text>
-
-  <!-- Plot x=216..732 (width=516 => 600 MB/s, scale=0.86 px per MB/s) -->
   <line x1="216" y1="48" x2="216" y2="254" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1"/>
   <line x1="388" y1="48" x2="388" y2="254" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="0.8" stroke-dasharray="3 3"/>
   <line x1="560" y1="48" x2="560" y2="254" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="0.8" stroke-dasharray="3 3"/>
@@ -362,48 +283,34 @@ F101 片上各主设备通过 MBUS 仲裁器共享 16 MiB PSRAM 的硬件拓扑�
   <text x="388" y="270" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">200</text>
   <text x="560" y="270" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">400</text>
   <text x="732" y="270" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">600 MB/s</text>
-
-  <!-- 1. VE 720p solo: ve 492.23 (423), cpu 4.89 (4), mahb 0.72 (1) => 497.85 -->
   <text x="208" y="69" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">VE 720p 纯解码 (DE关)</text>
   <rect x="216" y="55" width="423" height="19" rx="2" fill="#8b5cf6"/>
   <rect x="639" y="55" width="5" height="19" fill="#3b82f6"/>
   <text x="742" y="69" font-size="10" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">497.9 MB/s · 36.9 fps</text>
-
-  <!-- 2. VE+G2D+DE 720p: de 94.24 (81), ve 268.76 (231), g2d 60.01 (52), cpu 3.3 (3) => 426.68 -->
   <text x="208" y="98" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">VE+G2D+DE (720p)</text>
   <rect x="216" y="84" width="81" height="19" fill="#d97706"/>
   <rect x="297" y="84" width="231" height="19" fill="#8b5cf6"/>
   <rect x="528" y="84" width="52" height="19" fill="#10b981"/>
   <rect x="580" y="84" width="3" height="19" fill="#3b82f6"/>
   <text x="742" y="98" font-size="10" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">426.7 MB/s · 20.6 fps</text>
-
-  <!-- 3. VE+G2D+DE 540p: de 94.24 (81), ve 240.46 (207), g2d 70.43 (61), cpu 8.16 (7) => 413.86 -->
   <text x="208" y="127" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">VE+G2D+DE (540p)</text>
   <rect x="216" y="113" width="81" height="19" fill="#d97706"/>
   <rect x="297" y="113" width="207" height="19" fill="#8b5cf6"/>
   <rect x="504" y="113" width="61" height="19" fill="#10b981"/>
   <rect x="565" y="113" width="7" height="19" fill="#3b82f6"/>
   <text x="742" y="127" font-size="10" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">413.9 MB/s · 29.9 fps</text>
-
-  <!-- 4. VE+DE 720p: de 82.79 (71), ve 249.63 (215), cpu 4.22 (4) => 337.01 -->
   <text x="208" y="156" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">VE+DE 直出 (720p)</text>
   <rect x="216" y="142" width="71" height="19" fill="#d97706"/>
   <rect x="287" y="142" width="215" height="19" fill="#8b5cf6"/>
   <rect x="502" y="142" width="4" height="19" fill="#3b82f6"/>
   <text x="742" y="156" font-size="10" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">337.0 MB/s · 19.0 fps</text>
-
-  <!-- 5. disp_ui_refresh: de 94.24 (81), cpu 198.33 (171) => 292.57 -->
   <text x="208" y="185" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">DE + UI 整屏刷新</text>
   <rect x="216" y="171" width="81" height="19" fill="#d97706"/>
   <rect x="297" y="171" width="171" height="19" rx="2" fill="#3b82f6"/>
   <text x="742" y="185" font-size="10" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">292.6 MB/s · 59.9 fps</text>
-
-  <!-- 6. disp_rgb_static: de 94.24 (81) -->
   <text x="208" y="214" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">DE 静态 RGB565</text>
   <rect x="216" y="200" width="81" height="19" rx="2" fill="#d97706"/>
   <text x="742" y="214" font-size="10" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">94.2 MB/s · 60 Hz</text>
-
-  <!-- 7. disp_yuv_static: de 82.77 (71) -->
   <text x="208" y="243" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">DE 静态 720p NV12</text>
   <rect x="216" y="229" width="71" height="19" rx="2" fill="#d97706"/>
   <text x="742" y="243" font-size="10" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">82.8 MB/s · 60 Hz</text>
@@ -481,22 +388,16 @@ F101 固件直接从 PSRAM 取指执行，为了测出 I-Cache 失效对代码�
   <rect x="14" y="12" width="892" height="212" rx="8" fill="rgba(59,130,246,0.03)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
   <text x="34" y="36" font-size="12.5" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">PSRAM 代码执行效率阶梯衰减（相同 ALU 计算量，256 块调用 / sweep）</text>
   <text x="886" y="36" text-anchor="end" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">单位：sweeps/s（越高越快）</text>
-
-  <!-- Row 1: I-Cache Hit -->
   <text x="34" y="76" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">L1 I-Cache 命中 (solo)</text>
   <text x="34" y="92" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">RV_SYS = 0.00 MB/s</text>
   <rect x="228" y="60" width="540" height="30" rx="5" fill="#10b981"/>
   <text x="778" y="80" font-size="11.5" font-weight="700" fill="#10b981">4018.0 (100.0%)</text>
-
-  <!-- Row 2: I-Cache Miss solo -->
   <text x="34" y="132" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">PSRAM 取指 (solo)</text>
   <text x="34" y="148" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">RV_SYS = 279.3 MB/s</text>
   <rect x="228" y="116" width="176" height="30" rx="5" fill="#3b82f6"/>
   <rect x="404" y="116" width="364" height="30" rx="5" fill="rgba(59,130,246,0.08)" stroke="#3b82f6" stroke-width="1" stroke-dasharray="4 3"/>
   <text x="586" y="135" text-anchor="middle" font-size="10" fill="#3b82f6">降速 3.06×（受 PSRAM 取指延迟约束）</text>
   <text x="778" y="136" font-size="11.5" font-weight="700" fill="#3b82f6">1311.7 (32.6%)</text>
-
-  <!-- Row 3: I-Cache Miss under 4-master contention -->
   <text x="34" y="188" font-size="11.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">4-Master 并发取指</text>
   <text x="34" y="204" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">VE+G2D+DE 满载 · 63.2 MB/s</text>
   <rect x="228" y="172" width="31" height="30" rx="4" fill="#ef4444"/>
@@ -518,8 +419,6 @@ F101 固件直接从 PSRAM 取指执行，为了测出 I-Cache 失效对代码�
 <svg viewBox="0 0 920 436" width="920" height="436" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
   <rect x="14" y="10" width="892" height="416" rx="8" fill="rgba(59,130,246,0.03)" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1.2"/>
   <text x="34" y="34" font-size="12.5" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">单 Master 极限 vs 多 Master 满载并发 PSRAM 带宽堆叠对比（理论峰值 1008 MB/s）</text>
-
-  <!-- Legend -->
   <rect x="34" y="46" width="12" height="10" rx="2" fill="#3b82f6"/>
   <text x="51" y="55" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">RV_SYS (CPU)</text>
   <rect x="142" y="46" width="12" height="10" rx="2" fill="#8b5cf6"/>
@@ -530,82 +429,58 @@ F101 固件直接从 PSRAM 取指执行，为了测出 I-Cache 失效对代码�
   <text x="331" y="55" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">DE (显示)</text>
   <rect x="404" y="46" width="12" height="10" rx="2" fill="#64748b"/>
   <text x="421" y="55" font-size="10" fill="var(--endspace-text-secondary, #4b5563)">MAHB (SD)</text>
-
-  <!-- Plot area: x=214..780 (width=566 => 1008 MB/s, scale=0.5615 px per MB/s) -->
-  <!-- Gridlines: 0, 250, 500 (cap), 750, 1008 (peak) -->
   <line x1="214" y1="68" x2="214" y2="394" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="1"/>
   <line x1="354" y1="68" x2="354" y2="394" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="0.8" stroke-dasharray="3 3"/>
   <line x1="495" y1="68" x2="495" y2="394" stroke="#3b82f6" stroke-width="1.1" stroke-dasharray="4 3"/>
   <line x1="635" y1="68" x2="635" y2="394" stroke="var(--endspace-border-base, #cbd5e1)" stroke-width="0.8" stroke-dasharray="3 3"/>
   <line x1="780" y1="68" x2="780" y2="394" stroke="#ef4444" stroke-width="1.4" stroke-dasharray="5 3"/>
-
   <text x="214" y="410" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">0</text>
   <text x="354" y="410" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">250</text>
   <text x="495" y="410" text-anchor="middle" font-size="9.5" font-weight="600" fill="#3b82f6">500 (CPU 限流线)</text>
   <text x="635" y="410" text-anchor="middle" font-size="9.5" fill="var(--endspace-text-secondary, #4b5563)">750</text>
   <text x="780" y="410" text-anchor="middle" font-size="9.5" font-weight="600" fill="#ef4444">1008 MB/s (峰值)</text>
-
-  <!-- Row 1: cpu_write uncapped (955.06) -->
   <text x="206" y="88" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">cpu_write (uncapped)</text>
   <rect x="214" y="74" width="536" height="20" rx="3" fill="#3b82f6"/>
   <text x="788" y="88" font-size="10.5" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">955.1 (94.7%)</text>
-
-  <!-- Row 2: g2d_copy (g2d 878.8 + cpu 3.5 = 882.3) -->
   <text x="206" y="120" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">g2d_copy (单路)</text>
   <rect x="214" y="106" width="493" height="20" rx="3" fill="#10b981"/>
   <rect x="707" y="106" width="2" height="20" fill="#3b82f6"/>
   <text x="788" y="120" font-size="10.5" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">882.3 (87.5%)</text>
-
-  <!-- Row 3: conc_g2d_cpu_de uncapped (de 94.3 + g2d 321.7 + cpu 343.3 = 759.2) -->
   <text x="206" y="152" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">3路: DE+G2D+CPU (不限)</text>
   <rect x="214" y="138" width="53" height="20" fill="#d97706"/>
   <rect x="267" y="138" width="181" height="20" fill="#10b981"/>
   <rect x="448" y="138" width="193" height="20" rx="2" fill="#3b82f6"/>
   <text x="788" y="152" font-size="10.5" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">759.2 (75.3%)</text>
-
-  <!-- Row 4: conc_g2d_cpu_de default (de 94.3 + g2d 399.2 + cpu 259.3 = 752.7) -->
   <text x="206" y="184" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">3路: DE+G2D+CPU (默认)</text>
   <rect x="214" y="170" width="53" height="20" fill="#d97706"/>
   <rect x="267" y="170" width="224" height="20" fill="#10b981"/>
   <rect x="491" y="170" width="146" height="20" rx="2" fill="#3b82f6"/>
   <text x="788" y="184" font-size="10.5" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">752.7 (74.7%)</text>
-
-  <!-- Row 5: conc_ve_g2d_de (de 46.6 + ve 209.2 + g2d 357.7 + cpu 14.3 = 628.3) -->
   <text x="206" y="216" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">3路: VE+G2D+DE (540p)</text>
   <rect x="214" y="202" width="26" height="20" fill="#d97706"/>
   <rect x="240" y="202" width="118" height="20" fill="#8b5cf6"/>
   <rect x="358" y="202" width="201" height="20" fill="#10b981"/>
   <rect x="559" y="202" width="8" height="20" rx="2" fill="#3b82f6"/>
   <text x="788" y="216" font-size="10.5" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">628.3 (62.3%)</text>
-
-  <!-- Row 6: conc_all_mem uncapped (de 46.6 + ve 155.0 + g2d 212.3 + cpu 211.6 = 626.0) -->
   <text x="206" y="248" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">4路全满载 (uncapped)</text>
   <rect x="214" y="234" width="26" height="20" fill="#d97706"/>
   <rect x="240" y="234" width="87" height="20" fill="#8b5cf6"/>
   <rect x="327" y="234" width="119" height="20" fill="#10b981"/>
   <rect x="446" y="234" width="119" height="20" rx="2" fill="#3b82f6"/>
   <text x="788" y="248" font-size="10.5" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">626.0 (62.1%)</text>
-
-  <!-- Row 7: cpu_write default (499.0) -->
   <text x="206" y="280" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">cpu_write (默认限流)</text>
   <rect x="214" y="266" width="280" height="20" rx="3" fill="#3b82f6"/>
   <text x="788" y="280" font-size="10.5" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">499.0 (49.5%)</text>
-
-  <!-- Row 8: ve 720p solo (ve 492.2 + cpu 4.9 + mahb 0.7 = 497.9) -->
   <text x="206" y="312" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">VE 720p 纯解码 (DE关)</text>
   <rect x="214" y="298" width="276" height="20" rx="3" fill="#8b5cf6"/>
   <rect x="490" y="298" width="3" height="20" fill="#3b82f6"/>
   <text x="788" y="312" font-size="10.5" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">497.9 (49.4%)</text>
-
-  <!-- Row 9: ve_g2d_disp 720p (de 94.2 + ve 268.8 + g2d 60.0 + cpu 3.3 = 426.7) -->
   <text x="206" y="344" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">VE+G2D+DE (720p 串行)</text>
   <rect x="214" y="330" width="53" height="20" fill="#d97706"/>
   <rect x="267" y="330" width="151" height="20" fill="#8b5cf6"/>
   <rect x="418" y="330" width="34" height="20" fill="#10b981"/>
   <rect x="452" y="330" width="2" height="20" fill="#3b82f6"/>
   <text x="788" y="344" font-size="10.5" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">426.7 (42.3%)</text>
-
-  <!-- Row 10: disp_rgb_static (de 94.2) -->
   <text x="206" y="376" text-anchor="end" font-size="10.5" font-weight="600" fill="var(--endspace-text-primary, #1f2937)">DE 静态 RGB565 扫描</text>
   <rect x="214" y="362" width="53" height="20" rx="3" fill="#d97706"/>
   <text x="788" y="376" font-size="10.5" font-weight="700" fill="var(--endspace-text-primary, #1f2937)">94.2 (9.4%)</text>
