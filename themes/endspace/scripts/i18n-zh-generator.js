@@ -78,7 +78,9 @@ function escapeXml(str) {
 }
 
 hexo.extend.filter.register('post_permalink', function (permalink) {
-  return String(permalink || '').replace(/^live\/en\//, 'live/');
+  return String(permalink || '')
+    .replace(/^\/+/, '')
+    .replace(/^live\/en\//, 'live/');
 });
 
 hexo.extend.generator.register('i18n_zh_mirror', function () {
@@ -314,10 +316,11 @@ hexo.extend.generator.register('i18n_zh_mirror', function () {
       const catsXml = p.categories.data
         .map(c => `<category>${escapeXml(c.name)}</category>`)
         .join('');
+      const cleanUrl = '/' + p.path.replace(/^\/+/, '').replace(/\/index\.html$/, '/');
       return (
         `<entry>` +
         `<title>${escapeXml(p.title)}</title>` +
-        `<url>/${escapeXml(p.path)}</url>` +
+        `<url>${escapeXml(cleanUrl)}</url>` +
         `<date>${p.date.toISOString()}</date>` +
         `<content type="html"><![CDATA[${p.content.replace(/\]\]>/g, ']]]]><![CDATA[>')}]]></content>` +
         `<categories>${catsXml}</categories>` +

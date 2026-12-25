@@ -3,6 +3,7 @@
   'use strict';
 
   var index = null;
+  var indexPath = null;
   var pending = null;
 
   function text(node, sel) {
@@ -36,11 +37,27 @@
     return escaped.replace(re, '<span class="search-hit">$1</span>');
   }
 
-  function loadIndex() {
-    if (index) return Promise.resolve(index);
-    if (pending) return pending;
+  function getSearchPath() {
+    if (location.pathname === '/zh' || location.pathname.indexOf('/zh/') === 0) {
+      return '/zh/search.xml';
+    }
     var meta = document.querySelector('meta[name="aic-search-path"]');
-    var searchPath = (meta && meta.content) || '/search.xml';
+    return (meta && meta.content) || '/search.xml';
+  }
+
+  function normalizeUrl(raw) {
+    var u = String(raw || '').trim();
+    if (!u) return '/';
+    if (/^https?:\/\//i.test(u)) return u;
+    return '/' + u.replace(/^\/+/, '');
+  }
+
+  function loadIndex() {
+    var searchPath = getSearchPath();
+    if (index && indexPath === searchPath) return Promise.resolve(index);
+    if (pending && indexPath === searchPath) return pending;
+    indexPath = searchPath;
+    index = null;
     pending = fetch(searchPath, { credentials: 'same-origin' })
       .then(function (r) {
         return r.text();
@@ -57,7 +74,7 @@
           var tg = tags(e, 'tags', 'tag');
           index.push({
             title: title,
-            url: text(e, 'url'),
+            url: normalizeUrl(text(e, 'url')),
             content: content,
             date: text(e, 'date'),
             categories: cats,
