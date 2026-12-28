@@ -43,7 +43,7 @@
   },
   "dependencies": {
     "@fontsource/inter": "^5.2.8",
-    "@fontsource/jetbrains-mono": "^5.2.8",
+    "@fontsource/jetbrains-mono": "^6.0.0",
     "@fortawesome/fontawesome-free": "^7.2.0",
     "cheerio": "^1.0.0-rc.12",
     "hexo": "^8.1.2",
