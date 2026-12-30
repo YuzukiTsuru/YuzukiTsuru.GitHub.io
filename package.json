@@ -42,7 +42,7 @@
     "version": "8.1.2"
   },
   "dependencies": {
-    "@fontsource/inter": "^5.2.8",
+    "@fontsource/inter": "^6.0.1",
     "@fontsource/jetbrains-mono": "^5.2.8",
     "@fortawesome/fontawesome-free": "^7.2.0",
     "cheerio": "^1.0.0-rc.12",
