@@ -10,6 +10,8 @@
 }
 
 :root {
+  color-scheme: light;
+
   --endspace-bg-base: #fafafa;
   --endspace-bg-primary: #fff;
   --endspace-bg-secondary: #f4f4f5;
@@ -25,6 +27,9 @@
   --endspace-border-base: #e4e4e7;
   --endspace-border-active: #fbfb45;
   --endspace-grid-color: rgb(0, 0, 0, 0.03);
+  --endspace-scrollbar-thumb: rgb(110, 118, 129, 0.35);
+  --endspace-scrollbar-thumb-hover: rgb(110, 118, 129, 0.58);
+  --endspace-scrollbar-thumb-active: rgb(110, 118, 129, 0.78);
   --endspace-shadow-base:
     0 1px 2px rgb(0, 0, 0, 0.04), 0 2px 4px rgb(0, 0, 0, 0.04), 0 4px 8px rgb(0, 0, 0, 0.04);
   --endspace-shadow-hover:
@@ -33,6 +38,8 @@
 }
 
 .dark {
+  color-scheme: dark;
+
   --endspace-bg-base: #09090b;
   --endspace-bg-primary: #18181b;
   --endspace-bg-secondary: #27272a;
@@ -48,6 +55,9 @@
   --endspace-border-base: #27272a;
   --endspace-border-active: #fbfb45;
   --endspace-grid-color: rgb(255, 255, 255, 0.02);
+  --endspace-scrollbar-thumb: rgb(139, 148, 158, 0.32);
+  --endspace-scrollbar-thumb-hover: rgb(139, 148, 158, 0.56);
+  --endspace-scrollbar-thumb-active: rgb(201, 209, 217, 0.72);
   --endspace-shadow-base:
     0 1px 2px rgb(0, 0, 0, 0.2), 0 2px 4px rgb(0, 0, 0, 0.15), 0 4px 8px rgb(0, 0, 0, 0.1);
   --endspace-shadow-hover:

@@ -52,7 +52,7 @@ endspace:
   article_adjacent: true
 
   i18n:
-    enable: true
+    enable: false
     default_lang: en
     zh_prefix: zh
     zh_posts_dir: _posts/zh

@@ -412,6 +412,56 @@
   box-shadow: var(--endspace-shadow-base);
 }
 
+// Custom horizontal scrollbars for code blocks, tables, diagrams, and display math
+#notion-article figure.highlight,
+#notion-article pre,
+#notion-article .table-container,
+#notion-article .d2-diagram,
+#notion-article mjx-container[display="true"],
+#notion-article div[style*="overflow-x: auto"] {
+  -webkit-overflow-scrolling: touch;
+
+  &::-webkit-scrollbar {
+    height: 8px;
+    width: 8px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: var(--endspace-scrollbar-thumb);
+    border-radius: 9999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+    transition: background-color 0.2s ease;
+
+    &:hover {
+      background-color: var(--endspace-scrollbar-thumb-hover);
+    }
+
+    &:active {
+      background-color: var(--endspace-scrollbar-thumb-active);
+    }
+  }
+
+  &::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  &::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--endspace-scrollbar-thumb) transparent;
+  }
+}
+
 // Mobile MathJax scaling and overflow
 @media (width <= 768px) {
   #notion-article mjx-container[display="true"] {

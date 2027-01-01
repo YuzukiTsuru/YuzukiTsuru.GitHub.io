@@ -86,13 +86,44 @@ hexo.extend.filter.register('post_permalink', function (permalink) {
 hexo.extend.generator.register('i18n_zh_mirror', function () {
   const themeEndspace = (hexo.theme.config && hexo.theme.config.endspace) || {};
   const i18nCfg = themeEndspace.i18n || {};
-  if (i18nCfg.enable === false) return [];
+  const i18nEnabled = i18nCfg.enable !== false;
 
-  const zhDir = path.join(hexo.source_dir, i18nCfg.zh_posts_dir || '_posts/zh');
   const i18nPages = Array.isArray(i18nCfg.pages)
     ? i18nCfg.pages
     : ['aboutme', 'friends', 'promotion'];
-  if (!fs.existsSync(zhDir)) return [];
+
+  const routes = [];
+
+  // Static pages (<page>/en/index.md -> /<page>/, and /zh/<page>/ only when i18n is enabled)
+  for (const pageName of i18nPages) {
+    const variants = [{ sub: 'en', outPath: `${pageName}/index.html`, lang: 'en' }];
+    if (i18nEnabled) {
+      variants.push({ sub: 'zh', outPath: `zh/${pageName}/index.html`, lang: 'zh-CN' });
+    }
+    for (const v of variants) {
+      const mdPath = path.join(hexo.source_dir, pageName, v.sub, 'index.md');
+      if (!fs.existsSync(mdPath)) continue;
+      const parsedPage = yfm.parse(fs.readFileSync(mdPath, 'utf8'));
+      const layoutName = parsedPage.layout || 'page';
+      const bodyHtml = parsedPage._content
+        ? hexo.render.renderSync({ text: parsedPage._content, engine: 'markdown' })
+        : '';
+      routes.push({
+        path: v.outPath,
+        layout: [layoutName],
+        data: {
+          lang: v.lang,
+          title: parsedPage.title || pageName,
+          content: bodyHtml
+        }
+      });
+    }
+  }
+
+  if (!i18nEnabled) return routes;
+
+  const zhDir = path.join(hexo.source_dir, i18nCfg.zh_posts_dir || '_posts/zh');
+  if (!fs.existsSync(zhDir)) return routes;
 
   const files = fs
     .readdirSync(zhDir)
@@ -187,8 +218,6 @@ hexo.extend.generator.register('i18n_zh_mirror', function () {
     });
   }
 
-  const routes = [];
-
   // 1. Chinese Homepage (/zh/)
   routes.push({
     path: 'zh/index.html',
@@ -275,32 +304,6 @@ hexo.extend.generator.register('i18n_zh_mirror', function () {
         posts: t.posts
       }
     });
-  }
-
-  // 6. Bilingual Static Pages (<page>/en/index.md -> /<page>/, <page>/zh/index.md -> /zh/<page>/)
-  for (const pageName of i18nPages) {
-    const variants = [
-      { sub: 'en', outPath: `${pageName}/index.html`, lang: 'en' },
-      { sub: 'zh', outPath: `zh/${pageName}/index.html`, lang: 'zh-CN' }
-    ];
-    for (const v of variants) {
-      const mdPath = path.join(hexo.source_dir, pageName, v.sub, 'index.md');
-      if (!fs.existsSync(mdPath)) continue;
-      const parsedPage = yfm.parse(fs.readFileSync(mdPath, 'utf8'));
-      const layoutName = parsedPage.layout || 'page';
-      const bodyHtml = parsedPage._content
-        ? hexo.render.renderSync({ text: parsedPage._content, engine: 'markdown' })
-        : '';
-      routes.push({
-        path: v.outPath,
-        layout: [layoutName],
-        data: {
-          lang: v.lang,
-          title: parsedPage.title || pageName,
-          content: bodyHtml
-        }
-      });
-    }
   }
 
   routes.push({

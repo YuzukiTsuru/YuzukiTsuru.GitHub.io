@@ -24,6 +24,7 @@
       </div>
     </a>
     <div class="flex items-center gap-2">
+      <% if (theme.endspace && theme.endspace.i18n && theme.endspace.i18n.enable !== false) { %>
       <a
         href="<%- url_for(langSwitchUrl(page)) %>"
         data-no-swup
@@ -33,6 +34,7 @@
       >
         <%= isZhPage(page) ? 'EN' : '中' %>
       </a>
+      <% } %>
       <button
         id="mobilenav-toggle"
         class="w-10 h-10 flex items-center justify-center<% if (typeof isHomepage !== 'undefined' && isHomepage) { %> text-white<% } else { %> text-[var(--endspace-text-primary)]<% } %>"
