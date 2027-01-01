@@ -1,19 +1,17 @@
 ---
-title: 全志 V821（sun300iw1）UDC 内部 DMA 大包损坏专项排查：不是芯片缺陷，是被藏进闭源 OpenSBI 的 0x441005c0
+title: 全志 V821 UDC 内部 DMA 地址偏移故障分析
 date: 2027-01-01 10:20:00
 tags: [Allwinner, V821, RISC-V, USB, UDC, DMA, OpenSBI, Linux, Debugging]
 ---
 
-# 结论与现象
+# 1. 故障结论与实验现象
 
-先给结论：全志 V821B（`sun300iw1p1`）上 `sunxi_usb_udc` 开启内部 DMA（`dma_enable=1`）时 `>= 512 B` 传输数据损坏，**不是芯片硬件缺陷，也不是 RISC-V D-Cache 一致性问题**。
+在全志 V821B（`sun300iw1p1`）平台上，`sunxi_usb_udc` 启用内部 DMA（`dma_enable=1`）时发生 `>= 512 B` 传输数据损坏。经寄存器级观测与固件反汇编证实，该故障既非芯片硬件缺陷，亦非 RISC-V D-Cache 一致性问题，而是由以下两项因素叠加所致：
 
-真正的原因是两件事叠加在一起：
+1. V821 的 UDC 内部 DMA 地址模式寄存器 `0x441005c0`（`USBC_REG_o_DMA_WORDADD_BYPASS`，仅 bit 0 可写）硬件复位默认值为 `0`（字地址模式）。在该模式下，DMA 控制器将写入 `USBC_REG_DMA_SDRAM_ADD` 的 32 位地址左移 2 位后再发往总线。
+2. 原厂 Linux 驱动 `sunxi_udc_dma.c` 直接向 `USBC_REG_DMA_SDRAM_ADD` 写入字节地址，未显式配置 `0x441005c0`。原厂固件之所以正常运行，是因为 `writel(1, 0x441005c0)` 被置于闭源 `opensbi_sun300iw1p1.bin` 的私有 SBI 调用 `sunxi_usb_ctrl(11, ...)` 中。切换至开源 OpenSBI 1.9 后，该私有 ecall 返回 `-ENOSYS`，`0x441005c0` 保持复位值 `0`，导致所有大包 DMA 传输产生 4 倍地址偏移。
 
-1. V821 的 UDC 内部 DMA 地址模式寄存器 `0x441005c0`（`USBC_REG_o_DMA_WORDADD_BYPASS`，仅 bit 0 可写）硬件复位默认值为 `0`（字地址模式）。在该模式下，DMA 硬件会把写入 `USBC_REG_DMA_SDRAM_ADD` 的 32 位地址**左移 2 位**后再发往总线。
-2. 原厂 Linux 驱动 `sunxi_udc_dma.c` 直接向 `USBC_REG_DMA_SDRAM_ADD` 写入字节地址，却没有写 `0x441005c0`。原厂固件能正常工作，是因为全志把 `writel(1, 0x441005c0)` 藏进了闭源 `opensbi_sun300iw1p1.bin` 的私有 SBI 调用 `sunxi_usb_ctrl(11, ...)` 中。切换到开源 OpenSBI 1.9 后，该私有 ecall 返回 `-ENOSYS`，`0x441005c0` 停留在 `0`，于是所有大包 DMA 读写全部发生地址乘 4 越界。
-
-在 Avaota F1 上适配 USB ADB 时，这一现象表现得很有迷惑性：`adb shell` 执行短命令一切正常，但只要输出超过 512 字节或执行 `adb pull`，主机收到的就会是夹杂着内核内存的乱码。在早期抓取的 `adb pull` 数据块里能直接看到 `0x20e000cf`、`0x20e004cf` 样式的连续 Sv32 页表项。后来用固定文本 `/tmp/pat.txt`（128 行，每行 50 字节）复现，前 53 行完好无损，从第 54 行开始突然插入整整 512 字节的二进制内容（32 组 16 字节重复结构），紧接着又恢复正常文本：
+在 Avaota F1 上验证 USB FunctionFS ADB 时，该故障表现为：`adb shell` 短输出正常，而长度达到或超过 512 B 的响应及 `adb pull` 会混入非预期内核内存数据。早期抓包数据中可观测到 `0x20e000cf`、`0x20e004cf` 等连续 Sv32 页表项。使用确定性测试文件 `/tmp/pat.txt`（128 行，每行 50 B）复现时，前 53 行数据完好，第 54 行位置出现连续 512 B 二进制数据（32 组 16 B 周期结构），随后文本恢复正常：
 
 ```text
 LINE0051:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789----
@@ -24,20 +22,20 @@ LINE0052:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789----
 NE0063:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789----
 ```
 
-把这 16 字节按 RISC-V 小端指令解码，正是标准 4 指令 PLT 跳转桩：
+将上述 16 B 按 RISC-V 小端指令格式解码，可确认为标准 4 指令 PLT 跳转桩：
 
 - `0x00019e17`：`auipc t3, 0x19`
 - `0x2d0e2e03`：`lw t3, ...`
 - `0x000e0367`：`jalr t1, t3, 0`
 - `0x00000013`：`nop`
 
-也就是说，UDC 内部 DMA 并没有把原始缓冲区的数据"算坏"，而是从另一块完全不同的物理内存里把 RISC-V 可执行代码段读出来发给了 USB 主机。
+上述现象表明，UDC 内部 DMA 并未破坏原始缓冲区内容，而是自另一物理内存区域读取了可执行代码段并发送至 USB 主机。
 
 ---
 
-# 驱动源码分析：为什么只在大包触发，以及半截 `dma_wordaddr_bypass`
+# 2. 驱动源码分析：512 B 阈值与未落地的 `dma_wordaddr_bypass`
 
-在 `bsp/drivers/usb/sunxi_usb/udc/sunxi_udc.c` 里，决定一次传输走 PIO 还是走内部 DMA 的条件写在 `big_req` 宏里：
+在 `bsp/drivers/usb/sunxi_usb/udc/sunxi_udc.c` 中，传输路径在 PIO 与内部 DMA 之间的切换条件由 `big_req` 宏决定：
 
 ```c
 #define big_req(req, ep) ((req->req.length != req->req.actual) \
@@ -52,9 +50,9 @@ NE0063:ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789----
 					&& is_dma_enable())
 ```
 
-High-Speed Bulk 端点的 `maxpacket` 是 512 字节。小于 512 字节的控制应答和短命令全走 `pio_write_fifo()` / `pio_read_fifo()`（CPU 直接读写 FIFO 寄存器），因此短命令正常。一旦 `req->req.length >= 512`，驱动就会切到 `dma_write_fifo()` / `dma_read_fifo()`，先通过 `dma_map_single()` 拿到物理地址 `req->req.dma`，再交给 `sunxi_udc_dma_set_config()`。
+High-Speed Bulk 端点的 `maxpacket` 为 512 B。长度小于 512 B 的请求通过 `pio_write_fifo()` / `pio_read_fifo()` 由 CPU 直接读写 FIFO 寄存器，故短命令不受影响；一旦 `req->req.length >= 512`，驱动转入 `dma_write_fifo()` / `dma_read_fifo()`，经 `dma_map_single()` 获取物理地址 `req->req.dma` 后提交至 `sunxi_udc_dma_set_config()`。
 
-继续往 `bsp/drivers/usb/sunxi_usb/include/sunxi_usb_bsp.h` 与 `sunxi_udc_dma.c` 里追查，可以看到几处残留线索。头文件专门为 `CONFIG_ARCH_SUN300IW1` 定义了 `0x05c0` 寄存器偏移：
+进一步查阅 `bsp/drivers/usb/sunxi_usb/include/sunxi_usb_bsp.h` 与 `sunxi_udc_dma.c`，可见头文件已为 `CONFIG_ARCH_SUN300IW1` 单独定义了 `0x05c0` 偏移量：
 
 ```c
 #if IS_ENABLED(CONFIG_ARCH_SUN300IW1)
@@ -78,7 +76,7 @@ else
 	sunxi_udc_io->dma_wordaddr_bypass = (__u32)DMA_ADDR_INVALID;
 ```
 
-但在真正配置硬件寄存器的 `sunxi_dma_set_config()`（`sunxi_udc_dma.c` 第 134–188 行）里，只写了通道配置、SDRAM 地址、传输字节数和中断使能，`pcfg->dma_wordaddr_bypass` 除了在调试开关打开时打一行日志外，**从未写进 `USBC_REG_DMA_WORDADD_BYPASS`**。板级 `sun300iw1p1.dtsi` 的 `udc-controller@44100000` 节点里也同样没有配置 `aw,dma_wordaddr_bypass`。开机日志里可以直接看到这一状态：
+但在实际写入硬件寄存器的 `sunxi_dma_set_config()`（`sunxi_udc_dma.c` 第 134–188 行）中，函数仅配置了通道控制、SDRAM 地址、字节计数与中断使能，`pcfg->dma_wordaddr_bypass` 仅用于调试输出，未写入 `USBC_REG_DMA_WORDADD_BYPASS`。同时，`sun300iw1p1.dtsi` 的 `udc-controller@44100000` 节点亦未声明 `aw,dma_wordaddr_bypass`。内核启动日志验证了该状态：
 
 ```text
 [    0.091804] sunxi_usb_udc 44100000.udc-controller: UDC Inner DMA Feature - wordaddr: -1, extend: disabled
@@ -86,9 +84,9 @@ else
 
 ---
 
-# 实板寄存器抓包与地址移位验证
+# 3. 硬件寄存器观测与地址左移验证
 
-打开 `dma_enable=1` 复现上述 `/tmp/pat.txt` 乱码后，通过串口用 `devmem` 直接读出 `44100000.udc-controller` 的内部 DMA 通道 0 寄存器：
+在 `dma_enable=1` 状态下复现 `/tmp/pat.txt` 数据异常后，经串口使用 `devmem` 读取 `44100000.udc-controller` 内部 DMA 通道 0 寄存器：
 
 ```text
 0x44100540 (DMA_CHAN_CFN0)    = 0x02000002   # burst=512 (0x200), dir=0 (TX), ep=2
@@ -98,13 +96,13 @@ else
 0x441005c0 (WORDADD_BYPASS)   = 0x00000000   # 仍处于硬件复位默认值 0
 ```
 
-按 `USBC_BP_DMA_WORDADD_ALIGN = 0` 的含义推算：如果硬件把 `0x80D37400` 当作 32 位字地址左移 2 位，得到的总线地址是 `0x2_034D_D000`。Avaota F1 板载 64 MiB DDR2（物理范围 `0x80000000 ~ 0x83FFFFFF`），DRAM 控制器按 64 MiB 取模回卷后，实际命中的物理地址应该是：
+依据 `USBC_BP_DMA_WORDADD_ALIGN = 0` 的定义，若硬件将 `0x80D37400` 视作 32 位字地址并左移 2 位，总线地址为 `0x2_034D_D000`。在 64 MiB DDR2（物理区间 `0x80000000 ~ 0x83FFFFFF`）下经 64 MiB 取模回卷，实际访问物理地址应为：
 
 ```text
 ((0x80D37400 << 2) & 0x03FFFFFF) | 0x80000000 = 0x834DD000
 ```
 
-马上在串口上用 `devmem` 分别读取 `0x80D37400` 和 `0x834DD000` 处的物理内存，结果一锤定音：
+随后通过 `devmem` 读取 `0x80D37400` 与 `0x834DD000` 两处物理内存，观测结果与推算完全吻合：
 
 ```text
 0x80D37400: 0xC0936400 0x33353030 0x4342413A 0x47464544
@@ -116,7 +114,7 @@ else
             \x17\x9e\x01\x00 \x03.\x0e- g\x03\x0e\x00 \x13\x00\x00\x00 <- 与 USB 收到的数据逐字节一致
 ```
 
-`0x80D37400` 首字 `0xC0936400` 是 `kfree` 释放后 SLUB 写入的空闲链表指针，后面紧跟 `0053:ABCDEFG...`，证明 `0x80D37400` 确系本次 `adbd` 发包缓冲。而 `0x834DD000` 读出的 16 字节与主机 USB 抓到的乱码逐位相等。这也顺带解释了早期为什么会看到 `0x20e000cf` 这种 Sv32 页表项：那次 `req->req.dma << 2` 回卷后刚好落在了内核页表页里。
+`0x80D37400` 首字 `0xC0936400` 为 `kfree` 释放后的 SLUB 空闲链表指针，其后紧接 `0053:ABCDEFG...`，表明 `0x80D37400` 确系本次 `adbd` 发送缓冲区；而 `0x834DD000` 读出的 16 B 与主机侧接收到的异常字节完全一致。此前观测到 `0x20e000cf` 等 Sv32 页表项的原因亦由此明确：该次传输中 `req->req.dma << 2` 回卷后恰好落入内核页表区域。
 
 两种地址模式下的总线寻址路径对比如下：
 
@@ -165,22 +163,20 @@ else
 </svg>
 </div>
 
-顺便测了一下 `0x441005c0` 的可写位宽：写入 `0xFFFFFFFF` 后读回 `0x00000001`，说明硬件只实现了 bit 0，是一个全局开关位。而且这件事比单纯读错数据更危险：Bulk IN 只是把内核内存泄漏到 USB 上，如果带着 `0x441005c0 = 0` 执行 Bulk OUT（比如 `adb push`），UDC DMA 会把主机发来的文件直接覆写到 `0x80000000 | ((dma_addr << 2) & 0x03FFFFFF)` 处的任意内核 RAM，轻则程序崩溃，重则静默损坏文件系统。
+位宽测试显示，向 `0x441005c0` 写入 `0xFFFFFFFF` 后回读值为 `0x00000001`，证实该寄存器仅实现 bit 0 作为全局模式位。需要指出的是，在 `0x441005c0 = 0` 条件下，Bulk IN 仅导致非目标内存泄露，而 Bulk OUT（如 `adb push`）会将主机写入数据覆写至 `0x80000000 | ((dma_addr << 2) & 0x03FFFFFF)` 处的任意内核 RAM，进而引发系统崩溃或静默内存破坏。
 
 ---
 
-# 追查原厂固件怎么能跑通：反汇编闭源 OpenSBI
+# 4. 闭源 OpenSBI 反汇编分析
 
-既然原厂 `sunxi_udc_dma.c` 没写 `0x441005c0`，那 Tina V821 官方固件是怎么让 UDC DMA 正常工作的？
-
-翻到 `sunxi_udc.c` 第 3444 行的 `sunxi_udc_enable()`，有一句不起眼的注释和外部函数调用：
+为明确原厂固件在 `sunxi_udc_dma.c` 未写 `0x441005c0` 的情况下何以正常运行，分析 `sunxi_udc.c` 第 3444 行的 `sunxi_udc_enable()`，可见其中存在对 `sunxi_usb_ctrl(11, (u32)dev)` 的外部调用：
 
 ```c
 	/* new features of dma, choose which mode to use here, you can refer to the spec.*/
 	sunxi_usb_ctrl(11, (u32)dev);
 ```
 
-全局搜 `sunxi_usb_ctrl`，定义在 `arch/riscv/andesv5/sbi.c` 第 170 行，竟然是一个私有 SBI ecall：
+检索 `sunxi_usb_ctrl` 定义，位于 `arch/riscv/andesv5/sbi.c` 第 170 行，实质为一条私有 SBI 扩展调用：
 
 ```c
 int sunxi_usb_ctrl(int id, u32 data)
@@ -191,7 +187,7 @@ int sunxi_usb_ctrl(int id, u32 data)
 }
 ```
 
-用工具链反汇编 Tina SDK 自带的闭源固件 `device/config/chips/v821/bin/opensbi_sun300iw1p1.bin`，顺着 `0x80fc679c` 的分发函数和位于 `0x80fce3e4` 的 6 项相对跳转表，找到 `id = 8 ~ 13` 各自的入口：
+反汇编 Tina SDK 闭源镜像 `device/config/chips/v821/bin/opensbi_sun300iw1p1.bin`，经 `0x80fc679c` 分发例程及 `0x80fce3e4` 处的 6 项相对跳转表，可定位 `id = 8 ~ 13` 各入口地址：
 
 ```text
 sunxi_usb_ctrl(id=8)  -> 0x80fc67e4
@@ -202,7 +198,7 @@ sunxi_usb_ctrl(id=12) -> 0x80fc68e4
 sunxi_usb_ctrl(id=13) -> 0x80fc6900
 ```
 
-查看 `0x80fc68b8` 处的反汇编，谜底彻底揭晓：
+检查 `0x80fc68b8` 处指令序列，即可确认寄存器写入来源：
 
 ```asm
 80fc68b8:  0140000f    fence  w,o
@@ -214,9 +210,7 @@ sunxi_usb_ctrl(id=13) -> 0x80fc6900
 80fc68e2:  b7b9        c.j    0x80fc6830    # -> 0x80fc64bc 校验 eFuse 0x43006200 与 USB VID
 ```
 
-全志把原本该写在 Linux 驱动里的 `writel(1, 0x441005c0)` 挪进了闭源 OpenSBI 的 `sunxi_usb_ctrl(11)`，并紧跟着在 `0x80fc64bc` 里做芯片 eFuse `mark_id`（`0x43006200`）与 USB VID（例如 `0x05ac`）的校验，未通过则进入死循环打印 `awbase abnormal...[0x%08x]`。把关键硬件初始化与防篡改检查绑在同一个私有 SBI 调用里，是厂商常用的耦合手法。
-
-但对使用开源 OpenSBI 1.9 的社区 BSP 而言，内核调 `sunxi_usb_ctrl(11)` 时 OpenSBI 直接返回 `SBI_ERR_NOT_SUPPORTED`，且驱动没有检查返回值，`0x441005c0` 就一直保持复位值 `0`：
+由反汇编可见，原厂固件将本应由 Linux 驱动完成的 `writel(1, 0x441005c0)` 移入闭源 OpenSBI 的 `sunxi_usb_ctrl(11)`，并在随后的 `0x80fc64bc` 中执行 eFuse `mark_id`（`0x43006200`）与 USB VID 校验，校验失败时进入死循环输出 `awbase abnormal...[0x%08x]`。在采用开源 OpenSBI 1.9 的系统中，内核调用 `sunxi_usb_ctrl(11)` 返回 `SBI_ERR_NOT_SUPPORTED` 且驱动未检查返回值，致使 `0x441005c0` 始终停留在复位值 `0`：
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 260" width="920" height="260" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -245,9 +239,9 @@ sunxi_usb_ctrl(id=13) -> 0x80fc6900
 
 ---
 
-# 内核补丁修复与实测对比
+# 5. 修复方案与定量评估
 
-既然驱动里已经写好了 `aw,dma_wordaddr_bypass` 的设备树解析逻辑，最干净的修法是在 `package/allwinner-bsp/patches/v821/0002-usb-sunxi-udc-program-dma-wordaddr-bypass.patch` 里按 `v821` 芯片目录与 `CONFIG_ARCH_SUN300IW1` 宏双重绑定补齐寄存器写入，既在 `sunxi_udc_enable()` 初始化时写入，也在 `sunxi_dma_set_config()` 每次启动 DMA 前确保生效（防止 USB 总线复位清零该位）：
+鉴于驱动中已存在 `aw,dma_wordaddr_bypass` 设备树属性解析逻辑，修复补丁 `package/allwinner-bsp/patches/v821/0002-usb-sunxi-udc-program-dma-wordaddr-bypass.patch` 通过 `v821` 芯片目录与 `CONFIG_ARCH_SUN300IW1` 编译宏双重绑定补齐寄存器写入操作：既在 `sunxi_udc_enable()` 初始化阶段写入，也在 `sunxi_dma_set_config()` 每次配置 DMA 前重申该位，防止 USB 总线复位导致配置丢失：
 
 ```c
 /* drivers/usb/sunxi_usb/udc/sunxi_udc.c: sunxi_udc_enable() */
@@ -281,9 +275,9 @@ sunxi_usb_ctrl(id=13) -> 0x80fc6900
 };
 ```
 
-## 双向大包、UVC 与中断开销实测
+## 5.1 双向大包、UVC 与中断开销对比
 
-将 `0x441005c0` 置为 `1` 并保持 `dma_enable = 1` 后，在 Avaota F1 上依次验证了 Bulk IN、Bulk OUT 与 High-Speed ISOC 三类传输：
+将 `0x441005c0` 置为 `1` 并保持 `dma_enable = 1` 后，在 Avaota F1 上对 Bulk IN、Bulk OUT 与 High-Speed ISOC 三类传输进行实测验证：
 
 1. **Bulk IN（1 MiB & 4 MiB 随机数据 `adb pull`）**：板端与主机 MD5 逐字节一致（1 MiB：`f8003ba6e18812c2873b954450248490`，4 MiB：`bef3e89fac8d3de169f67ddeb4c2d964`）。传输结束后读出 DMA 寄存器确认硬件通道 0 实际参与了 4 KiB 突发搬运：`0x44100540 = 0x02000002`、`0x44100544 = 0x819D7000`、`0x44100548 = 0x00001000`。
 2. **Bulk OUT（1 MiB 随机数据 `adb push`）**：推回板端后 MD5 同为 `f8003ba6e18812c2873b954450248490`，寄存器显示 `0x44100540 = 0x02000011`（`dir=1` RX，`ep=1`，`bc=0x1000`）。
@@ -299,4 +293,4 @@ sunxi_usb_ctrl(id=13) -> 0x80fc6900
 | 2 MiB `adb pull` UDC 中断次数 (`PLIC 30`) | 5,144 次 | **1,567 次** | **中断减少 69.5%（3.28×）** |
 | 1080p UVC MJPEG 推流 | 17.24 fps（20/20） | **17.26 fps（20/20）** | 稳定通过 |
 
-整个排查过程最终给出了明确答案：V821 的 USB UDC 内部 DMA 硅片本身没有问题，只是新平台把 `0x441005c0` 复位值设成了字地址模式，而原厂把它写进了闭源 OpenSBI 的私有 ecall 里。补上 11 行内核代码和 1 行设备树属性后，开源 OpenSBI 1.9 下的 V821 即可完整释放 UDC 硬件 DMA 能力，不再需要退回 PIO 模式。
+综上，V821 的 USB UDC 内部 DMA 硬件逻辑工作正常，故障源于 `0x441005c0` 复位默认为字地址模式且原厂将其初始化绑定于闭源 OpenSBI 私有调用。通过补全内核驱动中 11 行寄存器写入逻辑并在设备树中声明 `aw,dma_wordaddr_bypass = <1>`，开源 OpenSBI 1.9 环境下的 V821 可直接启用原生 UDC 内部 DMA，使 4 MiB Bulk 传输吞吐提升 14%，UDC 中断次数降低 69.5%。

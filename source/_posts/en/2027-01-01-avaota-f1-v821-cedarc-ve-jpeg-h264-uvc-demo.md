@@ -4,22 +4,22 @@ date: 2027-01-01 10:30:00
 tags: [Allwinner, V821, RISC-V, CedarC, VE, H264, JPEG, UVC, Buildroot, Demo]
 ---
 
-# One Binary, Four Modes
+# 1. Overview and Operating Modes
 
-Encoding a single 1920×1080 JPEG in software with OpenCV on the single-core Andes A27L2 takes 558 ms (< 2 fps), ruling out real-time video recording or USB webcam streaming. Allwinner's V821B (`sun300iw1p1`) integrates a dedicated CedarC Video Engine (`/dev/cedar_dev`) supporting hardware JPEG and H.264 encoding.
+Software encoding of a single 1920×1080 JPEG frame via OpenCV on the single-core Andes A27L2 requires 558 ms (< 2 fps), precluding real-time video recording and USB camera streaming. Allwinner's V821B (`sun300iw1p1`) incorporates a dedicated CedarC Video Engine (`/dev/cedar_dev`) providing hardware JPEG and H.264 encoding.
 
-In `buildroot-external-yuzukihd`, we ported Tina SDK's `libcedarc` into our musl Buildroot image and expanded `camera-capture` into a single all-in-one encoding demo covering four modes:
+Within `buildroot-external-yuzukihd`, Tina SDK's `libcedarc` is integrated into a musl Buildroot system, and a single user-space utility `camera-capture.cpp` implements four operating modes:
 
 - `camera-capture -o out.jpg`: OpenCV software JPEG baseline (1920×1080 q=90, 558.40 ms)
-- `camera-capture --hw-jpeg -o out.jpg`: CedarC VE hardware JPEG (19.97 ms, **28× faster**)
+- `camera-capture --hw-jpeg -o out.jpg`: CedarC VE hardware JPEG (19.97 ms, **28× speedup**)
 - `camera-capture --h264 -n 30 -o out.h264`: CedarC VE 1080p H.264 High@L4.1 2 Mbps CBR (17.00 ms/frame, 15.8 fps)
-- `camera-capture --uvc`: Boot-time USB UVC 1.1 responder daemon streaming 1080p MJPEG on demand (17.24–18.15 fps on the host PC)
+- `camera-capture --uvc`: Event-driven USB UVC 1.1 daemon streaming 1080p MJPEG on demand (17.24–18.15 fps measured on host)
 
-This post walks through porting `libcedarc`, the V821-specific VE initialization pitfalls, the core code for all three hardware encoding modes, and the 20 MiB ION memory budget on 64 MiB DDR2.
+The following sections detail `libcedarc` integration, V821-specific VE initialization constraints, the three hardware encoding pipelines, and the 20 MiB ION memory budget under 64 MiB DDR2.
 
 ---
 
-# Porting `libcedarc` to Buildroot musl and the 20 MiB ION Budget
+# 2. `libcedarc` Integration and 20 MiB ION Memory Budget
 
 `package/libcedarc` wraps `libcedarc_mpp` (`sun300iw1`) from `tina-v821`, automatically matching `musl` or `glibc` prebuilt core libraries. Key flags in `libcedarc.mk`:
 
@@ -98,9 +98,9 @@ Three details matter for V821:
 
 ---
 
-# Four V821-Specific CedarC VE Pitfalls
+# 3. V821-Specific CedarC VE Initialization Constraints
 
-Copying generic `libcedarc` examples from older Allwinner chips onto V821 immediately hits four platform quirks:
+Migrating generic `libcedarc` code from earlier Allwinner SoCs to V821 requires addressing four platform-specific constraints:
 
 1. **`baseConfig.bOnlineMode = 1` is mandatory**: `VencInit()` forces `bVcuOn = 1` on V821, and `OfflineThreadProcess` (`bOnlineMode == 0`) never calls `vcsStart(pVcS, 1)`, leaving `bIsExcuting = 0` so `VencDequeueOutputBuf()` always times out with `ret = 5` (`BITSTREAM_IS_EMPTY`). Setting `bOnlineMode = 1; bOnlineChannel = 0;` routes through `OnlineThreadProcess_new`, which starts the VCU scheduler and encodes memory-backed frames cleanly.
 2. **Return `-1` from unhandled `EventHandler` calls**: Returning `0` for `VencEvent_UpdateIspToVeParam` makes `vencoder.c` overwrite its internal ISP2VE structure with zeroes.

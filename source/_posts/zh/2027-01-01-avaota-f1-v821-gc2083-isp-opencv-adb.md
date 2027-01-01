@@ -1,12 +1,12 @@
 ---
-title: 全志 V821（Avaota F1）Buildroot 全链路适配：GC2083 + ISP603 + CedarC 硬编 + UVC/ADB 与独立 SPI NOR 启动
+title: 全志 V821 影像链路、硬件编码与独立启动实现
 date: 2027-01-01 09:15:00
 tags: [Allwinner, V821, RISC-V, Buildroot, OpenSBI, Camera, ISP, CedarC, UVC, ADB, SPI-NOR]
 ---
 
-# 硬件平台与整条音视频链路
+# 1. 硬件平台与系统架构
 
-Avaota F1 搭载全志 V821B（`sun300iw1p1`，`PRCM_ROM_REG` `0x4a000040 = 0x99`），应用核为单核 Andes A27L2（RV32IMAFDC + `xandes`），协处理器为玄铁 E907，板载 64 MiB DDR2（520 MHz）与 16 MiB SPI NOR（`py25q128ha`）。本文记录在 `buildroot-external-yuzukihd` 上从零拉通整套相机与启动栈的过程：GC2083 传感器经全志 VIN 驱动与原厂 ISP603 库（`libAWIspApi.so`）输出 1920×1080 NV12，向上对接 OpenCV 软编 JPEG、全志 CedarC VE 硬编 JPEG / H.264 录像，以及基于 USB Composite Gadget 的 1080p MJPEG UVC 摄像头 + ADB 复合设备。整套固件（DTB、OpenSBI、E907 RTOS、Linux 内核、initrd、SquashFS 根文件系统）装入板载 16 MiB SPI NOR，同时保留 `0x0` 处的 `boot0` 不刷写，方便日常 FEL 调试。
+Avaota F1 开发板采用全志 V821B（`sun300iw1p1`，`PRCM_ROM_REG` `0x4a000040 = 0x99`）异构双核处理器，应用核为单核 Andes A27L2（RV32IMAFDC + `xandes`），协处理器为玄铁 E907，板载 64 MiB DDR2（520 MHz）与 16 MiB SPI NOR（`py25q128ha`）。本文针对 `buildroot-external-yuzukihd` 系统工程，阐述影像采集、硬件视频编码、USB 复合外设及独立 SPI NOR 启动链路的完整构建方法。前端 GC2083 图像传感器经由全志 VIN 驱动与原厂 ISP603 算法库（`libAWIspApi.so`）输出 1920×1080 NV12 视频帧，后端分别接入 OpenCV 软件 JPEG 编码、CedarC VE 硬件 JPEG/H.264 编码及基于 USB Composite Gadget 的 1080p MJPEG UVC + ADB 复合通道。整套固件（DTB、OpenSBI、E907 RTOS、Linux 内核、initrd 与 SquashFS 根文件系统）部署于 16 MiB SPI NOR，同时保留 `0x0` 起始的 64 KiB `boot0` 区域不予擦写，以维持 USB FEL 调试能力。
 
 平台配置参数：
 
@@ -90,13 +90,13 @@ Avaota F1 搭载全志 V821B（`sun300iw1p1`，`PRCM_ROM_REG` `0x4a000040 = 0x99
 
 ---
 
-# 原厂 musl 工具链与 OpenSBI 缓存代码详解
+# 2. musl 工具链适配与 OpenSBI 缓存配置
 
-## 切换到 nds32le-linux-musl-v5d
+## 2.1 `nds32le-linux-musl-v5d` 工具链集成
 
-Tina V821 SDK 附带了 `nds32le-linux-glibc-v5d` 和 `nds32le-linux-musl-v5d` 两套 Andes GCC 10.4.0 工具链。改用 `nds32le-linux-musl-v5d` 并裁剪掉未用到的 `libopencv_gapi.so`（2.7 MiB）后，包含 OpenCV 4、ISP603、CedarC VE 硬编库与 `adbd` 的完整 `rootfs.squashfs` 只有 8.19 MiB，能完整装进 16 MiB SPI NOR 的后半段，同时直接复用 `tina-v821` 提供的 11 个 musl 预编译 ISP 算法静态库。
+Tina V821 SDK 提供 `nds32le-linux-glibc-v5d` 与 `nds32le-linux-musl-v5d` 两套 Andes GCC 10.4.0 交叉工具链。采用 `nds32le-linux-musl-v5d` 并裁除未使用的 `libopencv_gapi.so`（2.7 MiB）后，集成 OpenCV 4、ISP603、CedarC VE 及 `adbd` 的完整 `rootfs.squashfs` 体积压缩至 8.19 MiB，可直接容纳于 16 MiB SPI NOR 高地址分区，同时与 `tina-v821` 提供的 11 个 musl 预编译 ISP 算法静态库保持 ABI 一致。
 
-`nds32le-linux-musl-v5d` 编译时开启了 `--disable-multilib`，仅包含 `-march=rv32imafdcxandes -mabi=ilp32d` 的 `libgcc.a`。SyterKit 原本固定传入 `-mabi=ilp32`，链接 64 位整数除法辅助函数时会报 `can't link double-float modules with soft-float modules`。在 `arch/riscv/cpu/a27l2/Makefile` 里按工具链的 multilib 与 target triple 自动切换参数，可同时兼容 glibc、musl 和上游 GCC：
+`nds32le-linux-musl-v5d` 在构建时启用了 `--disable-multilib`，其 `libgcc.a` 仅针对 `-march=rv32imafdcxandes -mabi=ilp32d` 编译。原 SyterKit 构建脚本固定传入 `-mabi=ilp32`，链接 64 位整数除法辅助符号时触发 `can't link double-float modules with soft-float modules` 错误。在 `arch/riscv/cpu/a27l2/Makefile` 中依据工具链的 multilib 输出与 target triple 动态选择架构参数，可同时兼容 glibc、musl 及上游 GCC：
 
 ```makefile
 A27L2_MULTILIB := $(shell $(CROSS_COMPILE)gcc --print-multi-lib 2>/dev/null)
@@ -110,11 +110,11 @@ A27L2_ARCH_FLAGS := -march=rv32imafc_zicsr_zifencei -mabi=ilp32
 endif
 ```
 
-## OpenSBI 开启 L1D/L2C 与 Andes PMA 条目 15
+## 2.2 OpenSBI L1D/L2C 缓存与 Andes PMA 条目 15 配置
 
-关闭 D-Cache（`mcache_ctl.DC_EN=0`）时，内核从 0 秒跑到 `cpufreq_online` 要花 19.5 秒。开启 A27L2 L1D 与 L2C 后同一阶段降到 2.9 秒。全志 Linux 5.4 内核在 `arch/riscv/kernel/setup.c` 中把 `PA[32]=1`（物理地址高位别名 `0x1_0000_0000 ~ 0x1_ffff_ffff`）当作 `ioremap_nocache()` 与 `arch_dma_alloc()` 的非缓存窗口，如果 M-mode 没配对应 PMA 条目，DMA 一致性缓冲就会落进缓存里。
+实测表明，禁用数据缓存（`mcache_ctl.DC_EN=0`）时，内核从启动至 `cpufreq_online` 需耗时 19.5 s；启用 A27L2 L1D 与 L2C 后，该阶段缩短至 2.9 s。全志 Linux 5.4 内核在 `arch/riscv/kernel/setup.c` 中将 `PA[32]=1` 对应的高位物理地址别名空间（`0x1_0000_0000 ~ 0x1_ffff_ffff`）作为 `ioremap_nocache()` 与 `arch_dma_alloc()` 的非缓存窗口。若 M-mode 未配置对应的物理内存属性（PMA）条目，一致性 DMA 缓冲区将被错误映射至可缓存空间。
 
-反汇编原厂 `opensbi_sun300iw1p1.bin` 可以确认，它在开缓存前把 Andes PMA 条目 15 配成了 NAPOT Memory Non-Cacheable Bufferable。在 `platform/generic/allwinner/sun300iw1.c` 里补充 `sun300iw1_setup_pma()`：
+对原厂 `opensbi_sun300iw1p1.bin` 的反汇编分析表明，固件在使能缓存前将 Andes PMA 条目 15 配置为 NAPOT Memory Non-Cacheable Bufferable。据此在 `platform/generic/allwinner/sun300iw1.c` 中实现 `sun300iw1_setup_pma()`：
 
 ```c
 static void sun300iw1_setup_pma(void)
@@ -135,17 +135,17 @@ static void sun300iw1_setup_pma(void)
 }
 ```
 
-这里有两处位编码细节：`pmacfg3` 的 `[31:24]` 控制条目 15，低 2 位 `11` 表示 NAPOT 模式，高 4 位 `0011` 表示 Non-Cacheable Bufferable，合起来是 `0x0f`。`pmaaddr15` 中最低一位 `0` 在 bit 29，其右 29 个全 `1` 表示 `2^(29+3) = 4 GiB` 覆盖范围，而高位 `01` 对应 `PA[32]=1`，刚好罩住内核 `pa_msb` 的全部 4 GiB 非缓存别名区间。
+寄存器位编码机制如下：`pmacfg3` 的 `[31:24]` 控制条目 15，低 2 位 `11` 表示 NAPOT 模式，高 4 位 `0011` 表示 Non-Cacheable Bufferable，组合值为 `0x0f`。`pmaaddr15` 中最低位 `0` 位于 bit 29，其右侧连续 29 个 `1` 对应 `2^(29+3) = 4 GiB` 覆盖范围，高位 `01` 对应 `PA[32]=1`，精确覆盖内核 `pa_msb` 所使用的全部 4 GiB 非缓存别名区间。
 
-## 固定 0.92V 供电下的 CPU OPP 与调频策略
+## 2.3 固定 0.92 V 供电约束下的 CPU OPP 配置
 
-Avaota F1 的 `vdd-cpu` 由固定 0.92V DC-DC 供电。`sun300iw1p1-vf-v821b.dtsi` 默认启用了 `1000 MHz`，配合内核默认的 `CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y`，开机到 `cpufreq_online` 会立刻把 CPU 拉到最高频，在 FEL 引导下容易直接锁死。在 `avaota-f1.dts` 里禁用 `1000 MHz` 和 `1008 MHz` 两档，并把默认 governor 改为 `CONFIG_CPU_FREQ_DEFAULT_GOV_USERSPACE=y` 后，上百次冷重启都未再复现。
+Avaota F1 的 `vdd-cpu` 轨采用固定 0.92 V DC-DC 供电。`sun300iw1p1-vf-v821b.dtsi` 默认包含 `1000 MHz` 频点，在内核默认 `CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y` 策略下，系统于 `cpufreq_online` 阶段将频率直接拉升至上限，导致供电裕量不足并引发死锁。在 `avaota-f1.dts` 中禁用 `1000 MHz` 与 `1008 MHz` 两个操作点并将默认调频策略切换为 `CONFIG_CPU_FREQ_DEFAULT_GOV_USERSPACE=y` 后，连续百余次冷重启测试均未出现异常。
 
 ---
 
-# 16 MiB SPI NOR 独立启动与 64 MiB DDR2 规划
+# 3. 16 MiB SPI NOR 独立启动与 64 MiB DDR2 内存规划
 
-把整套系统都装进板载 16 MiB SPI NOR 时，需要满足两个要求：一是**绝不改写 `0x000000 ~ 0x00ffff` 的 `boot0`**，保证板子随时能进 USB FEL 调试，不会因为误刷成砖。二是 64 MiB DDR2 要同时容纳 Linux、OpenSBI、E907、VIN 采集缓冲、ISP 3DNR 和 CedarC VE 编码器。
+将完整系统部署至 16 MiB SPI NOR 需同时满足两项约束：其一，保留 `0x000000 ~ 0x00ffff` 处的 `boot0` 不予刷写，以维持 USB FEL 恢复入口；其二，64 MiB DDR2 须同时容纳 Linux 内核、OpenSBI、E907 RTOS、VIN 采集缓冲区、ISP 3DNR 缓冲区与 CedarC VE 编码器。
 
 64 MiB DDR2 与 16 MiB SPI NOR 的实际地址划分如下：
 
@@ -224,26 +224,26 @@ Avaota F1 的 `vdd-cpu` 由固定 0.92V DC-DC 供电。`sun300iw1p1-vf-v821b.dts
 </svg>
 </div>
 
-## ION size_pool 必须上下对齐的教训
+## 3.1 ION `size_pool` 设备树一致性约束
 
-只跑 OpenCV 软编拍照时，我曾把 `avaota-f1.dts` 里的 `reserved-memory/size_pool` 从 20 MiB 缩到 14 MiB，但当时漏改了 `heap_size_pool@0` 节点里的 `heap-size = <0x01400000>`。只跑 VIN（3 帧 1080p NV12 + ISP 约 11.5 MiB）时没越界，一加上 CedarC VE H.264 编码器（再向 ION 申请 4.2 MiB LBC 参考帧 + 1 MiB VBV 码流缓冲 + 3 MiB 输入帧），ION 分配器直接越过 14 MiB 边界写进了 `0x82e00000 ~ 0x83400000` 的 Linux 内核内存，触发整机硬锁死。
+在仅运行软件编码拍照的早期配置中，`avaota-f1.dts` 曾将 `reserved-memory/size_pool` 缩减至 14 MiB，但 `heap_size_pool@0` 节点的 `heap-size` 仍保留为 `0x01400000`（20 MiB）。仅启用 VIN（3 帧 1080p NV12 及 ISP 约占 11.5 MiB）时尚未越界；同时启用 CedarC VE H.264 编码器后（额外申请 4.2 MiB LBC 参考帧、1 MiB VBV 码流缓冲及 3 MiB 输入缓冲），ION 分配器越过 14 MiB 物理上界，覆写 `0x82e00000 ~ 0x83400000` 区间内的内核内存并导致系统锁死。
 
-把 `reserved-memory/size_pool` 和 `heap_size_pool@0` 统一恢复成 `0x01400000`（20 MiB，`sizes = <0 20480>`）后，因为根文件系统放在 SPI NOR 而不占 RAM，Linux 启动后仍有 16 MiB 可用内存，同时满足 1080p VIN + ISP + VE H.264 / UVC MJPEG 与 OpenCV 软编全部场景。
+将 `reserved-memory/size_pool` 与 `heap_size_pool@0` 同步配置为 `0x01400000`（20 MiB，`sizes = <0 20480>`）后，由于只读 SquashFS 根文件系统驻留于 SPI NOR 而非 RAM，Linux 启动后仍保留约 16 MiB 可用内存，满足 1080p VIN、ISP、VE H.264/UVC 及 OpenCV 软件编码的并发内存需求。
 
-## 打开 sunxi-spif 的 SPI NOR 与打包脚本
+## 3.2 `sunxi-spif` SPI NOR 驱动启用与镜像打包
 
-内核默认打开了 `CONFIG_AW_MTD_SPINAND=y`，而 `bsp/drivers/mtd/controllers/sunxi-spif.c` 在编译期二选一：开了 `SPINAND` 就不会注册 SPI NOR。我们在 `linux-avaota-f1.fragment` 里关闭 `CONFIG_AW_MTD_SPINAND`，同时显式开启 `CONFIG_MTD=y`、`CONFIG_MTD_BLOCK=y`、`CONFIG_AW_MTD_SPI_NOR_5_4=y` 和 `CONFIG_OVERLAY_FS=y`，内核即可在 100 MHz Quad IO DTR 下识别 `py25q128ha`（16384 KiB）。
+默认内核配置启用了 `CONFIG_AW_MTD_SPINAND=y`，而 `bsp/drivers/mtd/controllers/sunxi-spif.c` 在编译期以互斥宏控制 SPI NAND 与 SPI NOR 注册。在 `linux-avaota-f1.fragment` 中关闭 `CONFIG_AW_MTD_SPINAND` 并启用 `CONFIG_MTD=y`、`CONFIG_MTD_BLOCK=y`、`CONFIG_AW_MTD_SPI_NOR_5_4=y` 及 `CONFIG_OVERLAY_FS=y` 后，驱动可在 100 MHz Quad IO DTR 模式下识别 `py25q128ha`（16384 KiB）。
 
-`post-image-nor.sh` 会自动生成四个文件：
+打包脚本 `post-image-nor.sh` 生成以下四类输出文件：
 
-- `initrd-nor.cpio.gz`（777 KiB）：精简 `busybox` + `musl`（将 `ld-musl-riscv32.so.1` 软链到 `libc.so` 省去一半体积），启动后用 `losetup -o 6684672` 挂载 `0x660000` 处的只读 SquashFS，再叠 16 MiB `tmpfs` OverlayFS 执行 `switch_root`。
-- `nor_payload.bin`（14.56 MiB）：从 `0x010000` 开始拼装的整包，其中未压缩载荷带 16 字节 `AF1B` 头，gzip 压缩载荷（`amp_rv0.bin.gz`、`Image.gz`）带 16 字节 `AF1G` 头（记录魔数、压缩长度与解压后长度）。
-- `boot_nor_dram.bin`（42.6 KiB）：新增的 SyterKit DRAM 启动器（链接地址 `0x83400000`），通过 `xfel` 下载执行，替代原来每次启动都要经 USB 传输 10+ MiB 镜像的流程。
-- `flash-nor-payload.sh` / `boot-nor-fel.sh`：一键烧录与一键冷启动脚本。
+- `initrd-nor.cpio.gz`（777 KiB）：包含精简 `busybox` 与 `musl`（将 `ld-musl-riscv32.so.1` 符号链接至 `libc.so` 以削减体积），引导阶段通过 `losetup -o 6684672` 挂载 `0x660000` 处的只读 SquashFS，叠加 16 MiB `tmpfs` 构成 OverlayFS 后执行 `switch_root`。
+- `nor_payload.bin`（14.56 MiB）：自 `0x010000` 起连续封装的固件整包。未压缩分区采用 16 字节 `AF1B` 头部，gzip 压缩分区（`amp_rv0.bin.gz`、`Image.gz`）采用 16 字节 `AF1G` 头部（记录魔数、压缩长度与原始长度）。
+- `boot_nor_dram.bin`（42.6 KiB）：新增的 SyterKit DRAM 引导程序（链接地址 `0x83400000`），经 `xfel` 下载执行，取代以往每次冷启动均需通过 USB 传输逾 10 MiB 镜像的方式。
+- `flash-nor-payload.sh` / `boot-nor-fel.sh`：固件烧录与冷启动自动化脚本。
 
-## SyterKit `boot_nor` 加载与解压代码详解
+## 3.3 SyterKit `boot_nor` 加载与解压实现
 
-在 SyterKit 新增的 `boards/avaota-f1/app_dram/boot_nor/main.c` 中，`nor_load_blob()` 负责从 SPIF 控制器读出每个槽位。如果是 `AF1G` 压缩格式，先读到临时缓冲区 `CONFIG_TMP_READ_ADDR`，再调用基于 Mark Adler `puff` 实现的无堆 RFC 1952 解压器 `gunzip_buffer()` 直接展开到目标运行地址：
+SyterKit 新增模块 `boards/avaota-f1/app_dram/boot_nor/main.c` 中的 `nor_load_blob()` 负责从 SPIF 控制器读取各分区。针对 `AF1G` 压缩格式，该函数先将密文读入临时缓冲区 `CONFIG_TMP_READ_ADDR`，再调用基于 Mark Adler `puff` 实现的无堆 RFC 1952 解压例程 `gunzip_buffer()` 直接展开至目标运行地址：
 
 ```c
 static int nor_load_blob(spif_nor_t *nor, const char *name, uint32_t slot_off,
@@ -293,7 +293,7 @@ static int nor_load_blob(spif_nor_t *nor, const char *name, uint32_t slot_off,
 }
 ```
 
-实测冷启动串口输出如下，4.22 MB 的 `Image.gz` 从 SPI NOR 读出仅耗 53 ms（约 79.7 MB/s），整套固件读取加解压共 995 ms：
+冷启动串口日志如下所示：4.22 MB 的 `Image.gz` 从 SPI NOR 读取耗时 53 ms（有效带宽约 79.7 MB/s），整套固件读取与解压总耗时 995 ms。若需进一步切换为完全脱离 USB FEL 的独立冷启动模式，仅需将 SyterKit 的 SPI NOR `boot0` 写入 `0x000000`，`0x010000` 之后的分区布局无需调整。
 
 ```text
 [    0.089399][I] Avaota F1 standalone SPI NOR boot (boot0 @ 0x0 untouched)
@@ -308,20 +308,18 @@ static int nor_load_blob(spif_nor_t *nor, const char *name, uint32_t slot_off,
 [    1.807479][I] initrd: 0x81700000 - 0x817c25a4 (796068 bytes)
 ```
 
-如果后续要做成完全脱离 USB FEL 的量产独立 NOR 启动，只需把 SyterKit 的 SPI NOR `boot0` 写进 `0x000000` 即可，其余 `0x010000` 之后的分区表完全不用动。
-
 ---
 
-# VIN、ISP603 与 NV12 对齐代码详解
+# 4. VIN、ISP603 与 NV12 对齐处理
 
-开机脚本 `S20vin` 依次加载 `vin_io`、`gc2083_mipi`、`vin_v4l2` 与 `sunxi_ve`，注册 `/dev/video0` 和 `/dev/cedar_dev`。`package/libawispapi` 引入 `tina-v821` 的 GC2083 调优参数和预编译静态库，编出 `/usr/lib/libAWIspApi.so`（1.4 MiB）。
+开机脚本 `S20vin` 依次加载 `vin_io`、`gc2083_mipi`、`vin_v4l2` 与 `sunxi_ve`，注册 `/dev/video0` 与 `/dev/cedar_dev`。`package/libawispapi` 集成 `tina-v821` 的 GC2083 调优参数及预编译静态库，生成 `/usr/lib/libAWIspApi.so`（1.4 MiB）。
 
-在 `camera-capture.cpp` 解析 VIN 输出的 V4L2 多平面 NV12 帧时，遇到两处全志驱动特有的行为：
+在 `camera-capture.cpp` 解析 VIN 输出的 V4L2 多平面 NV12 帧时，需处理全志驱动的两项特定行为：
 
-1. **单平面 `bytesperline = 2880`**：第二次运行 `VIDIOC_S_FMT` 时，VIN 对单平面 NV12 上报 `bytesperline = 1920 × 12 / 8 = 2880`，但内存里每行 Y 实际步长仍是 `1920`。如果直接按 `2880` 校验帧长，会算出 `4,665,600 > 3,133,440` 而误判缓冲截断。
-2. **Y 平面 16 行对齐导致的顶部紫边**：请求 `1920×1080` 时，内核打印 `height is towards 16 alignment`，底层按 `1920 × 1088` 分配 Y 平面（总长 `3,133,440` 字节），UV 平面放在 `y_plane + 1920 × 1088`，而 `VIDIOC_G_FMT` 返回的逻辑高度仍是 `1080`。如果按 `1920 × 1080` 算 UV 起点，Y 平面底部的 8 行填充会被误读为画面顶部 16 行的色度，在照片顶部出现紫红色条纹。
+1. **单平面 `bytesperline = 2880`**：第二次执行 `VIDIOC_S_FMT` 时，VIN 对单平面 NV12 上报 `bytesperline = 1920 × 12 / 8 = 2880`，而内存中 Y 平面实际行步长仍为 `1920`。若直接依据 `2880` 校验帧长度，将得出 `4,665,600 > 3,133,440` 并误判缓冲区截断。
+2. **Y 平面 16 行对齐引起的色度偏移**：请求 `1920×1080` 时，内核按 16 行对齐分配 `1920 × 1088` 像素的 Y 平面（总长 `3,133,440` B），UV 平面起始于 `y_plane + 1920 × 1088`，但 `VIDIOC_G_FMT` 返回的逻辑高度仍为 `1080`。若按 `1920 × 1080` 计算 UV 偏移，Y 平面末端的 8 行填充数据将被误解析为画面顶部的色度分量，导致图像上沿出现紫色条纹。
 
-`dequeue_v4l2_frame()` 中的兼容处理如下：
+`dequeue_v4l2_frame()` 中的对齐兼容逻辑如下：
 
 ```cpp
 size_t plane0_len = planes[0].bytesused ? planes[0].bytesused : planes[0].length;
@@ -348,17 +346,17 @@ if (!is_mplane_2p && aligned_h != height &&
 uv_plane = y_plane + (size_t)y_stride * y_height;
 ```
 
-软编拍照路径还针对 64 MiB 内存做了减负：申请 3 个 V4L2 缓冲（VIN 驱动强制要求 `req.count >= 3`），前 14 帧 ISP 3A 预热期间只做 `DQBUF` / `QBUF`，末帧拷贝完后立刻停流并释放 V4L2/ISP 缓冲，再调 `cv::cvtColor` 和 `cv::imwrite`。
+软件编码路径同样针对 64 MiB 内存约束进行了峰值控制：向 VIN 申请 3 帧 V4L2 缓冲（驱动强制要求 `req.count >= 3`），前 14 帧用于 ISP 3A 收敛，仅在末帧完成拷贝并释放 V4L2/ISP 缓冲后再调用 `cv::cvtColor` 与 `cv::imwrite`。
 
 ---
 
-# CedarC VE 硬编（JPEG / H.264）适配与代码详解
+# 5. CedarC VE 硬件编码实现（JPEG / H.264）
 
-OpenCV 在单核 A27L2 上软编一张 1920×1080 JPEG 要 558 ms，无法胜任实时录像或 UVC 推流。我们在 `package/libcedarc` 移植了 `tina-v821` 的 `libcedarc_mpp`（`sun300iw1` 平台代码，生成 `libMemAdapter.so`、`libVE.so`、`libvencoder.so`、`libvenc_base.so`、`libvenc_common.so`、`libvenc_jpeg.so`、`libvenc_h264.so`），并在 `camera-capture` 中增加 `--hw-jpeg` 和 `--h264` 两种硬编模式。
+在单核 A27L2 上执行 OpenCV 软件 1080p JPEG 编码耗时 558 ms，难以满足连续录像与实时视频推流需求。工程在 `package/libcedarc` 中移植了 `tina-v821` 的 `libcedarc_mpp`（`sun300iw1` 平台，生成 `libMemAdapter.so`、`libVE.so`、`libvencoder.so`、`libvenc_base.so`、`libvenc_common.so`、`libvenc_jpeg.so` 与 `libvenc_h264.so`），并在 `camera-capture` 中实现了 `--hw-jpeg` 与 `--h264` 两种硬件编码模式。
 
-## 为什么必须设 `bOnlineMode = 1`
+## 5.1 `bOnlineMode = 1` 调度约束分析
 
-首次调用 `VencQueueInputBuf()` 后，`VencDequeueOutputBuf()` 一直返回 `5`（`BITSTREAM_IS_EMPTY`）。排查 `libcedarc_mpp` 源码后，发现 V821 内部启用了 VCU（`VencInit()` 强制将 `bVcuOn = 1`）并引入了 `VeCoreScheduler` 调度器：
+初始调试阶段调用 `VencQueueInputBuf()` 后，`VencDequeueOutputBuf()` 持续超时并返回 `5`（`BITSTREAM_IS_EMPTY`）。源码分析表明，V821 平台的 `VencInit()` 内部强制置位 `bVcuOn = 1` 并启用 `VeCoreScheduler` 调度器：
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 230" width="920" height="230" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -400,15 +398,15 @@ OpenCV 在单核 A27L2 上软编一张 1920×1080 JPEG 要 558 ms，无法胜任
 </svg>
 </div>
 
-在 V821 上即使输入来自用户态内存（而非硬件直连通道），也要设置 `baseConfig.bOnlineMode = 1; baseConfig.bOnlineChannel = 0;`，让编码线程进入 `OnlineThreadProcess_new` 启动 VCU 调度器。同时 `EventHandler` 对未接管的 `VencEvent_UpdateIspToVeParam` 返回 `-1`，避免 `vencoder.c` 把结构清零。
+在 V821 上，即便输入帧源自用户态内存缓冲区（而非硬件直连通道），仍须设置 `baseConfig.bOnlineMode = 1` 与 `baseConfig.bOnlineChannel = 0`，以使编码线程进入 `OnlineThreadProcess_new` 并启动 VCU 调度器。同时，`EventHandler` 回调对未接管的 `VencEvent_UpdateIspToVeParam` 事件必须返回 `-1`，防止 `vencoder.c` 将内部 ISP2VE 参数清零。
 
-## VE 硬编 JPEG 与 H.264 核心代码
+## 5.2 VE 硬件 JPEG 与 H.264 编码配置
 
-硬编 JPEG（`encode_hw_jpeg()`）还有三处细节：
+硬件 JPEG 编码（`encode_hw_jpeg()`）需满足三项参数约束：
 
-- 设 `jpeg_mode = 1`，跳过未配置缩略图尺寸时挂死的 `JpegEncThumbFrame` 路径
-- `nInputWidth = 1920`、`nInputHeight = 1080`（而不是 16 对齐后的 `1088`），`nStride = 1920`，避免 VE 认为需要 `1088 -> 1080` 缩放而把底部 8 行 padding 吃进画面
-- 将 `vbv_size` 设为 `3 * 1024 * 1024`，消除 `BitStreamFreeBufferSize is too small` 告警
+- 设置 `jpeg_mode = 1`，规避未配置缩略图尺寸时在 `JpegEncThumbFrame` 中阻塞；
+- 将 `nInputWidth` 与 `nInputHeight` 设为 `1920` 与 `1080`（而非 16 对齐后的 `1088`），`nStride = 1920`，避免触发 VE 内部 `1088 -> 1080` 垂直缩放并将底部 8 行填充卷入有效画面；
+- 设置 `vbv_size = 3 * 1024 * 1024`，消除高画质编码时的 `BitStreamFreeBufferSize is too small` 告警。
 
 ```cpp
 unsigned int vbv_size = 3 * 1024 * 1024;
@@ -431,7 +429,7 @@ baseConfig.eOutputFormat = VENC_OUTPUT_SAME_AS_INPUT;
 baseConfig.nBsFrmBufNum = 8;
 ```
 
-H.264 录像（`encode_hw_h264_stream()`）面向 1080p @ 15 fps / 2 Mbps CBR，重点是开启 2.5× 帧存有损压缩（`LBC_MODE_2_5X`）节省 ION 内存，并用 `ForceConfWin` 告诉解码器裁掉底部 8 行 16 对齐填充。在循环写帧前先通过 `VencGetParameter(VENC_IndexParamH264SPSPPS)` 写出 Annex-B 序列头：
+H.264 编码（`encode_hw_h264_stream()`）面向 1080p @ 15 fps / 2 Mbps CBR，启用 2.5× 帧存有损压缩（`LBC_MODE_2_5X`）以降低 ION 占用，并通过 `ForceConfWin` 在 SPS 中声明裁除底部 8 行 16 对齐填充。在主编码循环前，经 `VencGetParameter(VENC_IndexParamH264SPSPPS)` 写入 Annex-B 序列参数头：
 
 ```cpp
 prodMode.eProductMode = PRODUCT_STATIC_IPC;
@@ -462,19 +460,19 @@ VencGetParameter(pEnc, VENC_IndexParamH264SPSPPS, &sps_pps);
 fwrite(sps_pps.pBuffer, 1, sps_pps.nLength, fp);
 ```
 
-拉回主机校验 `capture.h264`（30 帧，504,840 B），完整包含 32 个 Annex-B NAL 单元：1 个 SPS（High@L4.1）、1 个 PPS、1 个 IDR 关键帧（42.3 KiB）与 29 个 P 帧，单帧 VE 编码耗时 17.00 ms，实测 15.8 fps 实时落盘。
+主机端码流分析证实，`capture.h264`（30 帧，504,840 B）包含 32 个完整 Annex-B NAL 单元（1 个 High@L4.1 SPS、1 个 PPS、1 个 42.3 KiB IDR 关键帧及 29 个 P 帧），单帧 VE 硬件编码均值 17.00 ms，持续录盘帧率 15.8 fps。
 
 ---
 
-# USB Composite Gadget：UVC 摄像头 + ADB 复合设备
+# 6. USB Composite Gadget：UVC 与 ADB 复合外设
 
-打开 `CONFIG_USB_CONFIGFS_F_UVC=y`、`CONFIG_USB_F_UVC=y` 与 `CONFIG_VIDEOBUF2_VMALLOC=y` 后，我们在 `S80adbd` 中把 `44100000.udc-controller` 配置为 IAD 复合设备（`bDeviceClass=0xef / 0x02 / 0x01`，VID:PID 保持 `18d1:d002`），同时挂接 `01_uvc.usb0` 与 `02_ffs.adb`。
+在内核中启用 `CONFIG_USB_CONFIGFS_F_UVC=y`、`CONFIG_USB_F_UVC=y` 与 `CONFIG_VIDEOBUF2_VMALLOC=y` 后，启动脚本 `S80adbd` 将 `44100000.udc-controller` 配置为 IAD 复合设备（`bDeviceClass=0xef / 0x02 / 0x01`，VID:PID `18d1:d002`），同时绑定 `01_uvc.usb0` 与 `02_ffs.adb`。
 
-## UDC 端点与 `f_uvc` 激活机制
+## 6.1 UDC 端点分配与 `f_uvc` 激活流程
 
-全志 V821 的 `sunxi_udc` 硬件端点资源刚好能放下两个功能：`ep1-bulk` / `ep2-bulk` 给 FunctionFS ADB，`ep3-iso`（1024 B FIFO）给 UVC High-Speed 同步视频流，`ep4-int` 给 UVC 控制接口。因此在 ConfigFS 里把 UVC 流参数设为 `streaming_maxpacket=1024`、`streaming_interval=1`（每 125 µs 微帧传 1024 B，理论带宽 8.192 MB/s，足以跑 1080p 15–17 fps MJPEG）。
+全志 V821 的 `sunxi_udc` 硬件端点资源满足复合功能映射需求：`ep1-bulk` 与 `ep2-bulk` 分配给 FunctionFS ADB，`ep3-iso`（1024 B FIFO）分配给 UVC High-Speed 同步视频流，`ep4-int` 分配给 UVC 控制接口。ConfigFS 将 UVC 流参数设为 `streaming_maxpacket=1024`、`streaming_interval=1`（每 125 µs 微帧传输 1024 B，理论带宽 8.192 MB/s），可承载 1080p 15–17 fps MJPEG 视频流。
 
-Linux `f_uvc` 在 `bind()` 时默认把 gadget 置为 deactivated，必须等用户态打开 UVC 对应的 V4L2 输出节点（`/dev/video1`）后才调用 `usb_function_activate()` 触发主机枚举。因此 `S80adbd` 在写入 UDC 后会后台启动 `/usr/bin/camera-capture --uvc`，随后读一次 `*usbc0*/usb_device` 切到 Device 模式：
+Linux `f_uvc` 在 `bind()` 阶段默认保持 deactivated 状态，须待用户态进程打开 UVC V4L2 输出节点（`/dev/video1`）后方调用 `usb_function_activate()` 触发枚举。因此 `S80adbd` 在绑定 UDC 后于后台启动 `/usr/bin/camera-capture --uvc`，随后触发 `*usbc0*/usb_device` 切换至 Device 模式：
 
 ```sh
 if echo "$udc" > "$G/UDC" 2>/dev/null; then
@@ -487,16 +485,16 @@ if echo "$udc" > "$G/UDC" 2>/dev/null; then
 fi
 ```
 
-联调早期 `sunxi_udc` 在默认 `dma_enable=1` 下会出现 `>= 512 B` 数据损坏，我们最初通过写 `dma_enable=0` 退回 PIO 模式绕过。随后专项排查定位到真正根因是 `0x441005c0`（`USBC_REG_o_DMA_WORDADD_BYPASS`）复位默认为字地址模式，而原厂把它藏进了闭源 OpenSBI 的私有调用里。通过内核补丁和设备树 `aw,dma_wordaddr_bypass = <1>;` 修复后，现已直接启用原生 UDC 内部 DMA，详细排查与反汇编过程见专项文章《全志 V821（sun300iw1）UDC 内部 DMA 大包损坏专项排查》。
+早期调试中，`sunxi_udc` 在默认 `dma_enable=1` 下出现 `>= 512 B` 数据损坏，曾临时通过 `dma_enable=0` 退回 PIO 模式规避。后续寄存器级分析确认，根本原因在于 `0x441005c0`（`USBC_REG_o_DMA_WORDADD_BYPASS`）复位默认为字地址模式，而原厂将该寄存器初始化置于闭源 OpenSBI 的私有调用中。通过内核补丁与设备树 `aw,dma_wordaddr_bypass = <1>;` 修复后，系统已稳定启用原生 UDC 内部 DMA，详细分析见《全志 V821 UDC 内部 DMA 地址偏移故障分析》。
 
-## 空闲常驻与无 Oops 停流代码详解
+## 6.2 按需拉流与停流竞态防护
 
-为了不影响平时命令行运行 `camera-capture --h264` 或 `--hw-jpeg`，`--uvc` 守护进程采用按需启停策略：没有主机拉流时只监听 `/dev/video1` 的 `POLLPRI` 事件，不占用 `/dev/video0`、ISP 或 VE。收到 `UVC_EVENT_STREAMON` 时拉起 VIN + ISP603 + VE MJPEG，收到 `UVC_EVENT_STREAMOFF` 或断开时立刻销毁并释放全部硬件资源。
+为避免 UVC 守护进程独占采集硬件而影响命令行 `--h264` 或 `--hw-jpeg` 调用，`--uvc` 采用事件驱动的按需启停策略：空闲状态下仅监听 `/dev/video1` 的 `POLLPRI` 事件，不占用 `/dev/video0`、ISP 与 VE；收到 `UVC_EVENT_STREAMON` 后初始化采集与编码管线，收到 `UVC_EVENT_STREAMOFF` 或断开事件后立即释放全部资源。
 
-联调中踩过两个很实际的坑：
+实现过程中解决了两类典型边界条件问题：
 
-1. **开机误扫 `/dev/video0`**：早期 `find_uvc_output_device()` 直接遍历 `/dev/video0..15` 并 `open()`，会在 UVC 节点尚未注册完成时先打开 `/dev/video0`（VIN）触发一次不必要的 GC2083 上电。改为先读 `/sys/class/video4linux/video*/name` 跳过 `vin_video*`，并最多重试 3 秒等待 `g_uvc` 出现。
-2. **主机停流瞬间触发内核 Oops**：主机发送 `SET_INTERFACE(alt=0)` 关闭 ISOC 端点时，`camera-capture --uvc` 可能正卡在 20 ms 的 VE 硬件编码里。编码返回后若直接对 `uvc_fd` 调 `VIDIOC_QBUF`，Linux 5.4 的 `uvcg_video_pump()` 会把请求提交到已禁用的 `ep3-iso` 端点引发空指针异常。我们在 `VIDIOC_QBUF` 前补一次零超时 `poll(POLLPRI, 0)`，只要检测到待处理的控制事件就立刻丢弃本帧转去消费 `STREAMOFF`：
+1. **视频设备节点误匹配**：早期 `find_uvc_output_device()` 直接顺序打开 `/dev/video0..15`，在 UVC 节点尚未完成注册时会误触 `/dev/video0`（VIN）引发冗余上电。改进实现先读取 `/sys/class/video4linux/video*/name` 过滤 `vin_video*`，并在 3 s 超时窗口内轮询等待 `g_uvc` 节点就绪。
+2. **停流瞬间 `VIDIOC_QBUF` 竞态异常**：主机发送 `SET_INTERFACE(alt=0)` 关闭 ISOC 端点时，`camera-capture --uvc` 可能正处于耗时约 20 ms 的 VE 编码调用中。若编码返回后直接调用 `VIDIOC_QBUF`，Linux 5.4 的 `uvcg_video_pump()` 会向已禁用端点提交请求并引发空指针解引用。在 `VIDIOC_QBUF` 之前增加零超时 `poll(POLLPRI, 0)` 检测，若存在挂起控制事件则立即丢弃当前帧并优先处理 `STREAMOFF`：
 
 ```cpp
 size_t jpg_len = uvc_pipeline_encode_frame(
@@ -513,13 +511,13 @@ if (ioctl(uvc_fd, VIDIOC_QBUF, &ubuf) < 0)
 	stop_uvc_stream();
 ```
 
-改完后实测从主机反复打开 `/dev/video2` 推流 1080p MJPEG 再关闭，内核 `dmesg` 零 Oops，`/dev/video0` 立刻干净释放，紧接着就能在板端直接运行 H.264 录像与拍照。
+修改后经反复启停 `/dev/video2` 1080p MJPEG 推流测试，内核日志无异常告警，`/dev/video0` 释放及时，随后可直接执行本地 H.264 录像与静态拍照。
 
 ---
 
-# 实板测试数据与样张
+# 7. 实验结果与性能评估
 
-冷启动上电（仅通过 `boot-nor-fel.sh` 下发 42.6 KiB 的 `boot_nor_dram.bin`，其余固件全部来自 SPI NOR），系统 6.7 秒进入 Buildroot 并同时枚举出主机 ADB 设备 `AvaotaF1-20080411` 与 UVC 摄像头 `/dev/video2`（`Avaota F1 ADB+UVC: UVC Camera`）。
+冷启动上电阶段仅通过 `boot-nor-fel.sh` 下发 42.6 KiB 的 `boot_nor_dram.bin`，其余全部镜像自 SPI NOR 加载。系统于 6.7 s 内进入 Buildroot，并同步枚举出 ADB 设备 `AvaotaF1-20080411` 与 UVC 设备 `/dev/video2`（`Avaota F1 ADB+UVC: UVC Camera`）。
 
 四种工作模式在同一冷启动实例上的实测指标：
 
@@ -554,4 +552,4 @@ saved /mnt/tf/camera/post_uvc_sw.jpg (1920x1080, 564.09 ms)
 
 ![Avaota F1 USB UVC 1080p MJPEG 实采帧（17.24 fps）](/images/post/2027-01-01-avaota-f1-v821-gc2083-isp-opencv-adb/uvc_frame.jpg)
 
-全部补丁、包定义与打包脚本均已合入 `buildroot-external-yuzukihd`，通过 `yuzukihd_avaota-f1_defconfig` 即可一次性编出 `nor_payload.bin`、`boot_nor_dram.bin`、`flash-nor-payload.sh` 与 `boot-nor-fel.sh`。关于 `sunxi_udc` 内部 DMA 从早期 `dma_enable=0` 绕过到彻底修复的完整寄存器与 OpenSBI 反汇编分析，详见姊妹篇专项排查记录。
+上述补丁、Buildroot 软件包及打包脚本均已合入 `buildroot-external-yuzukihd`，通过 `yuzukihd_avaota-f1_defconfig` 可构建完整的 `nor_payload.bin`、`boot_nor_dram.bin` 及配套烧录脚本。关于 `sunxi_udc` 内部 DMA 的寄存器与 OpenSBI 反汇编分析，详见《全志 V821 UDC 内部 DMA 地址偏移故障分析》。

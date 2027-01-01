@@ -1,26 +1,26 @@
 ---
-title: 全志 V821（Andes A27L2）手写 RISC-V P 扩展算子实战：从逆向官方人形库到实机跑通 YOLOv5m、ResNet-18 与 MobileNetV2
+title: 全志 V821 RISC-V P 扩展 ONNX 算子实现与评测
 date: 2027-01-01 12:15:00
 tags: [Allwinner, V821, RISC-V, Andes, P-Extension, SIMD, ONNX, YOLOv5, ResNet, MobileNet, Avaota-F1]
 ---
 
-全志 V821 没有独立 NPU，官方宣传的“AI 算子加速”来自主核 **Andes A27L2** 内建的 **RISC-V P 扩展（Packed-SIMD DSP `p0p5`）**、半精度浮点 `zfh1p0` 与晶心定制扩展 `xandes5p0`。
+全志 V821 未集成独立 NPU，其片上神经网络算子加速能力源于主核 **Andes A27L2** 支持的 **RISC-V P 扩展（Packed-SIMD DSP `p0p5`）**、半精度浮点扩展 `zfh1p0` 及晶心定制扩展 `xandes5p0`。
 
-这篇文章记录完整的研究与实现过程：先拆解原厂人形检测库 `aw_person_detection_v821.h`（`libnn_p.so`）弄清它究竟用了哪些硬件指令，接着手写 13 条 RISC-V P 扩展算子和一个 108 KiB 的 ONNX INT8 轻量运行时，在 **Avaota F1（V821B，64 MiB DDR2）** 上跑通 **YOLOv5m（2117 万参数）**、**ResNet-18（1168 万参数）** 与 **MobileNetV2（349 万参数）** 三个真实 ONNX 模型，最后给出 64 MiB 内存下应对 `size_pool` 挤占的两套方案，以及逐字节对齐的纯 RV32IMAFDC 标量对比数据。
+本文首先对原厂人形检测库 `aw_person_detection_v821.h`（`libnn_p.so`）进行二进制反汇编与指令频度分析，明确其底层硬件指令机制；随后基于 13 条 RISC-V P 扩展指令构建一个 108 KiB 的轻量级 ONNX INT8 推理运行时，在 **Avaota F1（V821B，64 MiB DDR2）** 上部署并评测 **YOLOv5m（2117 万参数）**、**ResNet-18（1168 万参数）** 与 **MobileNetV2（349 万参数）** 三个标准预训练模型；最后针对 64 MiB 内存与 20 MiB `size_pool` 共存约束给出两类工程方案，并以逐字节一致的纯 RV32IMAFDC 标量实现作为对照基线报告定量性能数据。
 
 ---
 
-# 一、研究起点：拆解原厂 `aw_person_detection_v821.h` 与 `libnn_p.so`
+# 1. 原厂 `aw_person_detection_v821.h` 与 `libnn_p.so` 逆向分析
 
-在原厂 Tina SDK 的 `openwrt/package/allwinner/vision/person_detection/src/` 下，人形检测由 5 个预编译库组成：`libaw_person_det_v821`（前后处理）、`libaw_person_det_nn_v821`（静态展开的推理图与权重）、`libnn_p`（Andes NN 算子库）、`libnn_qt_dq_p`（量化与反量化）和 `libaw_utilities_nano`。
+原厂 Tina SDK 路径 `openwrt/package/allwinner/vision/person_detection/src/` 中的人形检测组件由 5 个预编译库构成：`libaw_person_det_v821`（前后处理）、`libaw_person_det_nn_v821`（静态展开的推理图与权重）、`libnn_p`（Andes NN 算子库）、`libnn_qt_dq_p`（量化与反量化）以及 `libaw_utilities_nano`。
 
-用原厂工具链 `nds32le-linux-musl-v5d` 检查 `libnn_p.so` 的 ELF 属性与版本串，可以看到它就是晶心为全志定制发布的 `libnn`（`nds_ver_321_ans-v1_0_1-release_allwinner_40d16055`），架构标签为：
+使用原厂工具链 `nds32le-linux-musl-v5d` 检查 `libnn_p.so` 的 ELF 属性与版本标识，确认其为晶心面向全志定制发布的 `libnn`（`nds_ver_321_ans-v1_0_1-release_allwinner_40d16055`），架构属性标签如下：
 
 ```text
 Tag_RISCV_arch: "rv32i2p0_m2p0_a2p0_f2p0_d2p0_c2p0_p0p5_zfh1p0_xandes5p0"
 ```
 
-把 `libnn_p.so` 和 `libaw_person_det_nn_v821.so` 反汇编统计后，底层结构一目了然：
+对 `libnn_p.so` 与 `libaw_person_det_nn_v821.so` 进行反汇编与指令统计，结果如下：
 
 - **网络本体**：`libaw_person_det_nn_v821.so` 只导出一个函数 `run_nn()`，里面是静态展开的 200 次 `libnn_p` 算子调用（75 次 `conv_1x1`、56 次 `concate_s8_x`、33 次 `conv_HWC_s8`、26 次 `ew_add_s8_asym`、6 次 `maxpool_HWC_s8`、4 次 `upsampling2d_HWC_s8`），`.data` 权重 461.2 KiB，`.bss` 激活缓冲 302.4 KiB。
 - **高频硬件指令**：`libnn_p.so` 里高频出现的扩展指令包括 `kmada`（655 处）、`sclip32`（556 处）、`maxw`（403 处）、`minw`（398 处）、`smaqa`（176 处）、`uclip32`（134 处）、`smaqa.su`（132 处）、`pkbb16`（78 处）、`smax8`（24 处）。
@@ -37,17 +37,15 @@ Tag_RISCV_arch: "rv32i2p0_m2p0_a2p0_f2p0_d2p0_c2p0_p0p5_zfh1p0_xandes5p0"
 3288c: smaqa a1,t4,a6
 ```
 
-把原厂 `pdet_demo.c` 链接 `pdet_320x192/musl` 静态库直接推到我们的 Buildroot musl 系统上试跑，出现了第一个关键发现：Avaota F1 的 `/proc/cpuinfo` 只报告 `isa : rv32imafdc`（DTS 没有写 `p`），但 **A27L2 硬件在用户态原生放行 `p0p5` 和 `xandes5p0` 指令，不需要改内核，也不需要在 OpenSBI 里额外开 CSR 位**。实测官方测试图 `0000004.png`（`320×192` 篮球合照）20 次循环平均 **`152.00 ms`（6.58 FPS）**，峰值内存 `2240 KiB`，前排检出 11 人，零 `SIGILL`。
+将原厂 `pdet_demo.c` 链接 `pdet_320x192/musl` 静态库部署至 Buildroot musl 系统运行，实验证实：尽管 Avaota F1 的 `/proc/cpuinfo` 仅报告 `isa : rv32imafdc`（设备树未声明 `p` 扩展），但 **A27L2 硬件在用户态原生允许执行 `p0p5` 与 `xandes5p0` 指令，无需修改内核或于 OpenSBI 中额外开启控制位**。在标准测试图 `0000004.png`（`320×192`）上连续运行 20 次，平均推理延迟为 **`152.00 ms`（6.58 FPS）**，峰值内存 `2240 KiB`，前排检出 11 人，无 `SIGILL` 异常。
 
 ---
 
-# 二、工具链陷阱与手写 13 条 P 扩展指令
+# 2. 编译特性分析与 13 条 P 扩展指令映射
 
-弄清硬件无需解锁后，下一步是自己手写 P 扩展算子并验证真实加速比。
+### 2.1 GCC `-mext-dsp` 调度特性与标量基线隔离
 
-### 2.1 GCC `-mext-dsp` 的两种写法与标量对照陷阱
-
-原厂工具链 `riscv32-linux-musl-gcc`（10.4.0）传入 `-mext-dsp` 后会定义 `__riscv_dsp`、`__riscv_p == 5000` 和 `__riscv_xandes == 5000000`，同时在 `nds_intrinsic.h` 里提供全部 `__nds__*` 宏。也可以直接写裸内联汇编，但**计算类内联汇编不要加 `volatile`**，否则会阻止 GCC 把下一轮的 `lw` 提前调度到当前 `smaqa` 之前，在 A27L2 上会多出 15%~20% 的 Load-to-Use 停顿：
+原厂工具链 `riscv32-linux-musl-gcc`（10.4.0）在传入 `-mext-dsp` 后预定义 `__riscv_dsp`、`__riscv_p == 5000` 与 `__riscv_xandes == 5000000`，并在 `<nds_intrinsic.h>` 中暴露全部 `__nds__*` 内建宏。若直接编写内联汇编，纯算术指令不应附加 `volatile` 修饰符，以免阻碍 GCC 将下一轮 `lw` 提前调度至当前 `smaqa` 之前，在 A27L2 流水线上引入 15%–20% 的 Load-to-Use 停顿：
 
 ```c
 // 方式 1：使用 <nds_intrinsic.h>（推荐，方便 GCC 调度寄存器）
@@ -60,12 +58,12 @@ static inline int32_t asm_smaqa(int32_t acc, uint32_t a, uint32_t b) {
 }
 ```
 
-写微基准时踩到的第一个坑是**编译器悄悄帮标量对照组开了挂**。最初把标量循环和手写 `smaqa` 放在同一个 `.c` 文件里用 `-O3 -mext-dsp` 编译，反汇编一看：
+构建微基准测试时需隔离编译器的自动向量化优化。若将标量对照实现与显式 `smaqa` 置于同一翻译单元并以 `-O3 -mext-dsp` 编译，反汇编分析显示：
 
-- 标量 ReLU 循环被 GCC 自动向量化成了 4 路 `smax8`，跑出了 `1.00×` 的假平局。
-- 标量 GEMM 里的 `acc += a[k] * b[k]` 被 GCC 自动融合成了 P 扩展指令 `maddr32`。
+- 标量 ReLU 循环被 GCC 自动向量化为 4 路 `smax8`，导致实测加速比失真为 `1.00×`；
+- 标量 GEMM 中的 `acc += a[k] * b[k]` 被 GCC 自动融合为 P 扩展指令 `maddr32`。
 
-把标量对照组拆到独立文件 `ops_scalar.c`，强制传 `-march=rv32imafdc -mabi=ilp32d -mno-ext-dsp` 并用 `objdump` 检查确认 P 扩展指令清零后，才得到干净的硬件微基准（Avaota F1 实测，`64×320×128 = 2.62M MACs` GEMM 取 10 次平均，`256 KiB` ReLU 取 50 次平均）：
+将标量基线拆分至独立文件 `ops_scalar.c`，强制采用 `-march=rv32imafdc -mabi=ilp32d -mno-ext-dsp` 编译并经 `objdump` 验证其 P 扩展指令计数为零后，在 Avaota F1 上测得如下微基准数据（`64×320×128 = 2.62M MACs` GEMM 取 10 次均值，`256 KiB` ReLU 取 50 次均值）：
 
 | 算子与实现 | 单次耗时 | 实测吞吐 | 相对加速比 |
 |---|---:|---:|---:|
@@ -76,11 +74,11 @@ static inline int32_t asm_smaqa(int32_t acc, uint32_t a, uint32_t b) {
 | ReLU：纯 RV32IM 标量（`-mno-ext-dsp`） | `2.785 ms` | `94.1 MB/s` | `1.00×` |
 | **ReLU：P 扩展 `smax8`（4 路并行）** | **`0.455 ms`** | **`576.2 MB/s`** | **`6.12×`** |
 
-结论很明确：GCC 开 `-mext-dsp` 能自动向量化 ReLU，但**无法把 INT8 卷积点积识别成 `smaqa`**。手写 `smaqa` 比编译器自动生成的 `maddr32` 还能再快 **3.56×**。
+上述微基准表明，GCC 在 `-mext-dsp` 下可自动向量化简单逐元素操作（如 ReLU），但无法将 INT8 卷积点积识别为 4 路 `smaqa`。显式编写 `smaqa` 微核相较编译器自动生成的 `maddr32` 仍可获得 **3.56×** 的额外加速。
 
-### 2.2 本运行时用到的 13 条 P 扩展指令与算子映射
+### 2.2 13 条 P 扩展指令与算子映射
 
-为了同时跑通 YOLOv5m、ResNet-18 与 MobileNetV2，运行时共手写了 13 条 `p0p5` 指令，全部封装在独立的 `src/ops_pext.c` 中：
+为统一支持 YOLOv5m、ResNet-18 与 MobileNetV2 的算子集合，运行时在独立模块 `src/ops_pext.c` 中封装了 13 条 `p0p5` 指令：
 
 | 指令 | Intrinsic | 位级语义（RV32） | 对应算子 |
 |---|---|---|---|
@@ -110,7 +108,6 @@ static inline int32_t asm_smaqa(int32_t acc, uint32_t a, uint32_t b) {
       <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#f59e0b"/>
     </marker>
   </defs>
-  <!-- Stage 1: Offline ONNX Compiler -->
   <rect x="14" y="20" width="215" height="250" rx="10" fill="var(--endspace-bg-secondary, #f4f4f5)" stroke="#3b82f6" stroke-width="1.4"/>
   <text x="121" y="45" text-anchor="middle" font-size="12" font-weight="700" fill="#3b82f6">离线 AOT 编译器 (Python)</text>
   <rect x="28" y="60" width="187" height="40" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border, #d4d4d8)"/>
@@ -125,16 +122,13 @@ static inline int32_t asm_smaqa(int32_t acc, uint32_t a, uint32_t b) {
   <rect x="28" y="218" width="187" height="40" rx="6" fill="rgba(59,130,246,0.12)" stroke="#3b82f6"/>
   <text x="121" y="235" text-anchor="middle" font-size="10" font-weight="700" fill="#3b82f6">生命周期图着色 → .pnn</text>
   <text x="121" y="250" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #52525b)">激活池 0.96~1.76 MiB</text>
-
   <line x1="229" y1="145" x2="268" y2="145" stroke="#3b82f6" stroke-width="1.8" marker-end="url(#arr-pext-b)"/>
-
-  <!-- Stage 2: Runtime Memory Engine -->
   <rect x="272" y="20" width="228" height="250" rx="10" fill="var(--endspace-bg-secondary, #f4f4f5)" stroke="#f59e0b" stroke-width="1.4"/>
   <text x="386" y="45" text-anchor="middle" font-size="12" font-weight="700" fill="#d97706">V821 轻量运行时（108 KiB）</text>
   <rect x="286" y="60" width="200" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#f59e0b"/>
   <text x="386" y="78" text-anchor="middle" font-size="10.2" font-weight="700" fill="#d97706">TF 卡权重流式读取 / 常驻</text>
   <text x="386" y="94" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #52525b)">stream：复用单层最大权重缓冲</text>
-  <text x="386" y="109" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #52525b)">（2.54 MiB，免改 20M size_pool）</text>
+  <text x="386" y="109" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #52525b)">（2.54 MiB，保留 20M size_pool）</text>
   <rect x="286" y="128" width="200" height="56" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border, #d4d4d8)"/>
   <text x="386" y="146" text-anchor="middle" font-size="10.2" font-weight="600" fill="var(--endspace-text-primary, #18181b)">静态 Arena + 分块 im2col</text>
   <text x="386" y="162" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #52525b)">每次 32 像素 → 仅 108 KiB 缓冲</text>
@@ -143,28 +137,21 @@ static inline int32_t asm_smaqa(int32_t acc, uint32_t a, uint32_t b) {
   <text x="386" y="213" text-anchor="middle" font-size="10.2" font-weight="700" fill="#10b981">双后端热切与逐字节校验</text>
   <text x="386" y="229" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #52525b)">--backend pext | scalar | both</text>
   <text x="386" y="245" text-anchor="middle" font-size="9" fill="#10b981">3 模型输出 diff 全部为 0 B</text>
-
   <line x1="500" y1="145" x2="538" y2="145" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-pext-g)"/>
-
-  <!-- Stage 3: Hand-written Andes P-Ext Kernels -->
   <rect x="542" y="20" width="364" height="250" rx="10" fill="var(--endspace-bg-secondary, #f4f4f5)" stroke="#10b981" stroke-width="1.5"/>
-  <text x="724" y="45" text-anchor="middle" font-size="12" font-weight="700" fill="#10b981">手写 Andes A27L2 P-Ext 算子（p0p5）</text>
-
+  <text x="724" y="45" text-anchor="middle" font-size="12" font-weight="700" fill="#10b981">Andes A27L2 P-Ext 算子（p0p5）</text>
   <rect x="556" y="58" width="336" height="58" rx="6" fill="rgba(16,185,129,0.12)" stroke="#10b981"/>
   <text x="724" y="76" text-anchor="middle" font-size="10.5" font-weight="700" fill="#10b981">Conv 1×1 / k×k / FC：2×2 分块 + 4× 展开 smaqa</text>
   <text x="724" y="92" text-anchor="middle" font-size="9.2" fill="var(--endspace-text-primary, #18181b)">37 条指令 = 16 条 smaqa（64 INT8 MACs，双缓冲零停顿）</text>
   <text x="724" y="107" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #52525b)">尾段：fcvt.w.s rne + uclip32(10) 查 1 KiB 激活表 / sclip32(7)</text>
-
   <rect x="556" y="124" width="336" height="44" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6"/>
   <text x="724" y="142" text-anchor="middle" font-size="10.2" font-weight="700" fill="#8b5cf6">Depthwise 3×3（MobileNetV2）：kmabb + kmatt</text>
   <text x="724" y="158" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #52525b)">权重 [9, C_pad] 排布，单 lw 载入 4 通道 + sunpkd820/831 拆包</text>
-
   <rect x="556" y="176" width="164" height="82" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border, #d4d4d8)"/>
   <text x="638" y="195" text-anchor="middle" font-size="10" font-weight="700" fill="var(--endspace-text-primary, #18181b)">MaxPool 3×3 / 5×5</text>
   <text x="638" y="213" text-anchor="middle" font-size="9.2" fill="#3b82f6">smax8 × 4 展开</text>
   <text x="638" y="230" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">每次 16 通道并行取大</text>
   <text x="638" y="246" text-anchor="middle" font-size="8.8" fill="#10b981">实测 4.0× ~ 4.75×</text>
-
   <rect x="728" y="176" width="164" height="82" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border, #d4d4d8)"/>
   <text x="810" y="195" text-anchor="middle" font-size="10" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Add(+ReLU) / 反量化</text>
   <text x="810" y="213" text-anchor="middle" font-size="9" fill="#3b82f6">pkbb16+sub16+kmada</text>
@@ -175,15 +162,15 @@ static inline int32_t asm_smaqa(int32_t acc, uint32_t a, uint32_t b) {
 
 ---
 
-# 三、全部算子的完整实现代码与反汇编验证
+# 3. 算子实现与反汇编验证
 
-### 3.1 NHWC 对齐、输入零点吸收与公共指令封装
+### 3.1 NHWC 对齐、零点吸收与公共指令封装
 
-三个模型在离线编译时统一转换成 **NHWC（`[H, W, C_pad]`）**，所有通道步长向上对齐到 4 的倍数（输入 `C=3→4`，YOLOv5 检测头 `C=255→256`）。这样每个空间像素的起始地址天然 4 字节对齐，内循环可以直接用 `uint32_t *` 打包读取。
+三个模型在离线编译阶段统一转换为 **NHWC（`[H, W, C_pad]`）** 布局，所有通道维度向上对齐至 4 的倍数（输入 `C=3→4`，YOLOv5 检测头 `C=255→256`），确保各空间像素起始地址天然满足 4 字节对齐，内循环可直接以 `uint32_t *` 打包访问。
 
-非对称激活 `(x_q - zp_in)` 与逐通道权重 `w_q[oc]` 做卷积时，离线把 `-zp_in * sum(w_q[oc])` 预吸收进 `bias_adj[oc]`，内循环变成纯 `smaqa` 点积，零点减法彻底移出循环。`im2col` 边界填充值必须填 `zp_in` 而不能填 `0`，否则边缘会引入 `-zp_in * s_in` 的虚假偏置。
+针对非对称激活 `(x_q - zp_in)` 与逐通道权重 `w_q[oc]` 的卷积计算，离线将 `-zp_in * sum(w_q[oc])` 预吸收至偏置项 `bias_adj[oc]`，使内循环退化为纯 `smaqa` 乘累加，消除循环内零点减法。`im2col` 越界填充值须设为 `zp_in` 而非 `0`，以避免边界引入 `-zp_in * s_in` 虚假偏置。
 
-首先在 `src/ops_pext.c` 顶部封装 13 条 Andes P 扩展指令、硬件浮点取整 `fcvt.w.s` 与统一的重定量化/1024 项激活 LUT 尾段（同一套代码通吃 YOLOv5m 的 **SiLU**、ResNet-18 的 **ReLU** 和 MobileNetV2 的 **ReLU6**）：
+在 `src/ops_pext.c` 中封装 13 条 Andes P 扩展指令、硬件浮点取整 `fcvt.w.s` 及统一的重定量化与 1024 项激活 LUT 尾段（同一路径同时支持 YOLOv5m 的 **SiLU**、ResNet-18 的 **ReLU** 与 MobileNetV2 的 **ReLU6**）：
 
 ```c
 #include <nds_intrinsic.h>
@@ -676,27 +663,27 @@ CLEAN: 0 P-ext instructions in ops_scalar.o
 
 ---
 
-# 四、64 MiB DDR2 跑 2117 万参数模型：OOM 现场与 `size_pool` 解法
+# 4. 64 MiB DDR2 内存约束下的权重流式加载与 `size_pool` 调配
 
-Avaota F1 只有 64 MiB DDR2，设备树 `avaota-f1.dts` 里为 VIN 摄像头和 VE 硬件编码器预留了 **20 MiB `size_pool`**（`0x01400000`），加上内核与 CMA，开机后 `free -m` 显示 Linux 仅剩 **`15 MiB` 可用内存**。
+Avaota F1 板载 64 MiB DDR2，设备树 `avaota-f1.dts` 为 VIN 与 VE 硬件编码器保留 20 MiB `size_pool`（`0x01400000`），扣除内核与 CMA 后，系统启动可用内存仅约 15 MiB。
 
-YOLOv5m INT8 模型重达 `20.41 MiB`，用 `--mode resident` 试图整包常驻内存时，串口立刻打印出 OOM Killer 日志：
+YOLOv5m INT8 模型总重 20.41 MiB，若以 `--mode resident` 试图整包常驻内存，内核将触发 OOM Killer 终止进程：
 
 ```text
 [ 1897.326299] [   285]     0   285     5901     3712    28672        0             0 yolov5m_pext
 [ 1897.374337] Out of memory: Killed process 285 (yolov5m_pext) total-vm:23604kB, anon-rss:14756kB, file-rss:4kB, shmem-rss:88kB
 ```
 
-实测总结出两套互补方案：
+针对该约束，运行时提供两类互补内存策略：
 
-1. **软件侧压榨内存（免改 DTS，保留摄像头与 VE 的 20 MiB `size_pool`）**：
-   - 离线生命周期图着色把全部激活张量压进单一 Arena（YOLOv5m `1.76 MiB`、ResNet-18 `0.96 MiB`、MobileNetV2 `1.44 MiB`）。
-   - `im2col` 按 32 像素分块，临时缓冲从 >10 MiB 降到 **`108 KiB`**。
-   - `--mode stream` 只分配一块“单层最大权重”缓冲（YOLOv5m `2.54 MiB`、ResNet-18 `2.25 MiB`），每层推理前从 TF 卡顺序 `pread`。相比 `--mode mmap`（`madvise(MADV_DONTNEED)` 会在 GEMM 热循环中触发 4 KiB 缺页中断，YOLOv5m 慢 316 ms），`--mode stream` 更快且峰值 `VmRSS` 仅 **3.3 ~ 5.1 MiB**。
-   - 像 MobileNetV2 这样整包仅 `3.49 MiB` 的模型，哪怕不改 `size_pool` 也能直接跑 `--mode resident`（零 I/O，驻留内存 `5.57 MiB`）。
+1. **软件侧峰值内存压缩（保留 20 MiB `size_pool` 兼容摄像头与 VE）**：
+   - 通过离线生命周期图着色将全部激活张量映射至单一静态 Arena（YOLOv5m `1.76 MiB`、ResNet-18 `0.96 MiB`、MobileNetV2 `1.44 MiB`）。
+   - `im2col` 采用 32 像素分块策略，临时展开缓冲由逾 10 MiB 降至 **`108 KiB`**。
+   - `--mode stream` 仅分配单层最大权重复用缓冲（YOLOv5m `2.54 MiB`、ResNet-18 `2.25 MiB`），每层推理前自 TF 卡顺序 `pread`。相较 `--mode mmap`（`madvise(MADV_DONTNEED)` 在 GEMM 内循环触发大量 4 KiB 缺页中断，导致 YOLOv5m 增加 316 ms 延迟），`--mode stream` 延迟更低且峰值 `VmRSS` 维持在 **3.3–5.1 MiB**。
+   - 对于整包仅 `3.49 MiB` 的 MobileNetV2，无需调整 `size_pool` 即可启用 `--mode resident`（零读盘开销，`VmRSS = 5.57 MiB`）。
 
-2. **设备树裁剪 `size_pool`（纯 AI 推理、想让 YOLOv5m / ResNet-18 全权重常驻或跑 640×640）**：
-   把 `avaota-f1.dts` 中 `reserved-memory/size_pool` 与 `heap_size_pool@0` 两处的 `0x01400000`（20 MiB）同步缩到 `0x00400000`（4 MiB），可直接归还 **16 MiB DDR2** 给 Linux（可用内存升至 `~31 MiB`），从而开启 `--mode resident` 省掉 YOLOv5m 每帧 `733 ms`（或 ResNet-18 `349 ms`）的 TF 卡读盘开销：
+2. **设备树缩减 `size_pool`（面向纯 AI 推理全权重常驻场景）**：
+   将 `avaota-f1.dts` 中 `reserved-memory/size_pool` 与 `heap_size_pool@0` 同步由 `0x01400000`（20 MiB）调整为 `0x00400000`（4 MiB），可向 Linux 释放 16 MiB 物理内存（可用内存提升至约 31 MiB），使 YOLOv5m 与 ResNet-18 得以启用 `--mode resident`，消除每帧 `733 ms`（YOLOv5m）或 `349 ms`（ResNet-18）的存储 I/O 开销：
 
 ```diff
          size_pool {
@@ -712,43 +699,35 @@ YOLOv5m INT8 模型重达 `20.41 MiB`，用 `--mode resident` 试图整包常驻
 
 ---
 
-# 五、三模型 Avaota F1 实机性能与精度汇总
+# 5. 三模型 Avaota F1 实机性能与精度评估
 
-三个模型全部由真实预训练 PyTorch 权重导出标准 Opset-12 ONNX（Ultralytics YOLOv5m v7.0、torchvision ResNet-18 / MobileNetV2 ImageNet-1k），再通过离线编译器量化为 `.pnn`，最终在 Avaota F1 上用同一可执行文件（`108 KiB`）执行 `--backend both` 完成实机计时与输出逐字节核验。
+实验选取三个公开预训练权重（Ultralytics YOLOv5m v7.0、torchvision ResNet-18 与 MobileNetV2 ImageNet-1k）导出为标准 Opset-12 ONNX，经离线编译器量化生成 `.pnn`，并在 Avaota F1 上使用同一 108 KiB 可执行程序执行 `--backend both`，完成计时与输出张量逐字节校验。
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 275" width="920" height="275" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
   <text x="460" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Avaota F1（V821B / A27L2）三模型纯计算耗时与持续吞吐对比</text>
-  <!-- Legend -->
   <rect x="275" y="38" width="14" height="10" rx="2" fill="#94a3b8"/>
   <text x="295" y="47" font-size="10.2" fill="var(--endspace-text-secondary, #52525b)">纯 RV32IMAFDC 标量（同 2×2 分块，-mno-ext-dsp）</text>
   <rect x="575" y="38" width="14" height="10" rx="2" fill="#10b981"/>
-  <text x="595" y="47" font-size="10.2" fill="#10b981" font-weight="600">手写 Andes P-Ext（-mext-dsp）</text>
-
-  <!-- Row 1: YOLOv5m -->
+  <text x="595" y="47" font-size="10.2" fill="#10b981" font-weight="600">Andes P-Ext 算子（-mext-dsp）</text>
   <text x="18" y="88" font-size="11.5" font-weight="700" fill="var(--endspace-text-primary, #18181b)">YOLOv5m (320²)</text>
   <text x="18" y="104" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">21.17M · 6.153 GMACs</text>
   <rect x="165" y="72" width="520" height="16" rx="3" fill="#94a3b8" opacity="0.75"/>
   <text x="692" y="84" font-size="10" fill="var(--endspace-text-secondary, #52525b)">27848 ms（221 MMAC/s）</text>
   <rect x="165" y="93" width="93" height="16" rx="3" fill="#10b981"/>
   <text x="265" y="105" font-size="10.5" font-weight="700" fill="#10b981">4953 ms · 1242 MMAC/s (2.48 GOPS) · 5.62×</text>
-
-  <!-- Row 2: ResNet-18 -->
   <text x="18" y="156" font-size="11.5" font-weight="700" fill="var(--endspace-text-primary, #18181b)">ResNet-18 (224²)</text>
   <text x="18" y="172" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">11.68M · 1.853 GMACs</text>
   <rect x="165" y="140" width="460" height="16" rx="3" fill="#94a3b8" opacity="0.75"/>
   <text x="632" y="152" font-size="10" fill="var(--endspace-text-secondary, #52525b)">8423 ms（220 MMAC/s）</text>
   <rect x="165" y="161" width="80" height="16" rx="3" fill="#10b981"/>
   <text x="252" y="173" font-size="10.5" font-weight="700" fill="#10b981">1459 ms · 1270 MMAC/s (2.54 GOPS) · 5.77×</text>
-
-  <!-- Row 3: MobileNetV2 -->
   <text x="18" y="224" font-size="11.5" font-weight="700" fill="var(--endspace-text-primary, #18181b)">MobileNetV2 (224²)</text>
   <text x="18" y="240" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">3.49M · 0.304 GMACs</text>
   <rect x="165" y="208" width="400" height="16" rx="3" fill="#94a3b8" opacity="0.75"/>
   <text x="572" y="220" font-size="10" fill="var(--endspace-text-secondary, #52525b)">1756 ms（173 MMAC/s）</text>
   <rect x="165" y="229" width="103" height="16" rx="3" fill="#3b82f6"/>
   <text x="275" y="241" font-size="10.5" font-weight="700" fill="#3b82f6">450 ms (2.22 FPS) · 677 MMAC/s (1.35 GOPS) · 3.90×</text>
-
   <text x="165" y="266" font-size="9" fill="var(--endspace-text-secondary, #52525b)">注：每行条形按该模型自身标量耗时归一化展示加速比例，三模型逐字节误差均为 0 B（BIT-EXACT PASS）。</text>
 </svg>
 </div>
@@ -761,10 +740,10 @@ YOLOv5m INT8 模型重达 `20.41 MiB`，用 `--mode resident` 试图整包常驻
 | **ResNet-18** (`224×224`) | `11.20 MiB` / `0.96 MiB` | `stream` | `8622.22 ms` | **`1808.04 ms`**（`1459.41 ms`） | **`5.77×`** | `1270.0 MMAC/s` | `3.96 MiB` | `0 / 1008` |
 | **MobileNetV2** (`224×224`) | `3.49 MiB` / `1.44 MiB` | `resident` | `1756.52 ms` | **`450.15 ms`**（`449.98 ms`） | **`3.90×`** | `676.5 MMAC/s` | `5.57 MiB` | `0 / 1008` |
 
-三组数据放在一起看，可以清楚看出算术强度对 RISC-V P 扩展利用率的影响：
+上述对比结果揭示了算子算术强度对 RISC-V P 扩展硬件利用率的决定性影响：
 
-- **ResNet-18**（98.7% 为标准 `3×3` 卷积，`Conv k×k` 单项加速 **`6.02×`**）与 **YOLOv5m**（`Conv k×k` **`5.89×`**、`Conv 1×1` **`5.53×`**）算术强度高，整网持续算力稳定在 **`1.24 ~ 1.27 GMAC/s`（2.48 ~ 2.54 GOPS）**，吃满了单层 GEMM 微基准上限（`1.29 GMAC/s`）的 **96% ~ 98.5%**。
-- **MobileNetV2** 虽然总耗时最短（**450 ms / 2.22 FPS**），但 17 层 Depthwise `3×3` 卷积访存占比大（单通道每像素仅 9 次 MAC），即便手写 `kmabb`/`kmatt` 带来了 **2.87×** 加速，DWConv 仍占总耗时的 27.6%（`124.36 ms`），同时窄通道 `1×1` 点卷积的尾段重定量化占比略高（`Conv 1×1` 加速 **4.50×**），因此整网有效吞吐落在 `676.5 MMAC/s`。
+- **ResNet-18**（98.7% 计算量集中于标准 `3×3` 卷积，`Conv k×k` 单项加速 **`6.02×`**）与 **YOLOv5m**（`Conv k×k` **`5.89×`**、`Conv 1×1` **`5.53×`**）具有较高的算术强度，整网持续算力达到 **`1.24–1.27 GMAC/s`（2.48–2.54 GOPS）**，相当于单层 GEMM 微基准峰值（`1.29 GMAC/s`）的 **96%–98.5%**。
+- **MobileNetV2** 虽然端到端耗时最低（**450 ms / 2.22 FPS**），但其 17 层 Depthwise `3×3` 卷积算术强度偏低（单通道每像素仅 9 次乘累加），即便基于 `kmabb`/`kmatt` 实现 **2.87×** 加速，DWConv 仍占总计算耗时的 27.6%（`124.36 ms`）；叠加窄通道 `1×1` 点卷积尾段重定量化比例上升（`Conv 1×1` 加速 **4.50×**），整网有效吞吐为 `676.5 MMAC/s`。
 
 实机识别与检测精度对照（均与宿主机 FP32 ONNX Runtime 吻合）：
 
@@ -778,11 +757,11 @@ YOLOv5m INT8 模型重达 `20.41 MiB`，用 `--mode resident` 试图整包常驻
 
 ---
 
-# 六、完整示例：把一个标准 ONNX 模型真正跑起来
+# 6. 端到端 ONNX 模型部署流程示例
 
-仅有上面的算子函数还不够，把一个 `.onnx` 文件变成 Avaota F1 上可运行的推理程序，还需要串联四个环节：导出标准 ONNX、离线校准并打包成 `.pnn`、在 C 端按拓扑序调度算子（含分块 `im2col`）、交叉编译并上板运行。下面以 **ResNet-18（`resnet18_224.onnx`）** 为例给出完整可复现代码。
+将标准 `.onnx` 模型部署至 Avaota F1 需依次完成四个步骤：融合批归一化并导出 ONNX、离线激活校准与 `.pnn` 封装、C 运行时拓扑调度（含分块 `im2col`）以及交叉编译与板端执行。下文以 **ResNet-18（`resnet18_224.onnx`）** 为例说明完整复现流程。
 
-### 6.1 第一步：导出融合 BN 后的标准 ONNX
+### 6.1 融合 BN 与标准 ONNX 导出
 
 推理阶段先把 `Conv2d + BatchNorm2d` 合并为单个带偏置的 `Conv2d`，再导出 Opset-12 ONNX：
 
@@ -805,9 +784,9 @@ torch.onnx.export(net, torch.zeros(1, 3, 224, 224), "resnet18_224.onnx",
                   opset_version=12, input_names=["input"], output_names=["logits"], dynamo=False)
 ```
 
-### 6.2 第二步：ONNX 激活校准、NHWC 权重重排与 `.pnn` 打包
+### 6.2 激活校准、NHWC 重排与 `.pnn` 封装
 
-离线编译器用 `onnx` 解析图节点、用 `onnxruntime` 在真实图片上跑一遍 FP32 收集每层激活范围，然后完成三件事：权重转 NHWC 并按通道对称量化、把输入零点 `zp_in` 吸收到偏置 `bias_adj`、生成 1024 项激活 LUT 并写入 `.pnn` 二进制文件。核心量化逻辑如下（完整脚本见工程 `tools/compile_classifier_onnx.py` 与 `tools/compile_yolov5m_onnx.py`）：
+离线编译器经 `onnx` 解析计算图并调用 `onnxruntime` 在校准图像集上采集各层激活极值，随后完成三项变换：将卷积权重重排为 NHWC 并执行逐通道对称 INT8 量化、将输入零点 `zp_in` 预吸收至偏置项 `bias_adj`、生成 1024 项激活查找表并写入 `.pnn` 二进制文件。核心量化逻辑如下（完整工具位于 `tools/compile_classifier_onnx.py` 与 `tools/compile_yolov5m_onnx.py`）：
 
 ```python
 # 1. Conv 权重 [Cout, Cin, kh, kw] -> NHWC [Cout, kh * kw * Cin_pad]
@@ -838,9 +817,9 @@ python3 tools/compile_classifier_onnx.py \
   --out resnet18_224_int8.pnn
 ```
 
-### 6.3 第三步：C 端图执行器与端到端调用示例
+### 6.3 C 端图执行器与推理入口
 
-在 C 端，`pnn_run()` 按离线排好的拓扑顺序逐算子分发到前面手写的 `PnnBackend` 函数指针。`1×1` 卷积与全连接层直接把 NHWC 激活送进 `be->gemm_s8_requant()`，`k×k` 卷积则每次只展开 32 个输出像素做 `im2col_tile_nhwc()`（仅占 `108 KiB` 临时缓冲）：
+在运行时内部，`pnn_run()` 按离线拓扑顺序逐算子分发至 `PnnBackend` 函数指针。`1×1` 卷积与全连接层直接将 NHWC 激活张量送入 `be->gemm_s8_requant()`，`k×k` 卷积则以 32 像素为粒度调用 `im2col_tile_nhwc()`（临时缓冲区仅 `108 KiB`）：
 
 ```c
 /* 分块 im2col：越界边界必须填充输入零点 zp_in */
@@ -962,7 +941,7 @@ printf("Pure compute: %.2f ms (%.1f MMAC/s), Top-1 class=%d prob=%.4f\n",
 pnn_free(&m);
 ```
 
-### 6.4 第四步：交叉编译、推送与上板运行
+### 6.4 交叉编译与板端执行验证
 
 ```bash
 # 1. 交叉编译并校验反汇编（确认 ops_pext.o 含全部 P 扩展指令、ops_scalar.o 为 0）

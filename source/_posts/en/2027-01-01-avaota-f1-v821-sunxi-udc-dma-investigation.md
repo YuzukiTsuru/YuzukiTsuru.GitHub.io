@@ -4,11 +4,11 @@ date: 2027-01-01 10:20:00
 tags: [Allwinner, V821, RISC-V, USB, UDC, DMA, OpenSBI, Linux, Debugging]
 ---
 
-# Verdict and Symptom
+# 1. Root Cause Summary and Observed Fault
 
-To state the conclusion upfront: the `>= 512 B` USB bulk transfer corruption seen when `sunxi_usb_udc` runs with `dma_enable=1` on Allwinner V821B (`sun300iw1p1`) is **neither a silicon defect nor a RISC-V D-Cache coherency bug**.
+Register-level inspection and firmware disassembly demonstrate that the `>= 512 B` USB bulk transfer corruption observed when `sunxi_usb_udc` operates with `dma_enable=1` on Allwinner V821B (`sun300iw1p1`) is **neither a silicon defect nor a RISC-V D-Cache coherency issue**.
 
-It is the result of two interacting details:
+The fault arises from the interaction of two conditions:
 
 1. On V821, the UDC inner DMA addressing-mode register at `0x441005c0` (`USBC_REG_o_DMA_WORDADD_BYPASS`, bit 0 only) resets to **`0` (word-address mode)**. In word-address mode, the UDC DMA hardware shifts the 32-bit address programmed into `USBC_REG_DMA_SDRAM_ADD` **left by 2 bits** before issuing transactions onto MBUS.
 2. Allwinner's Linux driver (`sunxi_udc_dma.c`) writes byte addresses directly into `USBC_REG_DMA_SDRAM_ADD` without ever writing `0x441005c0`. It only worked in the factory Tina SDK because Allwinner hid `writel(1, 0x441005c0)` inside a proprietary SBI ecall (`sunxi_usb_ctrl(11, ...)`) in the closed-source `opensbi_sun300iw1p1.bin` binary. Under open-source OpenSBI 1.9, that ecall returns `-ENOSYS`, `0x441005c0` stays `0`, and every `>= 512 B` DMA transfer hits `(dma_addr << 2)` instead of `dma_addr`.
@@ -28,7 +28,7 @@ Decoding those 16 bytes as little-endian RV32 instructions yields a standard 4-i
 
 ---
 
-# Driver Code Walkthrough: The 512-Byte Threshold and Unfinished `dma_wordaddr_bypass`
+# 2. Driver Analysis: 512-Byte DMA Threshold and Unused `dma_wordaddr_bypass`
 
 In `bsp/drivers/usb/sunxi_usb/udc/sunxi_udc.c`, transfers switch from PIO to inner DMA based on `big_req`:
 
@@ -79,7 +79,7 @@ Yet `sunxi_dma_set_config()` in `sunxi_udc_dma.c` only prints `pcfg->dma_wordadd
 
 ---
 
-# Live Silicon Evidence: `0x80D37400` Shifting to `0x834DD000`
+# 3. Hardware Register Verification: `0x80D37400` Shifted to `0x834DD000`
 
 Right after reproducing the `/tmp/pat.txt` corruption with `dma_enable=1`, dumping channel 0 of the UDC inner DMA registers over the serial console showed:
 

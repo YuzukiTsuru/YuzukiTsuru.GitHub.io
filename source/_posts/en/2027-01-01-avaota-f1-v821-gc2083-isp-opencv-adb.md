@@ -4,9 +4,9 @@ date: 2027-01-01 09:15:00
 tags: [Allwinner, V821, RISC-V, Buildroot, OpenSBI, Camera, ISP, CedarC, UVC, ADB, SPI-NOR]
 ---
 
-# Hardware Platform and End-to-End Media Pipeline
+# 1. Hardware Platform and System Architecture
 
-The Avaota F1 runs an Allwinner V821B (`sun300iw1p1`, `PRCM_ROM_REG` `0x4a000040 = 0x99`) pairing a single-core Andes A27L2 application processor (RV32IMAFDC + `xandes`) with a XuanTie E907 coprocessor, 64 MiB of DDR2 (520 MHz), and 16 MiB of SPI NOR (`py25q128ha`). This post documents bringing up the full camera, hardware encoder, USB gadget, and standalone SPI NOR boot stack in `buildroot-external-yuzukihd`: RAW capture from a 2-lane MIPI CSI GC2083 sensor through Allwinner's VIN driver and vendor ISP603 library (`libAWIspApi.so`), software JPEG encoding via OpenCV 4, hardware JPEG and H.264 encoding via Allwinner CedarC VE (`libcedarc`), a composite USB Gadget exposing both a 1080p MJPEG UVC webcam and FunctionFS ADB, and a self-contained 16 MiB SPI NOR payload that leaves `boot0` at `0x0` untouched for frictionless FEL debugging.
+The Avaota F1 integrates an Allwinner V821B (`sun300iw1p1`, `PRCM_ROM_REG` `0x4a000040 = 0x99`) pairing a single-core Andes A27L2 application processor (RV32IMAFDC + `xandes`) with a XuanTie E907 coprocessor, 64 MiB of DDR2 (520 MHz), and 16 MiB of SPI NOR (`py25q128ha`). This article presents the implementation of the camera, hardware encoding, USB composite gadget, and standalone SPI NOR boot stack within `buildroot-external-yuzukihd`: RAW capture from a 2-lane MIPI CSI GC2083 sensor via Allwinner's VIN driver and ISP603 library (`libAWIspApi.so`), software JPEG encoding via OpenCV 4, hardware JPEG and H.264 encoding via Allwinner CedarC VE (`libcedarc`), a composite USB Gadget exposing 1080p MJPEG UVC and FunctionFS ADB, and a self-contained 16 MiB SPI NOR payload preserving `boot0` at `0x0` to retain USB FEL recovery.
 
 Platform configuration:
 

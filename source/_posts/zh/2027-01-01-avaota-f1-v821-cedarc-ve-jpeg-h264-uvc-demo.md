@@ -1,25 +1,25 @@
 ---
-title: 全志 V821（Avaota F1）CedarC 硬件编码 Demo 详解：JPEG 拍照、H.264 录像与 1080p UVC 推流三合一实现
+title: 全志 V821 CedarC 硬件编码实现：JPEG、H.264 与 UVC
 date: 2027-01-01 10:30:00
 tags: [Allwinner, V821, RISC-V, CedarC, VE, H264, JPEG, UVC, Buildroot, Demo]
 ---
 
-# 一个程序跑通四种模式
+# 1. 引言与系统模式概述
 
-单核 Andes A27L2 上跑 OpenCV 软编一张 1920×1080 JPEG 要 558 ms，连 2 fps 都到不了，录像和 USB 摄像头都无从谈起。全志 V821B（`sun300iw1p1`）内置硬件视频编码引擎（CedarC VE，驱动节点 `/dev/cedar_dev`），支持硬件 JPEG 与 H.264 编码。
+在单核 Andes A27L2 处理器上，采用 OpenCV 软件编码单帧 1920×1080 JPEG 耗时 558 ms（不足 2 fps），无法满足实时视频录制与 USB 摄像头推流需求。全志 V821B（`sun300iw1p1`）集成 CedarC 硬件视频编码引擎（Video Engine，设备节点 `/dev/cedar_dev`），支持硬件级 JPEG 与 H.264 编码。
 
-在 `buildroot-external-yuzukihd` 里，我把 Tina SDK 的 `libcedarc` 移植进了 musl Buildroot，并基于单文件 Demo `camera-capture.cpp` 统一实现了四种工作模式：
+本文在 `buildroot-external-yuzukihd` 工程中将 Tina SDK 的 `libcedarc` 移植至 musl Buildroot 环境，并通过单一用户态程序 `camera-capture.cpp` 实现四种工作模式：
 
-- `camera-capture -o out.jpg`：OpenCV 软编基准（1920×1080 q=90，558.40 ms）
-- `camera-capture --hw-jpeg -o out.jpg`：CedarC VE 硬编 JPEG（19.97 ms，提速 28×）
-- `camera-capture --h264 -n 30 -o out.h264`：CedarC VE 硬编 1080p H.264 High@L4.1 2 Mbps CBR（17.00 ms/帧，15.8 fps）
-- `camera-capture --uvc`：开机常驻 USB UVC 1.1 守护进程，按需拉起 VIN + ISP603 + VE MJPEG 输出 1080p 实时摄像头（主机实测 17.24 ~ 18.15 fps）
+- `camera-capture -o out.jpg`：OpenCV 软件编码基准（1920×1080 q=90，558.40 ms）
+- `camera-capture --hw-jpeg -o out.jpg`：CedarC VE 硬件 JPEG 编码（19.97 ms，加速 28×）
+- `camera-capture --h264 -n 30 -o out.h264`：CedarC VE 1080p H.264 High@L4.1 2 Mbps CBR 录像（17.00 ms/帧，15.8 fps）
+- `camera-capture --uvc`：开机常驻 USB UVC 1.1 守护进程，按需调度 VIN + ISP603 + VE MJPEG 输出 1080p 实时视频流（主机实测 17.24–18.15 fps）
 
-下文从 Buildroot 移植 `libcedarc`、V821 VE 初始化的坑、三种硬编模式的核心代码，到 64 MiB 内存下的 ION 预算逐一拆解。
+下文围绕 `libcedarc` 移植配置、V821 VE 初始化约束、三种硬件编码管线实现以及 64 MiB DDR2 下的 ION 内存预算展开说明。
 
 ---
 
-# Buildroot 移植 `libcedarc` 与 20 MiB ION 内存账
+# 2. `libcedarc` 移植配置与 20 MiB ION 内存预算
 
 `package/libcedarc` 引入了 `tina-v821` 里的 `libcedarc_mpp`（`sun300iw1` 平台），同时保留了 `musl` 与 `glibc` 两套预编译底层算法库。`libcedarc.mk` 的关键编译开关如下：
 
@@ -39,13 +39,13 @@ LIBCEDARC_MAKE_ENV = \
 	USE_ION_SIZE_POOL_HEAP=true
 ```
 
-这里有三个决定能否在 V821 上跑起来的编译选项：
+其中三项配置决定了 V821 平台上的可运行性与镜像体积：
 
-1. `USE_IOMMU=false` 与 `USE_ION_SIZE_POOL_HEAP=true`：V821 没有 IOMMU，VE 与 VIN 共用设备树里划出来的连续物理内存池 `size_pool`。
-2. `USE_VENC_H265=false`：只开 H.264 与 JPEG 插件，省出 SPI NOR 空间，最终安装到 `/usr/lib/` 的动态库包括 `libMemAdapter.so`、`libVE.so`、`libvencoder.so`、`libvenc_common.so`、`libvenc_base.so`、`libvenc_jpeg.so` 和 `libvenc_h264.so`。
-3. 必须同步安装 `/etc/cedarc.conf`：`libvencoder.so` 运行时通过 `dlopen` 加载 `/usr/lib/libvenc_jpeg.so` 与 `libvenc_h264.so`，插件搜索路径和日志级别由 `/etc/cedarc.conf` 控制。
+1. `USE_IOMMU=false` 与 `USE_ION_SIZE_POOL_HEAP=true`：V821 未配备 IOMMU，VE 与 VIN 共用设备树保留的连续物理内存池 `size_pool`。
+2. `USE_VENC_H265=false`：仅启用 H.264 与 JPEG 编码插件以控制 SPI NOR 占用，目标 `/usr/lib/` 目录安装 `libMemAdapter.so`、`libVE.so`、`libvencoder.so`、`libvenc_common.so`、`libvenc_base.so`、`libvenc_jpeg.so` 与 `libvenc_h264.so`。
+3. 同步部署 `/etc/cedarc.conf`：`libvencoder.so` 在运行期经 `dlopen` 加载 `libvenc_jpeg.so` 与 `libvenc_h264.so`，其插件路径与日志配置依赖 `/etc/cedarc.conf`。
 
-在 64 MiB DDR2 的板子上跑 1080p 硬编录像，必须算清 ION `size_pool` 的每一兆开销：
+在 64 MiB DDR2 约束下执行 1080p 硬件编码录像时，20 MiB ION `size_pool` 的并发内存分配如下：
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 265" width="920" height="265" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -100,12 +100,12 @@ LIBCEDARC_MAKE_ENV = \
 
 ---
 
-# V821 CedarC VE 初始化的四个关键细节
+# 3. V821 CedarC VE 初始化关键约束
 
-按全志老芯片（如 V853 / T113）的 `libcedarc` 示例代码直接搬到 V821 上，基本都会卡死或出花屏。实板逐个排完后，有四个 V821 必踩细节：
+相较于全志早期平台（如 V853 / T113），V821 的 `libcedarc_mpp` 引入了 VCU 调度机制，直接沿用旧平台示例会导致编码超时或画面畸变。实测归纳出四项必要初始化约束：
 
-1. **必须设置 `baseConfig.bOnlineMode = 1`**：V821 的 VE 使用 VCU 硬件调度（`VencInit()` 内部强制 `bVcuOn = 1`），`libcedarc_mpp` 里的 `OfflineThreadProcess`（`bOnlineMode == 0` 时走的路径）从未调用 `vcsStart(pVcS, 1)`，导致 `doOfflineEncode()` 每次循环都因 `bIsExcuting == 0` 跳过编码，`VencDequeueOutputBuf()` 一直超时返回 `5`（`BITSTREAM_IS_EMPTY`）。把 `baseConfig.bOnlineMode = 1`、`baseConfig.bOnlineChannel = 0` 配上后，线程进入 `OnlineThreadProcess_new` 启动 VCU 核心调度器，离线内存送帧立刻正常编码。
-2. **`EventHandler` 回调默认返回 `-1`**：`vencoder.c` 会在编帧前通过 `EventHandler(VencEvent_UpdateIspToVeParam)` 向应用查询 ISP 联动参数。如果回调什么都不做却返回 `0`，编码器会认为应用填好了结构体，把未初始化的全零参数盖到内部配置上。不接管该事件时必须返回 `-1`：
+1. **必须设置 `baseConfig.bOnlineMode = 1`**：V821 的 `VencInit()` 内部强制将 `bVcuOn` 置为 `1`，而 `bOnlineMode == 0` 对应的 `OfflineThreadProcess` 分支从未调用 `vcsStart(pVcS, 1)`，导致 `doOfflineEncode()` 因 `bIsExcuting == 0` 持续空转，`VencDequeueOutputBuf()` 始终超时返回 `5`（`BITSTREAM_IS_EMPTY`）。配置 `baseConfig.bOnlineMode = 1`、`baseConfig.bOnlineChannel = 0` 后，编码线程进入 `OnlineThreadProcess_new` 启动 VCU 核心调度器，离线内存输入帧即可正常编码。
+2. **`EventHandler` 回调默认返回 `-1`**：`vencoder.c` 在编码前通过 `EventHandler(VencEvent_UpdateIspToVeParam)` 查询 ISP 联动参数。若回调未填充结构体却返回 `0`，编码器会以未初始化的零值覆盖内部配置。未接管该事件时须返回 `-1`：
 
 ```cpp
 static int ve_event_handler(VideoEncoder *pEncoder, void *pAppData,
@@ -125,8 +125,8 @@ static int ve_input_done(VideoEncoder *pEncoder, void *pAppData,
 }
 ```
 
-3. **单输入缓冲复用必须等 `InputBufferDone`**：在 64 MiB 内存下我们只向 VE 申请了 1 份 1080p NV12 输入 ION 缓冲（3 MiB）。拿到码流后不能立刻往同一块 `inBuf` 拷下一帧，要等 `ve_input_done()` 把原子标志置 `true` 后再覆盖，避免 VE 还没读完数据就被撕裂。
-4. **NV12 拷贝补齐 16 字节边界**：`copy_nv12_to_ve_buf()` 把 VIN 输出的 `1920×1080` NV12 拷进 `1920×1088` 的 VE ION 缓冲时，多出的 8 行 Y 和 4 行 UV 用末行像素复制填充，避免 H.264 宏块边界出现黑边振铃：
+3. **单输入缓冲复用的同步控制**：受限于 64 MiB 内存，程序仅向 VE 申请 1 份 1080p NV12 输入 ION 缓冲（3 MiB）。读取输出码流后须等待 `ve_input_done()` 将原子标志置 `true`，方可覆盖下一帧数据，防止硬件读取尚未完成引发帧撕裂。
+4. **NV12 16 字节垂直边界填充**：`copy_nv12_to_ve_buf()` 将 `1920×1080` NV12 拷贝至 `1920×1088` VE 缓冲区时，末端的 8 行 Y 与 4 行 UV 采用末行像素复制填充，消除 H.264 底部宏块边界的振铃伪影：
 
 ```cpp
 for (unsigned int r = 0; r < height; r++) {
@@ -141,15 +141,15 @@ for (unsigned int r = height; r < dst_h_al; r++) {
 
 ---
 
-# Demo 1：VE 硬编 JPEG 拍照（`--hw-jpeg`，19.97 ms）
+# 4. 硬件 JPEG 静态拍照实现（`--hw-jpeg`，19.97 ms）
 
-拍照模式有个省内存的顺序：先让 VIN + ISP603 跑完 15 帧 3A 预热，把最后一帧 NV12 拷到普通堆内存（`raw_y` / `raw_uv`），立刻 `VIDIOC_STREAMOFF` 并释放 V4L2 与 ISP 占用的 11.5 MiB ION 空间，再去 `VencCreate(VENC_CODEC_JPEG)`。这样单张硬编拍照峰值 ION 需求不到 6.5 MiB。
+静态拍照模式采用分时复用策略以压低 ION 峰值：先执行 15 帧 VIN + ISP603 3A 收敛并将末帧 NV12 拷贝至用户态堆内存（`raw_y` / `raw_uv`），随即调用 `VIDIOC_STREAMOFF` 释放 V4L2 与 ISP 占用的 11.5 MiB ION 空间，再初始化 `VencCreate(VENC_CODEC_JPEG)`。该顺序使单帧硬件拍照的峰值 ION 需求控制在 6.5 MiB 以内。
 
-配置 JPEG 编码器时的三处要点：
+JPEG 编码器配置包含三项要点：
 
-- `jpeg_mode = 1`：跳过 EXIF 缩略图编码分支，否则未配置缩略图宽高时 `JpegEncThumbFrame()` 会在 `thumbWBbuffer_height = 0` 处卡死。
-- `nInputWidth = 1920`、`nInputHeight = 1080`（不传 16 对齐后的 `1088`）：之前把输入高度设成 `1088`、输出设成 `1080`，触发了 VE 内部 `0.99×` 垂直缩放器，把底部 8 行填充卷进了画面底边。
-- `vbv_size = 3 * 1024 * 1024`：1080p q=90 的编码缓冲留足 3 MiB，消除 `BitStreamFreeBufferSize is too small` 警告。
+- 设置 `jpeg_mode = 1` 以绕过 EXIF 缩略图编码分支，避免未配置缩略图尺寸时 `JpegEncThumbFrame()` 在 `thumbWBbuffer_height = 0` 处阻塞；
+- `nInputWidth = 1920`、`nInputHeight = 1080`（不传入 16 对齐后的 `1088`），防止触发 VE 内部 `0.99×` 垂直缩放并将底部 8 行填充引入输出画面；
+- 设置 `vbv_size = 3 * 1024 * 1024`，确保 1080p q=90 输出码流不触发 `BitStreamFreeBufferSize is too small` 告警。
 
 ```cpp
 unsigned int vbv_size = 3 * 1024 * 1024;
@@ -202,11 +202,11 @@ VE HW JPEG saved /mnt/tf/camera/capture_hw.jpg (1920x1080, quality=90, 316470 by
 
 ---
 
-# Demo 2：VE 硬编 1080p H.264 录像（`--h264`，15.8 fps）
+# 5. 硬件 1080p H.264 录像实现（`--h264`，15.8 fps）
 
-和单张拍照不同，录像期间 VIN + ISP603 必须与 VE H.264 同时驻留在 20 MiB ION 里。如果关闭 LBC（帧存有损压缩），1080p 重建参考帧会直接要 6+ MiB，触发 `LbcDataBuf palloc failed`。开启 `rec_lbc_mode = LBC_MODE_2_5X` 后，参考帧压到约 4.0 MiB，刚好塞进 20 MiB 池子。
+连续录像期间，VIN、ISP603 与 VE H.264 须同时驻留于 20 MiB ION `size_pool` 中。若关闭帧存有损压缩（LBC），1080p 重建参考帧需占用超过 6 MiB，将引发 `LbcDataBuf palloc failed`。启用 `rec_lbc_mode = LBC_MODE_2_5X` 后，参考帧占用降至约 4.0 MiB，满足 20 MiB 池容量上限。
 
-另外 H.264 编码器按 16×16 宏块工作（`1920×1088`），需要通过 `VENC_IndexParamForceConfWin` 在 SPS 的 `frame_cropping_flag` 中写入 `bottom_offset = 8`，播放器解码时才会自动裁成标准的 `1920×1080`：
+同时，H.264 硬件按 16×16 宏块（`1920×1088`）编码，须经 `VENC_IndexParamForceConfWin` 在 SPS 的 `frame_cropping_flag` 中设置 `bottom_offset = 8`，使标准解码器自动裁切为 `1920×1080`：
 
 ```cpp
 prodMode.eProductMode = PRODUCT_STATIC_IPC;
@@ -272,13 +272,13 @@ ffmpeg -r 15 -i capture.h264 -c:v copy capture.mp4
 
 ---
 
-# Demo 3：USB UVC 1.1 摄像头守护进程（`--uvc`，17.2 ~ 18.1 fps）
+# 6. USB UVC 1.1 视频推流实现（`--uvc`，17.2–18.1 fps）
 
-有了 20 ms 一帧的 VE 硬编 JPEG，就可以直接把 Avaota F1 做成免驱 USB 摄像头，并且和 ADB 共享同一根 Type-C 线。`S80adbd` 通过 ConfigFS 暴露 IAD 复合设备（`0xef/0x02/0x01`，`18d1:d002`），把 `sunxi_udc` 的 `ep3-iso`（1024 B FIFO）配给 `uvc.usb0`（1080p / 720p MJPEG @ 15 fps，`streaming_maxpacket=1024`、`streaming_interval=1`），`ep1/ep2-bulk` 配给 `ffs.adb`。
+依托约 20 ms/帧的 VE 硬件 JPEG 能力，Avaota F1 可与 ADB 复用同一 Type-C 接口构建免驱 USB 摄像头。`S80adbd` 通过 ConfigFS 配置 IAD 复合设备（`0xef/0x02/0x01`，`18d1:d002`），将 `sunxi_udc` 的 `ep3-iso`（1024 B FIFO）绑定至 `uvc.usb0`（1080p / 720p MJPEG @ 15 fps，`streaming_maxpacket=1024`，`streaming_interval=1`），将 `ep1/ep2-bulk` 绑定至 `ffs.adb`。
 
-## 空闲零占用与设备互不冲突的状态机
+## 6.1 按需拉流状态机设计
 
-Linux `f_uvc` 要求用户态先打开 UVC V4L2 输出设备（`/dev/video1`），内核才会调用 `usb_function_activate()` 触发枚举。但如果我们开机就把 `/dev/video0` 和 VE 占死，命令行就没法单独运行 `--h264` 或 `--hw-jpeg`。因此 `--uvc` 设计成事件驱动的按需拉流状态机：
+Linux `f_uvc` 要求用户态预先打开 UVC V4L2 输出设备（`/dev/video1`）以触发 `usb_function_activate()` 枚举。若守护进程常驻占用 `/dev/video0` 与 VE，将阻碍命令行独立调用 `--h264` 或 `--hw-jpeg`。为此，`--uvc` 采用事件驱动的按需拉流状态机：
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 220" width="920" height="220" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -320,7 +320,7 @@ Linux `f_uvc` 要求用户态先打开 UVC V4L2 输出设备（`/dev/video1`）�
 </svg>
 </div>
 
-## 事件协商与无 Oops 推流循环
+## 6.2 协议协商与停流竞态防护
 
 `run_uvc_gadget()` 订阅 `UVC_EVENT_CONNECT`、`UVC_EVENT_DISCONNECT`、`UVC_EVENT_SETUP`、`UVC_EVENT_DATA`、`UVC_EVENT_STREAMON` 和 `UVC_EVENT_STREAMOFF` 六类 V4L2 事件。主机枚举并打开摄像头时，会通过 `SETUP` / `DATA` 协商 `uvc_streaming_control`（`bFrameIndex = 1` 对应 1920×1080，`2` 对应 1280×720），确认后发送 `SET_INTERFACE(alt=1)` 触发 `UVC_EVENT_STREAMON`。
 
@@ -359,7 +359,7 @@ if (streaming && (pfd.revents & POLLOUT)) {
 }
 ```
 
-另外，UVC 模式下的 VE JPEG 同样把 `vbv_size` 设到了 `3 * 1024 * 1024`（早期只给 1.5 MiB 时会出现 `BitStreamFreeBufferSize is too small` 告警导致丢帧）。配合我们修复后的原生 `sunxi_udc` 内部 DMA（`0x441005c0 = 1`），主机通过 V4L2 从 `/dev/video2` 连续取流的实测结果：
+UVC 模式同样将 VE JPEG 的 `vbv_size` 配置为 `3 * 1024 * 1024`（早期 1.5 MiB 配置会导致 `BitStreamFreeBufferSize is too small` 告警与丢帧）。结合修复后的原生 `sunxi_udc` 内部 DMA（`0x441005c0 = 1`），主机通过 V4L2 从 `/dev/video2` 连续采集的实测结果如下：
 
 ```text
 COLD_BOOT_UVC_NATIVE_DMA: 15/15 valid JPEGs in 0.826s (18.15 fps)
@@ -371,7 +371,7 @@ COLD_BOOT_UVC_NATIVE_DMA: 15/15 valid JPEGs in 0.826s (18.15 fps)
 
 ---
 
-# 命令行速查与性能汇总
+# 7. 性能汇总与复现方式
 
 同一台冷启动的 Avaota F1 上，四种模式的命令行用法与实测指标汇总如下：
 

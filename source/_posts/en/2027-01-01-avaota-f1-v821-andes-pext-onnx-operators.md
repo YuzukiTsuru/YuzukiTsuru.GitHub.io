@@ -6,11 +6,11 @@ tags: [Allwinner, V821, RISC-V, Andes, P-Extension, SIMD, ONNX, YOLOv5, ResNet, 
 
 Allwinner V821 has no dedicated NPU. The "AI operator acceleration" advertised for the chip comes from the **Andes A27L2** CPU core's **RISC-V P-Extension (Packed-SIMD DSP `p0p5`)**, half-precision FP16 (`zfh1p0`), and Andes V5 custom extension (`xandes5p0`).
 
-This post documents the full investigation and implementation: reverse-engineering Allwinner's `aw_person_detection_v821.h` (`libnn_p.so`), hand-writing 13 RISC-V P-Extension instructions in a self-contained 108 KiB ONNX INT8 runtime, handling 64 MiB DDR2 memory constraints around `size_pool`, and benchmarking three real pretrained ONNX models—**YOLOv5m (21.17M params)**, **ResNet-18 (11.68M params)**, and **MobileNetV2 (3.49M params)**—live on **Avaota F1 (V821B)** with bit-exact scalar verification.
+This article presents a systematic study and implementation of RISC-V P-Extension neural network operators on the Allwinner V821B (Avaota F1, 64 MiB DDR2). First, binary disassembly of Allwinner's prebuilt person detection library (`aw_person_detection_v821.h` / `libnn_p.so`) identifies the underlying hardware instructions. Second, a self-contained 108 KiB ONNX INT8 runtime implementing 13 `p0p5` instructions is constructed and evaluated on three pretrained models—**YOLOv5m (21.17M parameters)**, **ResNet-18 (11.68M parameters)**, and **MobileNetV2 (3.49M parameters)**—against a bit-exact pure RV32IMAFDC scalar baseline. Finally, two complementary memory strategies address the 20 MiB `size_pool` contention under 64 MiB DDR2.
 
 ---
 
-# 1. Starting Point: Disassembling Allwinner's `aw_person_detection_v821.h` and `libnn_p.so`
+# 1. Binary Analysis of Allwinner's `aw_person_detection_v821.h` and `libnn_p.so`
 
 Inside Tina SDK's `openwrt/package/allwinner/vision/person_detection/src/`, person detection ships as five prebuilt libraries: `libaw_person_det_v821`, `libaw_person_det_nn_v821`, `libnn_p`, `libnn_qt_dq_p`, and `libaw_utilities_nano`.
 
@@ -41,9 +41,9 @@ Cross-compiling `pdet_demo.c` against `pdet_320x192/musl` and running it on our 
 
 ---
 
-# 2. Toolchain Pitfalls and Hand-Writing 13 P-Extension Instructions
+# 2. Compiler Behavior and P-Extension Instruction Mapping
 
-### 2.1 Intrinsics, Inline Assembly, and the Auto-DSP Baseline Trap
+### 2.1 GCC `-mext-dsp` Scheduling and Scalar Baseline Isolation
 
 Passing `-mext-dsp` to `riscv32-linux-musl-gcc` (10.4.0) defines `__riscv_dsp`, `__riscv_p == 5000`, and `__riscv_xandes == 5000000`, exposing `__nds__*` macros in `<nds_intrinsic.h>`. Pure inline assembly produces identical code—just omit `volatile` on pure arithmetic ops so GCC can hoist `lw` loads ahead of `smaqa` and hide A27L2's load-to-use latency:
 
@@ -110,9 +110,7 @@ GCC `-mext-dsp` can auto-vectorize simple ReLU (`smax8`), but **cannot recognize
   <rect x="28" y="218" width="187" height="40" rx="6" fill="rgba(59,130,246,0.12)" stroke="#3b82f6"/>
   <text x="121" y="235" text-anchor="middle" font-size="9.8" font-weight="700" fill="#3b82f6">Liveness Coloring → .pnn</text>
   <text x="121" y="250" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Arena 0.96–1.76 MiB</text>
-
   <line x1="229" y1="145" x2="268" y2="145" stroke="#3b82f6" stroke-width="1.8" marker-end="url(#arr-pext-en-b)"/>
-
   <rect x="272" y="20" width="228" height="250" rx="10" fill="var(--endspace-bg-secondary, #f4f4f5)" stroke="#f59e0b" stroke-width="1.4"/>
   <text x="386" y="45" text-anchor="middle" font-size="11.5" font-weight="700" fill="#d97706">V821 C Runtime (108 KiB)</text>
   <rect x="286" y="60" width="200" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#f59e0b"/>
@@ -127,27 +125,21 @@ GCC `-mext-dsp` can auto-vectorize simple ReLU (`smax8`), but **cannot recognize
   <text x="386" y="213" text-anchor="middle" font-size="10" font-weight="700" fill="#10b981">Dual Backend + Bit-Exact Check</text>
   <text x="386" y="229" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">--backend pext | scalar | both</text>
   <text x="386" y="245" text-anchor="middle" font-size="8.8" fill="#10b981">0 diff bytes across all 3 models</text>
-
   <line x1="500" y1="145" x2="538" y2="145" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-pext-en-g)"/>
-
   <rect x="542" y="20" width="364" height="250" rx="10" fill="var(--endspace-bg-secondary, #f4f4f5)" stroke="#10b981" stroke-width="1.5"/>
-  <text x="724" y="45" text-anchor="middle" font-size="11.5" font-weight="700" fill="#10b981">Hand-Written A27L2 P-Ext Kernels (p0p5)</text>
-
+  <text x="724" y="45" text-anchor="middle" font-size="11.5" font-weight="700" fill="#10b981">Andes A27L2 P-Ext Kernels (p0p5)</text>
   <rect x="556" y="58" width="336" height="58" rx="6" fill="rgba(16,185,129,0.12)" stroke="#10b981"/>
   <text x="724" y="76" text-anchor="middle" font-size="10.2" font-weight="700" fill="#10b981">Conv 1×1 / k×k / FC: 2×2 Blocked 4× Unrolled smaqa</text>
   <text x="724" y="92" text-anchor="middle" font-size="9" fill="var(--endspace-text-primary, #18181b)">37 insts = 16 smaqa (64 INT8 MACs, zero load-use stalls)</text>
   <text x="724" y="107" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Epilogue: fcvt.w.s rne + uclip32(10) 1 KiB LUT / sclip32(7)</text>
-
   <rect x="556" y="124" width="336" height="44" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6"/>
   <text x="724" y="142" text-anchor="middle" font-size="10" font-weight="700" fill="#8b5cf6">Depthwise 3×3 (MobileNetV2): kmabb + kmatt</text>
   <text x="724" y="158" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Tap-major [9, C_pad] weights, 1 lw per 4 channels + sunpkd820/831</text>
-
   <rect x="556" y="176" width="164" height="82" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border, #d4d4d8)"/>
   <text x="638" y="195" text-anchor="middle" font-size="9.8" font-weight="700" fill="var(--endspace-text-primary, #18181b)">MaxPool 3×3 / 5×5</text>
   <text x="638" y="213" text-anchor="middle" font-size="9" fill="#3b82f6">smax8 × 4 unrolled</text>
   <text x="638" y="230" text-anchor="middle" font-size="8.6" fill="var(--endspace-text-secondary, #52525b)">16 channels/iteration</text>
   <text x="638" y="246" text-anchor="middle" font-size="8.6" fill="#10b981">Measured 4.0× – 4.75×</text>
-
   <rect x="728" y="176" width="164" height="82" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border, #d4d4d8)"/>
   <text x="810" y="195" text-anchor="middle" font-size="9.8" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Add(+ReLU) / Dequant</text>
   <text x="810" y="213" text-anchor="middle" font-size="8.8" fill="#3b82f6">pkbb16+sub16+kmada</text>
@@ -629,7 +621,7 @@ Two complementary solutions address this:
 
 ---
 
-# 5. Live Avaota F1 Benchmarks Across All Three ONNX Models
+# 5. Experimental Evaluation on Avaota F1
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 275" width="920" height="275" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -637,29 +629,25 @@ Two complementary solutions address this:
   <rect x="260" y="38" width="14" height="10" rx="2" fill="#94a3b8"/>
   <text x="280" y="47" font-size="10.2" fill="var(--endspace-text-secondary, #52525b)">Pure RV32IMAFDC Scalar (2×2 tiled, -mno-ext-dsp)</text>
   <rect x="575" y="38" width="14" height="10" rx="2" fill="#10b981"/>
-  <text x="595" y="47" font-size="10.2" fill="#10b981" font-weight="600">Hand-Written Andes P-Ext (-mext-dsp)</text>
-
+  <text x="595" y="47" font-size="10.2" fill="#10b981" font-weight="600">Andes P-Ext Kernels (-mext-dsp)</text>
   <text x="18" y="88" font-size="11.5" font-weight="700" fill="var(--endspace-text-primary, #18181b)">YOLOv5m (320²)</text>
   <text x="18" y="104" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">21.17M · 6.153 GMACs</text>
   <rect x="165" y="72" width="520" height="16" rx="3" fill="#94a3b8" opacity="0.75"/>
   <text x="692" y="84" font-size="10" fill="var(--endspace-text-secondary, #52525b)">27848 ms (221 MMAC/s)</text>
   <rect x="165" y="93" width="93" height="16" rx="3" fill="#10b981"/>
   <text x="265" y="105" font-size="10.5" font-weight="700" fill="#10b981">4953 ms · 1242 MMAC/s (2.48 GOPS) · 5.62×</text>
-
   <text x="18" y="156" font-size="11.5" font-weight="700" fill="var(--endspace-text-primary, #18181b)">ResNet-18 (224²)</text>
   <text x="18" y="172" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">11.68M · 1.853 GMACs</text>
   <rect x="165" y="140" width="460" height="16" rx="3" fill="#94a3b8" opacity="0.75"/>
   <text x="632" y="152" font-size="10" fill="var(--endspace-text-secondary, #52525b)">8423 ms (220 MMAC/s)</text>
   <rect x="165" y="161" width="80" height="16" rx="3" fill="#10b981"/>
   <text x="252" y="173" font-size="10.5" font-weight="700" fill="#10b981">1459 ms · 1270 MMAC/s (2.54 GOPS) · 5.77×</text>
-
   <text x="18" y="224" font-size="11.5" font-weight="700" fill="var(--endspace-text-primary, #18181b)">MobileNetV2 (224²)</text>
   <text x="18" y="240" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">3.49M · 0.304 GMACs</text>
   <rect x="165" y="208" width="400" height="16" rx="3" fill="#94a3b8" opacity="0.75"/>
   <text x="572" y="220" font-size="10" fill="var(--endspace-text-secondary, #52525b)">1756 ms (173 MMAC/s)</text>
   <rect x="165" y="229" width="103" height="16" rx="3" fill="#3b82f6"/>
   <text x="275" y="241" font-size="10.5" font-weight="700" fill="#3b82f6">450 ms (2.22 FPS) · 677 MMAC/s (1.35 GOPS) · 3.90×</text>
-
   <text x="165" y="266" font-size="9" fill="var(--endspace-text-secondary, #52525b)">Bars normalized per model against scalar baseline. Bit-exact output diff = 0 bytes on all 3 models.</text>
 </svg>
 </div>
@@ -683,9 +671,9 @@ On-board YOLOv5m visualization saved directly from Avaota F1:
 
 ---
 
-# 6. End-to-End Example: Running a Real ONNX Model on Avaota F1
+# 6. End-to-End ONNX Deployment Workflow
 
-Turning a standard `.onnx` file into a live run on Avaota F1 takes four concrete steps: exporting fused Opset-12 ONNX, calibrating and packing weights into `.pnn`, executing the graph in C with tiled `im2col`, and cross-compiling for the board. Below is the complete walkthrough using **ResNet-18 (`resnet18_224.onnx`)**.
+Deploying a standard `.onnx` model on Avaota F1 consists of four stages: exporting BN-fused Opset-12 ONNX, offline calibration and `.pnn` serialization, C-level topological graph execution with tiled `im2col`, and cross-compilation for on-board execution. The complete procedure is demonstrated below using **ResNet-18 (`resnet18_224.onnx`)**.
 
 ### 6.1 Step 1: Export Fused Opset-12 ONNX
 
