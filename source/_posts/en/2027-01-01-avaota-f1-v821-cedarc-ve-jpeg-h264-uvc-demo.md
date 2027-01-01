@@ -1,5 +1,5 @@
 ---
-title: 'Allwinner V821 (Avaota F1) CedarC Hardware Encoding Demo Walkthrough: JPEG Capture, H.264 Recording, and 1080p USB UVC Streaming'
+title: 'Allwinner V821 CedarC Hardware Encoding: JPEG, H.264, and UVC'
 date: 2027-01-01 10:30:00
 tags: [Allwinner, V821, RISC-V, CedarC, VE, H264, JPEG, UVC, Buildroot, Demo]
 ---

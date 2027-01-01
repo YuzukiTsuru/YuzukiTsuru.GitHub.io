@@ -1,5 +1,5 @@
 ---
-title: 'Allwinner V821 (Avaota F1) Buildroot Bring-up: GC2083 + ISP603 + CedarC VE + UVC/ADB and Standalone SPI NOR Boot'
+title: 'Allwinner V821 Buildroot Bring-up: Camera ISP, VE, and SPI NOR'
 date: 2027-01-01 09:15:00
 tags: [Allwinner, V821, RISC-V, Buildroot, OpenSBI, Camera, ISP, CedarC, UVC, ADB, SPI-NOR]
 ---

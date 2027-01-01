@@ -1,5 +1,5 @@
 ---
-title: 'Hand-Writing RISC-V P-Extension Operators on Allwinner V821 (Andes A27L2): Running YOLOv5m, ResNet-18, and MobileNetV2 ONNX Models'
+title: 'RISC-V P-Extension Operators on Allwinner V821 for ONNX Models'
 date: 2027-01-01 12:15:00
 tags: [Allwinner, V821, RISC-V, Andes, P-Extension, SIMD, ONNX, YOLOv5, ResNet, MobileNet, Avaota-F1]
 ---

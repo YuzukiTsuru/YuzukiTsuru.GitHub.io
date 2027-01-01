@@ -1,5 +1,5 @@
 ---
-title: 'Root-Causing Allwinner V821 (sun300iw1) sunxi_udc Inner DMA Corruption: The Hidden 0x441005c0 Register in Closed-Source OpenSBI'
+title: 'Debugging Allwinner V821 sunxi_udc Inner DMA Corruption'
 date: 2027-01-01 10:20:00
 tags: [Allwinner, V821, RISC-V, USB, UDC, DMA, OpenSBI, Linux, Debugging]
 ---
