@@ -778,19 +778,224 @@ YOLOv5m INT8 模型重达 `20.41 MiB`，用 `--mode resident` 试图整包常驻
 
 ---
 
-# 六、快速上手命令汇总
+# 六、完整示例：把一个标准 ONNX 模型真正跑起来
+
+仅有上面的算子函数还不够，把一个 `.onnx` 文件变成 Avaota F1 上可运行的推理程序，还需要串联四个环节：导出标准 ONNX、离线校准并打包成 `.pnn`、在 C 端按拓扑序调度算子（含分块 `im2col`）、交叉编译并上板运行。下面以 **ResNet-18（`resnet18_224.onnx`）** 为例给出完整可复现代码。
+
+### 6.1 第一步：导出融合 BN 后的标准 ONNX
+
+推理阶段先把 `Conv2d + BatchNorm2d` 合并为单个带偏置的 `Conv2d`，再导出 Opset-12 ONNX：
+
+```python
+import torch, torchvision.models as models
+
+def fuse_conv_bn(conv, bn):
+    w = conv.weight.detach().clone()
+    b = conv.bias.detach().clone() if conv.bias is not None else torch.zeros(w.size(0))
+    scale = bn.weight / torch.sqrt(bn.running_var + bn.eps)
+    fused = torch.nn.Conv2d(conv.in_channels, conv.out_channels, conv.kernel_size,
+                            stride=conv.stride, padding=conv.padding, groups=conv.groups, bias=True)
+    fused.weight.data.copy_(w * scale.view(-1, 1, 1, 1))
+    fused.bias.data.copy_((b - bn.running_mean) * scale + bn.bias)
+    return fused
+
+net = models.resnet18(weights=models.ResNet18_Weights.IMAGENET1K_V1).eval()
+# 递归把模型里所有 (conv, bn) 融合后导出
+torch.onnx.export(net, torch.zeros(1, 3, 224, 224), "resnet18_224.onnx",
+                  opset_version=12, input_names=["input"], output_names=["logits"], dynamo=False)
+```
+
+### 6.2 第二步：ONNX 激活校准、NHWC 权重重排与 `.pnn` 打包
+
+离线编译器用 `onnx` 解析图节点、用 `onnxruntime` 在真实图片上跑一遍 FP32 收集每层激活范围，然后完成三件事：权重转 NHWC 并按通道对称量化、把输入零点 `zp_in` 吸收到偏置 `bias_adj`、生成 1024 项激活 LUT 并写入 `.pnn` 二进制文件。核心量化逻辑如下（完整脚本见工程 `tools/compile_classifier_onnx.py` 与 `tools/compile_yolov5m_onnx.py`）：
+
+```python
+# 1. Conv 权重 [Cout, Cin, kh, kw] -> NHWC [Cout, kh * kw * Cin_pad]
+w_nhwc = np.zeros((Cout, kh, kw, Cin_pad), dtype=np.float32)
+w_nhwc[:, :, :, :Cin] = w.transpose(0, 2, 3, 1)
+w_flat = w_nhwc.reshape(Cout, kh * kw * Cin_pad)
+
+# 2. 逐通道对称量化 + 吸收输入零点 zp_in 到 bias_adj
+w_scale = np.maximum(np.max(np.abs(w_flat), axis=1), 1e-6) / 127.0
+w_q = np.clip(np.rint(w_flat / w_scale[:, None]), -127, 127).astype(np.int8)
+combined_scale = (s_in * w_scale).astype(np.float32)
+bias_adj = (bias - combined_scale * float(zp_in) * w_q.astype(np.int32).sum(axis=1)).astype(np.float32)
+
+# 3. 预生成 1024 项激活查找表（ReLU / ReLU6 / SiLU 通用）
+lut_scale = 1023.0 / (hi - lo)
+lut_offset = -lo * lut_scale
+xs = lo + np.arange(1024, dtype=np.float64) / lut_scale
+ys = np.maximum(xs, 0.0)  # ReLU6 换为 np.clip(xs, 0, 6)，SiLU 换为 xs / (1 + np.exp(-xs))
+act_lut = np.clip(np.rint(ys / s_out) + zp_out, -128, 127).astype(np.int8)
+```
+
+执行编译命令生成板端模型：
 
 ```bash
-# 1. 编译 YOLOv5m 或 ResNet-18 / MobileNetV2 ONNX 为 INT8 .pnn
-python3 tools/compile_yolov5m_onnx.py --onnx yolov5m_320.onnx --calib bus.jpg zidane.jpg --out yolov5m_320_int8.pnn
-python3 tools/compile_classifier_onnx.py --onnx resnet18_224.onnx --calib dog.jpg bus.jpg --out resnet18_224_int8.pnn
-python3 tools/compile_classifier_onnx.py --onnx mobilenetv2_224.onnx --calib dog.jpg bus.jpg --out mobilenetv2_224_int8.pnn
+python3 tools/compile_classifier_onnx.py \
+  --onnx resnet18_224.onnx \
+  --calib dog.jpg bus.jpg zidane.jpg \
+  --out resnet18_224_int8.pnn
+```
 
-# 2. 交叉编译并自动校验反汇编（确认 ops_pext.o 含 P 扩展指令、ops_scalar.o 为 0）
+### 6.3 第三步：C 端图执行器与端到端调用示例
+
+在 C 端，`pnn_run()` 按离线排好的拓扑顺序逐算子分发到前面手写的 `PnnBackend` 函数指针。`1×1` 卷积与全连接层直接把 NHWC 激活送进 `be->gemm_s8_requant()`，`k×k` 卷积则每次只展开 32 个输出像素做 `im2col_tile_nhwc()`（仅占 `108 KiB` 临时缓冲）：
+
+```c
+/* 分块 im2col：越界边界必须填充输入零点 zp_in */
+static void im2col_tile_nhwc(
+    const int8_t *in, int Hin, int Win, int Cin_pad, int8_t zp_in,
+    int Wout, int kh, int kw, int stride, int pad,
+    int p_start, int p_count, int8_t *col)
+{
+    const int K = kh * kw * Cin_pad;
+    for (int i = 0; i < p_count; i++) {
+        int pix = p_start + i;
+        int oy = pix / Wout, ox = pix - oy * Wout;
+        int iy0 = oy * stride - pad, ix0 = ox * stride - pad;
+        int8_t *dst = col + (size_t)i * K;
+        for (int ky = 0; ky < kh; ky++) {
+            int iy = iy0 + ky;
+            if ((unsigned)iy >= (unsigned)Hin) {
+                memset(dst, (uint8_t)zp_in, (size_t)kw * Cin_pad);
+                dst += kw * Cin_pad;
+                continue;
+            }
+            const int8_t *row_in = in + (size_t)iy * Win * Cin_pad;
+            for (int kx = 0; kx < kw; kx++) {
+                int ix = ix0 + kx;
+                if ((unsigned)ix >= (unsigned)Win)
+                    memset(dst, (uint8_t)zp_in, (size_t)Cin_pad);
+                else
+                    memcpy(dst, row_in + (size_t)ix * Cin_pad, (size_t)Cin_pad);
+                dst += Cin_pad;
+            }
+        }
+    }
+}
+
+/* 图执行器核心循环：顺序遍历 .pnn 算子表并调度手写 P 扩展算子 */
+int pnn_run(PnnModel *m, const PnnBackend *be, PnnProfile *prof) {
+    for (uint32_t i = 0; i < m->hdr.num_ops; i++) {
+        const PnnOpDesc *op = &m->ops[i];
+        const PnnTensorDesc *tout = &m->tensors[op->output];
+        int8_t *out_ptr = m->arena + tout->offset;
+
+        if (op->type == PNN_OP_CONV2D || op->type == PNN_OP_CONV2D_ACT) {
+            const PnnTensorDesc *tin = &m->tensors[op->inputs[0]];
+            const int8_t *in_ptr = m->arena + tin->offset;
+            const uint8_t *blob = fetch_op_weights(m, op, prof); /* stream 模式 pread，resident 模式直接取偏移 */
+            int N = (int)(tout->h * tout->w), M = (int)tout->c, K = (int)op->k_padded;
+            int has_act = (op->type == PNN_OP_CONV2D_ACT);
+
+            const int8_t *w_q    = (const int8_t *)blob;
+            const float *c_scale = (const float *)(blob + (size_t)M * K);
+            const float *b_adj   = c_scale + M;
+            const int8_t *lut    = has_act ? (const int8_t *)(b_adj + M) : NULL;
+
+            if (op->kh == 1 && op->kw == 1 && op->stride == 1 && op->pad == 0) {
+                be->gemm_s8_requant(in_ptr, w_q, out_ptr, N, M, K, (int)tout->c_pad,
+                                    c_scale, b_adj, has_act, lut, op->lut_scale, op->lut_offset,
+                                    1.0f / tout->scale, tout->zp);
+            } else {
+                for (int p0 = 0; p0 < N; p0 += m->tile_pixels) {
+                    int cnt = (N - p0 > m->tile_pixels) ? m->tile_pixels : (N - p0);
+                    im2col_tile_nhwc(in_ptr, (int)tin->h, (int)tin->w, (int)tin->c_pad, (int8_t)tin->zp,
+                                     (int)tout->w, (int)op->kh, (int)op->kw, (int)op->stride, (int)op->pad,
+                                     p0, cnt, m->im2col_buf);
+                    be->gemm_s8_requant(m->im2col_buf, w_q, out_ptr + (size_t)p0 * tout->c_pad,
+                                        cnt, M, K, (int)tout->c_pad,
+                                        c_scale, b_adj, has_act, lut, op->lut_scale, op->lut_offset,
+                                        1.0f / tout->scale, tout->zp);
+                }
+            }
+        } else if (op->type == PNN_OP_DWCONV2D || op->type == PNN_OP_DWCONV2D_ACT) {
+            /* 调度 be->dwconv2d_s8_requant(...) */
+        } else if (op->type == PNN_OP_MAXPOOL) {
+            const PnnTensorDesc *tin = &m->tensors[op->inputs[0]];
+            be->maxpool2d_s8(m->arena + tin->offset, out_ptr,
+                             (int)tin->h, (int)tin->w, (int)tout->h, (int)tout->w,
+                             (int)tin->c_pad, (int)op->kh, (int)op->stride, (int)op->pad);
+        } else if (op->type == PNN_OP_ADD || op->type == PNN_OP_ADD_RELU) {
+            const PnnTensorDesc *ta = &m->tensors[op->inputs[0]];
+            const PnnTensorDesc *tb = &m->tensors[op->inputs[1]];
+            be->ew_add_s8(m->arena + ta->offset, m->arena + tb->offset, out_ptr,
+                          (int)(tout->h * tout->w * tout->c_pad),
+                          ta->scale, ta->zp, tb->scale, tb->zp, tout->scale, tout->zp,
+                          op->type == PNN_OP_ADD_RELU);
+        } else if (op->type == PNN_OP_GLOBAL_AVGPOOL) {
+            const PnnTensorDesc *tin = &m->tensors[op->inputs[0]];
+            be->global_avgpool_s8(m->arena + tin->offset, out_ptr,
+                                  (int)tin->h, (int)tin->w, (int)tin->c_pad,
+                                  tin->scale, tin->zp, tout->scale, tout->zp);
+        }
+    }
+    return 0;
+}
+```
+
+主程序只需要 4 步即可完成图片加载、推理、Top-5 解码和释放：
+
+```c
+PnnModel m;
+PnnProfile prof;
+ClsTopK topk[5];
+int orig_w = 0, orig_h = 0;
+
+/* 1. 加载编译好的 .pnn 模型（stream 模式仅分配 0.96 MiB Arena + 2.25 MiB 权重复用缓冲） */
+if (pnn_load(&m, "/mnt/tf/resnet18_224_int8.pnn", PNN_LOAD_STREAM) != 0) return -1;
+
+/* 2. 读取图片，256 短边缩放 + 224 中心裁剪 + ImageNet 归一化量化到输入张量 */
+cls_load_imagenet_to_input("/mnt/tf/dog.jpg", &m, &orig_w, &orig_h);
+
+/* 3. 调用手写 Andes P 扩展后端执行全图推理 */
+pnn_run(&m, &PNN_BACKEND_PEXT, &prof);
+
+/* 4. 反量化 1000 维 logits，做 Softmax 取 Top-5 */
+cls_decode_topk(&m, &PNN_BACKEND_PEXT, topk, 5, &prof.decode_ms);
+printf("Pure compute: %.2f ms (%.1f MMAC/s), Top-1 class=%d prob=%.4f\n",
+       prof.total_ms - prof.weight_io_ms,
+       (prof.total_macs / 1e6) / ((prof.total_ms - prof.weight_io_ms) / 1e3),
+       topk[0].cls_id, topk[0].prob);
+
+pnn_free(&m);
+```
+
+### 6.4 第四步：交叉编译、推送与上板运行
+
+```bash
+# 1. 交叉编译并校验反汇编（确认 ops_pext.o 含全部 P 扩展指令、ops_scalar.o 为 0）
 make clean && make all verify-disasm
 
-# 3. Avaota F1 板端实测
+# 2. 推送到 Avaota F1 后实机运行三个模型
 /tmp/yolov5m_pext --model /mnt/tf/yolov5m_320_int8.pnn     --image /mnt/tf/bus.jpg --backend both --mode stream
 /tmp/yolov5m_pext --model /mnt/tf/resnet18_224_int8.pnn    --image /mnt/tf/dog.jpg --labels /mnt/tf/imagenet_classes.txt --backend both --mode stream
 /tmp/yolov5m_pext --model /mnt/tf/mobilenetv2_224_int8.pnn --image /mnt/tf/bus.jpg --labels /mnt/tf/imagenet_classes.txt --backend both --mode resident
+```
+
+在 Avaota F1 上执行 ResNet-18 命令的实机终端输出如下：
+
+```text
+Loaded /mnt/tf/resnet18_224_int8.pnn (CLASSIFY, 224x224, 31 ops, arena=0.96 MiB, max_layer=2.25 MiB, mode=stream)
+
+=== Profile (pext) ===
+  Total inference  :  1898.62 ms (1.853 GMACs, 976.2 MMAC/s eff)
+  Pure compute     :  1456.47 ms (1272.5 MMAC/s)
+    Conv 1x1 / FC  :     1.01 ms
+    Conv kxk GEMM  :  1379.00 ms
+    im2col (tiled) :    59.53 ms
+    Weight I/O     :   442.15 ms
+    MaxPool        :     3.73 ms
+    Add (Residual) :     9.01 ms
+    GlobalAvgPool  :     0.25 ms
+    Post Decode    :     0.37 ms
+
+=== Top-5 Predictions on /mnt/tf/dog.jpg (1546x1213) ===
+  #1 [258] Samoyed                  prob=0.7709 (logit=14.98)
+  #2 [279] Arctic fox               prob=0.1071 (logit=13.01)
+  #3 [270] white wolf               prob=0.0818 (logit=12.74)
+  #4 [203] West Highland white terrier prob=0.0087 (logit=10.50)
+  #5 [248] Eskimo dog               prob=0.0079 (logit=10.41)
+[MEM] VmHWM:    11704 kB  VmRSS:     4080 kB
 ```

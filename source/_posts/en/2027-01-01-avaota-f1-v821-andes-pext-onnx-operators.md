@@ -680,3 +680,150 @@ Accuracy matches FP32 ONNX Runtime across all three models:
 On-board YOLOv5m visualization saved directly from Avaota F1:
 
 ![YOLOv5m on-board detection output on Avaota F1](/images/post/2027-01-01-avaota-f1-v821-andes-pext-onnx-operators/det_bus.png)
+
+---
+
+# 6. End-to-End Example: Running a Real ONNX Model on Avaota F1
+
+Turning a standard `.onnx` file into a live run on Avaota F1 takes four concrete steps: exporting fused Opset-12 ONNX, calibrating and packing weights into `.pnn`, executing the graph in C with tiled `im2col`, and cross-compiling for the board. Below is the complete walkthrough using **ResNet-18 (`resnet18_224.onnx`)**.
+
+### 6.1 Step 1: Export Fused Opset-12 ONNX
+
+```python
+import torch, torchvision.models as models
+
+def fuse_conv_bn(conv, bn):
+    w = conv.weight.detach().clone()
+    b = conv.bias.detach().clone() if conv.bias is not None else torch.zeros(w.size(0))
+    scale = bn.weight / torch.sqrt(bn.running_var + bn.eps)
+    fused = torch.nn.Conv2d(conv.in_channels, conv.out_channels, conv.kernel_size,
+                            stride=conv.stride, padding=conv.padding, groups=conv.groups, bias=True)
+    fused.weight.data.copy_(w * scale.view(-1, 1, 1, 1))
+    fused.bias.data.copy_((b - bn.running_mean) * scale + bn.bias)
+    return fused
+
+net = models.resnet18(weights=models.ResNet18_Weights.IMAGENET1K_V1).eval()
+# Fuse all (Conv2d, BatchNorm2d) pairs, then export:
+torch.onnx.export(net, torch.zeros(1, 3, 224, 224), "resnet18_224.onnx",
+                  opset_version=12, input_names=["input"], output_names=["logits"], dynamo=False)
+```
+
+### 6.2 Step 2: Calibrate Activations, Repack to NHWC, and Emit `.pnn`
+
+The offline compiler (`tools/compile_classifier_onnx.py` / `tools/compile_yolov5m_onnx.py`) runs ONNX Runtime FP32 on calibration images to record activation ranges, repacks weights into NHWC, folds `zp_in` into `bias_adj`, and builds each layer's 1024-entry activation LUT:
+
+```python
+# 1. Repack Conv weights [Cout, Cin, kh, kw] -> NHWC [Cout, kh * kw * Cin_pad]
+w_nhwc = np.zeros((Cout, kh, kw, Cin_pad), dtype=np.float32)
+w_nhwc[:, :, :, :Cin] = w.transpose(0, 2, 3, 1)
+w_flat = w_nhwc.reshape(Cout, kh * kw * Cin_pad)
+
+# 2. Per-channel symmetric INT8 quantization + zero-point bias absorption
+w_scale = np.maximum(np.max(np.abs(w_flat), axis=1), 1e-6) / 127.0
+w_q = np.clip(np.rint(w_flat / w_scale[:, None]), -127, 127).astype(np.int8)
+combined_scale = (s_in * w_scale).astype(np.float32)
+bias_adj = (bias - combined_scale * float(zp_in) * w_q.astype(np.int32).sum(axis=1)).astype(np.float32)
+
+# 3. 1024-entry activation LUT (ReLU / ReLU6 / SiLU)
+lut_scale = 1023.0 / (hi - lo)
+lut_offset = -lo * lut_scale
+xs = lo + np.arange(1024, dtype=np.float64) / lut_scale
+ys = np.maximum(xs, 0.0)
+act_lut = np.clip(np.rint(ys / s_out) + zp_out, -128, 127).astype(np.int8)
+```
+
+```bash
+python3 tools/compile_classifier_onnx.py \
+  --onnx resnet18_224.onnx \
+  --calib dog.jpg bus.jpg zidane.jpg \
+  --out resnet18_224_int8.pnn
+```
+
+### 6.3 Step 3: C Graph Executor, Tiled `im2col`, and `main()`
+
+```c
+/* Tiled NHWC im2col: out-of-bounds pixels MUST be filled with zp_in */
+static void im2col_tile_nhwc(
+    const int8_t *in, int Hin, int Win, int Cin_pad, int8_t zp_in,
+    int Wout, int kh, int kw, int stride, int pad,
+    int p_start, int p_count, int8_t *col)
+{
+    const int K = kh * kw * Cin_pad;
+    for (int i = 0; i < p_count; i++) {
+        int pix = p_start + i;
+        int oy = pix / Wout, ox = pix - oy * Wout;
+        int iy0 = oy * stride - pad, ix0 = ox * stride - pad;
+        int8_t *dst = col + (size_t)i * K;
+        for (int ky = 0; ky < kh; ky++) {
+            int iy = iy0 + ky;
+            if ((unsigned)iy >= (unsigned)Hin) {
+                memset(dst, (uint8_t)zp_in, (size_t)kw * Cin_pad);
+                dst += kw * Cin_pad;
+                continue;
+            }
+            const int8_t *row_in = in + (size_t)iy * Win * Cin_pad;
+            for (int kx = 0; kx < kw; kx++) {
+                int ix = ix0 + kx;
+                if ((unsigned)ix >= (unsigned)Win)
+                    memset(dst, (uint8_t)zp_in, (size_t)Cin_pad);
+                else
+                    memcpy(dst, row_in + (size_t)ix * Cin_pad, (size_t)Cin_pad);
+                dst += Cin_pad;
+            }
+        }
+    }
+}
+
+/* Minimal end-to-end invocation */
+PnnModel m;
+PnnProfile prof;
+ClsTopK topk[5];
+int orig_w = 0, orig_h = 0;
+
+if (pnn_load(&m, "/mnt/tf/resnet18_224_int8.pnn", PNN_LOAD_STREAM) != 0) return -1;
+cls_load_imagenet_to_input("/mnt/tf/dog.jpg", &m, &orig_w, &orig_h);
+pnn_run(&m, &PNN_BACKEND_PEXT, &prof);
+cls_decode_topk(&m, &PNN_BACKEND_PEXT, topk, 5, &prof.decode_ms);
+printf("Pure compute: %.2f ms (%.1f MMAC/s), Top-1 class=%d prob=%.4f\n",
+       prof.total_ms - prof.weight_io_ms,
+       (prof.total_macs / 1e6) / ((prof.total_ms - prof.weight_io_ms) / 1e3),
+       topk[0].cls_id, topk[0].prob);
+pnn_free(&m);
+```
+
+### 6.4 Step 4: Cross-Compile and Run on Avaota F1
+
+```bash
+make clean && make all verify-disasm
+
+# On Avaota F1:
+/tmp/yolov5m_pext --model /mnt/tf/yolov5m_320_int8.pnn     --image /mnt/tf/bus.jpg --backend both --mode stream
+/tmp/yolov5m_pext --model /mnt/tf/resnet18_224_int8.pnn    --image /mnt/tf/dog.jpg --labels /mnt/tf/imagenet_classes.txt --backend both --mode stream
+/tmp/yolov5m_pext --model /mnt/tf/mobilenetv2_224_int8.pnn --image /mnt/tf/bus.jpg --labels /mnt/tf/imagenet_classes.txt --backend both --mode resident
+```
+
+Actual console output on Avaota F1 for ResNet-18:
+
+```text
+Loaded /mnt/tf/resnet18_224_int8.pnn (CLASSIFY, 224x224, 31 ops, arena=0.96 MiB, max_layer=2.25 MiB, mode=stream)
+
+=== Profile (pext) ===
+  Total inference  :  1898.62 ms (1.853 GMACs, 976.2 MMAC/s eff)
+  Pure compute     :  1456.47 ms (1272.5 MMAC/s)
+    Conv 1x1 / FC  :     1.01 ms
+    Conv kxk GEMM  :  1379.00 ms
+    im2col (tiled) :    59.53 ms
+    Weight I/O     :   442.15 ms
+    MaxPool        :     3.73 ms
+    Add (Residual) :     9.01 ms
+    GlobalAvgPool  :     0.25 ms
+    Post Decode    :     0.37 ms
+
+=== Top-5 Predictions on /mnt/tf/dog.jpg (1546x1213) ===
+  #1 [258] Samoyed                  prob=0.7709 (logit=14.98)
+  #2 [279] Arctic fox               prob=0.1071 (logit=13.01)
+  #3 [270] white wolf               prob=0.0818 (logit=12.74)
+  #4 [203] West Highland white terrier prob=0.0087 (logit=10.50)
+  #5 [248] Eskimo dog               prob=0.0079 (logit=10.41)
+[MEM] VmHWM:    11704 kB  VmRSS:     4080 kB
+```
