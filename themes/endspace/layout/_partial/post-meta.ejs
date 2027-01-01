@@ -72,7 +72,7 @@ post.length : (post.content ? String(post.content).replace(/<[^>]+>/g, '').lengt
         <% tagItems.forEach(function(t){ %>
         <a
           href="<%- url_for(t.path) %>"
-          class="whitespace-nowrap px-2 py-1 bg-[var(--endspace-bg-secondary)] text-[var(--endspace-text-secondary)] text-xs rounded hover:bg-[var(--endspace-text-primary)] hover:text-white transition-colors"
+          class="whitespace-nowrap px-2 py-1 bg-[var(--endspace-bg-secondary)] text-[var(--endspace-text-secondary)] text-xs rounded hover:bg-[var(--endspace-accent-yellow)] hover:text-black transition-colors"
         >
           #<%= t.name.toUpperCase() %>
         </a>
