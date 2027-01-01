@@ -247,7 +247,7 @@ sunxi_usb_ctrl(id=13) -> 0x80fc6900
 
 # 内核补丁修复与实测对比
 
-既然驱动里已经写好了 `aw,dma_wordaddr_bypass` 的设备树解析逻辑，最干净的修法是在板级补丁 `board/yuzukihd/avaota-f1/patches/allwinner-bsp/0001-usb-sunxi-udc-program-dma-wordaddr-bypass.patch` 里按 `CONFIG_ARCH_SUN300IW1` 绑定芯片补齐寄存器写入，既在 `sunxi_udc_enable()` 初始化时写入，也在 `sunxi_dma_set_config()` 每次启动 DMA 前确保生效（防止 USB 总线复位清零该位）：
+既然驱动里已经写好了 `aw,dma_wordaddr_bypass` 的设备树解析逻辑，最干净的修法是在 `package/allwinner-bsp/patches/v821/0002-usb-sunxi-udc-program-dma-wordaddr-bypass.patch` 里按 `v821` 芯片目录与 `CONFIG_ARCH_SUN300IW1` 宏双重绑定补齐寄存器写入，既在 `sunxi_udc_enable()` 初始化时写入，也在 `sunxi_dma_set_config()` 每次启动 DMA 前确保生效（防止 USB 总线复位清零该位）：
 
 ```c
 /* drivers/usb/sunxi_usb/udc/sunxi_udc.c: sunxi_udc_enable() */

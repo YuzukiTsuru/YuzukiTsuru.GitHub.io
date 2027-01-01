@@ -209,7 +209,7 @@ Allwinner moved `writel(1, 0x441005c0)` out of the Linux driver and bundled it i
 
 # Kernel Patch and PIO vs. DMA Benchmark
 
-Since `sunxi_udc.c` already parses `aw,dma_wordaddr_bypass` from the device tree, the cleanest fix is a board- and chip-scoped patch (`board/yuzukihd/avaota-f1/patches/allwinner-bsp/0001-usb-sunxi-udc-program-dma-wordaddr-bypass.patch`, guarded by `CONFIG_ARCH_SUN300IW1`) that writes `USBC_REG_DMA_WORDADD_BYPASS` both in `sunxi_udc_enable()` and in `sunxi_dma_set_config()`:
+Since `sunxi_udc.c` already parses `aw,dma_wordaddr_bypass` from the device tree, the cleanest fix is a chip-scoped patch (`package/allwinner-bsp/patches/v821/0002-usb-sunxi-udc-program-dma-wordaddr-bypass.patch`, guarded by `CONFIG_ARCH_SUN300IW1`) that writes `USBC_REG_DMA_WORDADD_BYPASS` both in `sunxi_udc_enable()` and in `sunxi_dma_set_config()`:
 
 ```c
 /* drivers/usb/sunxi_usb/udc/sunxi_udc.c: sunxi_udc_enable() */

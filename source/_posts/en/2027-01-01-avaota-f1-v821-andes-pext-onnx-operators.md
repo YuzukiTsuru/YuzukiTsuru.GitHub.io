@@ -1,0 +1,230 @@
+---
+title: 'Hand-Writing RISC-V P-Extension Operators on Allwinner V821 (Andes A27L2): Running YOLOv5m, ResNet-18, and MobileNetV2 ONNX Without Third-Party NN Libraries'
+date: 2027-01-01 12:15:00
+tags: [Allwinner, V821, RISC-V, Andes, P-Extension, SIMD, ONNX, YOLOv5, ResNet, MobileNet, Avaota-F1]
+---
+
+Allwinner V821 has no dedicated NPU. The "AI operator acceleration" advertised for the chip comes from the **Andes A27L2** CPU core's **RISC-V P-Extension (Packed-SIMD DSP `p0p5`)**, half-precision FP16 (`zfh1p0`), and Andes V5 custom extension (`xandes5p0`).
+
+This post documents the full investigation and build-from-scratch implementation: reverse-engineering Allwinner's closed-source `aw_person_detection_v821.h` (`libnn_p.so`), hand-writing 13 RISC-V P-Extension instructions in a self-contained 108 KiB ONNX INT8 runtime (zero `libnn_p`, zero `onnxruntime`, zero `ncnn`), handling 64 MiB DDR2 memory constraints around `size_pool`, and benchmarking three real pretrained ONNX models—**YOLOv5m (21.17M params)**, **ResNet-18 (11.68M params)**, and **MobileNetV2 (3.49M params)**—live on **Avaota F1 (V821B)** with bit-exact scalar verification.
+
+---
+
+# 1. Starting Point: Disassembling Allwinner's `aw_person_detection_v821.h` and `libnn_p.so`
+
+Inside Tina SDK's `openwrt/package/allwinner/vision/person_detection/src/`, person detection ships as five prebuilt libraries: `libaw_person_det_v821`, `libaw_person_det_nn_v821`, `libnn_p`, `libnn_qt_dq_p`, and `libaw_utilities_nano`.
+
+Inspecting `libnn_p.so` with the vendor `nds32le-linux-musl-v5d` toolchain reveals an Andes NN SDK release (`nds_ver_321_ans-v1_0_1-release_allwinner_40d16055`) stamped with:
+
+```text
+Tag_RISCV_arch: "rv32i2p0_m2p0_a2p0_f2p0_d2p0_c2p0_p0p5_zfh1p0_xandes5p0"
+```
+
+Disassembling `libaw_person_det_nn_v821.so` and `libnn_p.so` exposes the full mechanism:
+
+- **Static graph**: `libaw_person_det_nn_v821.so` exports a single `run_nn()` entry point containing 200 statically unrolled `libnn_p` calls (`75× conv_1x1`, `56× concate_s8_x`, `33× conv_HWC_s8`, `26× ew_add_s8_asym`, `6× maxpool_HWC_s8`, `4× upsampling2d_HWC_s8`), 461.2 KiB of INT8 weights in `.data`, and 302.4 KiB of static activation buffers in `.bss`.
+- **Hot P-ext instructions in `libnn_p.so`**: `kmada` (655), `sclip32` (556), `maxw` (403), `minw` (398), `smaqa` (176), `uclip32` (134), `smaqa.su` (132), `pkbb16` (78), and `smax8` (24).
+- **GEMM inner loop**: `riscv_nn_mat_mult_nt_t_s8` packs four `int8` elements per 32-bit GPR (`lw`) and issues 16 `smaqa` instructions per 2×2-blocked, 4×-unrolled K iteration (64 INT8 MACs per iteration):
+
+```asm
+32870: lw    t1,4(s2)            # load 4 packed int8 values
+32874: lw    a5,4(s3)
+32878: lw    a7,4(s4)
+3287c: lw    t3,4(a0)
+32880: smaqa a4,s10,s9           # 4-way int8 x int8 -> int32 MAC
+32884: smaqa a3,s10,a6
+32888: smaqa a2,t4,s9
+3288c: smaqa a1,t4,a6
+```
+
+Cross-compiling `pdet_demo.c` against `pdet_320x192/musl` and running it on our Buildroot musl image revealed an important hardware fact: even though Linux `/proc/cpuinfo` only advertises `isa : rv32imafdc` (the DTS omits `p`), **A27L2 executes `p0p5` and `xandes5p0` natively in user mode with zero `SIGILL`, requiring no kernel patch or OpenSBI CSR unlock**. On the sample `0000004.png` (`320×192`), it averaged **152.00 ms (6.58 FPS)** at **2240 KiB** peak RSS, detecting 11 people cleanly.
+
+---
+
+# 2. Toolchain Pitfalls and Hand-Writing 13 P-Extension Instructions
+
+### 2.1 Intrinsics, Inline Assembly, and the Auto-DSP Baseline Trap
+
+Passing `-mext-dsp` to `riscv32-linux-musl-gcc` (10.4.0) defines `__riscv_dsp`, `__riscv_p == 5000`, and `__riscv_xandes == 5000000`, exposing `__nds__*` macros in `<nds_intrinsic.h>`. Pure inline assembly produces identical code—just omit `volatile` on pure arithmetic ops so GCC can hoist `lw` loads ahead of `smaqa` and hide A27L2's load-to-use latency:
+
+```c
+// Option A: Andes GCC intrinsic (allows free load/register scheduling)
+int32_t acc = __nds__smaqa(acc, a4, b4);
+
+// Option B: Raw inline assembly (no volatile!)
+static inline int32_t asm_smaqa(int32_t acc, uint32_t a, uint32_t b) {
+    __asm__("smaqa %0, %1, %2" : "+r"(acc) : "r"(a), "r"(b));
+    return acc;
+}
+```
+
+When writing scalar vs. P-ext benchmarks, compiling both in the same translation unit with `-O3 -mext-dsp` silently skews the baseline: GCC auto-vectorizes plain C ReLU into `smax8` and fuses scalar `mul+add` into `maddr32`. Separating `ops_scalar.c` with `-march=rv32imafdc -mabi=ilp32d -mno-ext-dsp` and asserting zero P-ext instructions via `objdump` yields clean microbenchmark numbers on Avaota F1 (`64×320×128 = 2.62M MACs` GEMM, 10-run avg; `256 KiB` ReLU, 50-run avg):
+
+| Kernel Implementation | Latency | Throughput | Speedup |
+|---|---:|---:|---:|
+| GEMM: Pure RV32IM 1×1 (`mul+add`, `-mno-ext-dsp`) | `22.553 ms` | `116.2 MMAC/s` | `1.00×` |
+| GEMM: Pure RV32IM 2×2 tiled (`mul+add`, `-mno-ext-dsp`) | `10.975 ms` | `238.9 MMAC/s` | `2.06×` |
+| GEMM: GCC `-mext-dsp` auto-fused `maddr32` (2×2) | `7.236 ms` | `362.3 MMAC/s` | `3.12×` |
+| **GEMM: Hand-written `smaqa` 2×2 + 4× unroll** | **`2.033 ms`** | **`1289.7 MMAC/s` (2.58 GOPS)** | **`11.10×`** (**`5.40×`** vs. 2×2 RV32IM) |
+| ReLU: Pure RV32IM scalar (`-mno-ext-dsp`) | `2.785 ms` | `94.1 MB/s` | `1.00×` |
+| **ReLU: P-ext `smax8` (4-way int8 max)** | **`0.455 ms`** | **`576.2 MB/s`** | **`6.12×`** |
+
+GCC `-mext-dsp` can auto-vectorize simple ReLU (`smax8`), but **cannot recognize INT8 dot products as `smaqa`**—hand-writing `smaqa` adds another **3.56×** over compiler-generated `maddr32`.
+
+### 2.2 The 13 Hand-Written P-Extension Instructions
+
+| Instruction | Intrinsic | Bit Semantics (RV32) | Target Operator |
+|---|---|---|---|
+| `smaqa` | `__nds__smaqa(r,a,b)` | `r += a0*b0 + a1*b1 + a2*b2 + a3*b3` | Conv 1×1 / k×k / FC |
+| `kmabb` / `kmatt` | `__nds__kmabb` / `kmatt` | Low/high 16×16→32 saturating MAC | MobileNetV2 DWConv 3×3 |
+| `kmada` | `__nds__kmada(r,a,b)` | 2-way 16×16→32 saturating MAC | Q12 Residual Add |
+| `uclip32` | `__nds__uclip32(a,10)` | 1-cycle clamp to `[0, 1023]` | 1024-entry SiLU/ReLU/ReLU6 LUT |
+| `sclip32` | `__nds__sclip32(a,7)` | 1-cycle clamp to `[-128, 127]` | INT8 requantization |
+| `smax8` | `__nds__smax8(a,b)` | 4-way signed `int8` max | SPPF 5×5 / ResNet 3×3 MaxPool |
+| `maxw` | `__nds__maxw(a,b)` | 1-cycle branchless 32-bit max | ResNet fused `Add + ReLU` |
+| `pkbb16` / `pktt16` | `__nds__pkbb16` / `pktt16` | Pack low/high 16-bit halfwords | Zero-point & `kmada` operand pack |
+| `sunpkd820` / `831` | `__nds__sunpkd820` / `831` | Sign-extend 4× `int8` into two 2× `int16` | DWConv / Add / AvgPool / Dequant |
+| `sub16` | `__nds__sub16(a,b)` | 2-way parallel `int16` subtract | Zero-point removal `q - zp` |
+
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 920 290" width="920" height="290" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <defs>
+    <marker id="arr-pext-en-b" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#3b82f6"/>
+    </marker>
+    <marker id="arr-pext-en-g" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#10b981"/>
+    </marker>
+  </defs>
+  <rect x="14" y="20" width="215" height="250" rx="10" fill="var(--endspace-bg-secondary, #f4f4f5)" stroke="#3b82f6" stroke-width="1.4"/>
+  <text x="121" y="45" text-anchor="middle" font-size="11.5" font-weight="700" fill="#3b82f6">Offline AOT Compiler (Python)</text>
+  <rect x="28" y="60" width="187" height="40" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border, #d4d4d8)"/>
+  <text x="121" y="77" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #18181b)">Standard .onnx (Opset 12)</text>
+  <text x="121" y="92" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">YOLOv5m / ResNet18 / MNv2</text>
+  <rect x="28" y="110" width="187" height="46" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border, #d4d4d8)"/>
+  <text x="121" y="128" text-anchor="middle" font-size="9.8" font-weight="600" fill="var(--endspace-text-primary, #18181b)">ORT Calibration + Per-Ch INT8</text>
+  <text x="121" y="144" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">NHWC C%4=0 · zp folded into bias</text>
+  <rect x="28" y="166" width="187" height="42" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border, #d4d4d8)"/>
+  <text x="121" y="183" text-anchor="middle" font-size="9.8" font-weight="600" fill="var(--endspace-text-primary, #18181b)">1024-Entry Activation LUTs</text>
+  <text x="121" y="198" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">SiLU / ReLU / ReLU6 (1 KiB/layer)</text>
+  <rect x="28" y="218" width="187" height="40" rx="6" fill="rgba(59,130,246,0.12)" stroke="#3b82f6"/>
+  <text x="121" y="235" text-anchor="middle" font-size="9.8" font-weight="700" fill="#3b82f6">Liveness Coloring → .pnn</text>
+  <text x="121" y="250" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Arena 0.96–1.76 MiB</text>
+
+  <line x1="229" y1="145" x2="268" y2="145" stroke="#3b82f6" stroke-width="1.8" marker-end="url(#arr-pext-en-b)"/>
+
+  <rect x="272" y="20" width="228" height="250" rx="10" fill="var(--endspace-bg-secondary, #f4f4f5)" stroke="#f59e0b" stroke-width="1.4"/>
+  <text x="386" y="45" text-anchor="middle" font-size="11.5" font-weight="700" fill="#d97706">V821 C Runtime (108 KiB)</text>
+  <rect x="286" y="60" width="200" height="58" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#f59e0b"/>
+  <text x="386" y="78" text-anchor="middle" font-size="10" font-weight="700" fill="#d97706">Weight Streaming / Resident</text>
+  <text x="386" y="94" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">stream: single reusable layer buf</text>
+  <text x="386" y="109" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">(2.54 MiB, keeps 20M size_pool)</text>
+  <rect x="286" y="128" width="200" height="56" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border, #d4d4d8)"/>
+  <text x="386" y="146" text-anchor="middle" font-size="10" font-weight="600" fill="var(--endspace-text-primary, #18181b)">Static Arena + Tiled im2col</text>
+  <text x="386" y="162" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">32 pixels/tile → 108 KiB scratch</text>
+  <text x="386" y="176" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Border padding with zp_in</text>
+  <rect x="286" y="194" width="200" height="64" rx="6" fill="rgba(16,185,129,0.10)" stroke="#10b981"/>
+  <text x="386" y="213" text-anchor="middle" font-size="10" font-weight="700" fill="#10b981">Dual Backend + Bit-Exact Check</text>
+  <text x="386" y="229" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">--backend pext | scalar | both</text>
+  <text x="386" y="245" text-anchor="middle" font-size="8.8" fill="#10b981">0 diff bytes across all 3 models</text>
+
+  <line x1="500" y1="145" x2="538" y2="145" stroke="#10b981" stroke-width="1.8" marker-end="url(#arr-pext-en-g)"/>
+
+  <rect x="542" y="20" width="364" height="250" rx="10" fill="var(--endspace-bg-secondary, #f4f4f5)" stroke="#10b981" stroke-width="1.5"/>
+  <text x="724" y="45" text-anchor="middle" font-size="11.5" font-weight="700" fill="#10b981">Hand-Written A27L2 P-Ext Kernels (p0p5)</text>
+
+  <rect x="556" y="58" width="336" height="58" rx="6" fill="rgba(16,185,129,0.12)" stroke="#10b981"/>
+  <text x="724" y="76" text-anchor="middle" font-size="10.2" font-weight="700" fill="#10b981">Conv 1×1 / k×k / FC: 2×2 Blocked 4× Unrolled smaqa</text>
+  <text x="724" y="92" text-anchor="middle" font-size="9" fill="var(--endspace-text-primary, #18181b)">37 insts = 16 smaqa (64 INT8 MACs, zero load-use stalls)</text>
+  <text x="724" y="107" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Epilogue: fcvt.w.s rne + uclip32(10) 1 KiB LUT / sclip32(7)</text>
+
+  <rect x="556" y="124" width="336" height="44" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="#8b5cf6"/>
+  <text x="724" y="142" text-anchor="middle" font-size="10" font-weight="700" fill="#8b5cf6">Depthwise 3×3 (MobileNetV2): kmabb + kmatt</text>
+  <text x="724" y="158" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Tap-major [9, C_pad] weights, 1 lw per 4 channels + sunpkd820/831</text>
+
+  <rect x="556" y="176" width="164" height="82" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border, #d4d4d8)"/>
+  <text x="638" y="195" text-anchor="middle" font-size="9.8" font-weight="700" fill="var(--endspace-text-primary, #18181b)">MaxPool 3×3 / 5×5</text>
+  <text x="638" y="213" text-anchor="middle" font-size="9" fill="#3b82f6">smax8 × 4 unrolled</text>
+  <text x="638" y="230" text-anchor="middle" font-size="8.6" fill="var(--endspace-text-secondary, #52525b)">16 channels/iteration</text>
+  <text x="638" y="246" text-anchor="middle" font-size="8.6" fill="#10b981">Measured 4.0× – 4.75×</text>
+
+  <rect x="728" y="176" width="164" height="82" rx="6" fill="var(--endspace-bg-primary, #ffffff)" stroke="var(--endspace-border, #d4d4d8)"/>
+  <text x="810" y="195" text-anchor="middle" font-size="9.8" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Add(+ReLU) / Dequant</text>
+  <text x="810" y="213" text-anchor="middle" font-size="8.8" fill="#3b82f6">pkbb16+sub16+kmada</text>
+  <text x="810" y="230" text-anchor="middle" font-size="8.6" fill="var(--endspace-text-secondary, #52525b)">Q12 fixed-point + maxw</text>
+  <text x="810" y="246" text-anchor="middle" font-size="8.6" fill="#10b981">Measured 1.76× – 2.02×</text>
+</svg>
+</div>
+
+---
+
+# 3. Kernel Design Highlights
+
+1. **NHWC Alignment & Zero-Point Folding**: Every tensor is stored in NHWC with `C_pad` rounded up to a multiple of 4 (`C=3 → 4`, Detect `C=255 → 256`). Input zero-points are folded offline into per-channel bias (`bias_adj[oc] = bias[oc] - s_in * w_scale[oc] * zp_in * sum(w_q[oc])`), keeping the `smaqa` inner loop pure dot products. Border padding in `im2col` fills `zp_in` rather than `0`.
+2. **Software-Pipelined `smaqa` GEMM + 1024-Entry LUT**: 2×2 output blocking with 4× K-unrolling lets GCC 10.4.0 interleave next-iteration `lw` loads right ahead of current `smaqa` instructions (37 instructions for 64 INT8 MACs = **1.73 MACs/inst**, zero register spills). The epilogue uses a single hardware `fcvt.w.s rd, fs1, rne` instruction plus 1-cycle `uclip32(idx, 10)` into a 1 KiB activation LUT—handling SiLU (YOLOv5m), ReLU (ResNet-18), and ReLU6 (MobileNetV2) with zero `expf()` calls.
+3. **Depthwise 3×3 via `kmabb` / `kmatt`**: Storing MobileNetV2 depthwise weights tap-major `[9, C_pad]` enables loading 4 channels per `lw`, unpacking with `sunpkd820`/`sunpkd831`, and accumulating with 4 single-cycle `kmabb`/`kmatt` instructions—speeding up all 17 DWConv 3×3 layers by **2.87×** (`356.75 ms → 124.36 ms`).
+
+---
+
+# 4. Fitting 21.17M Parameters into 64 MiB DDR2 and `size_pool`
+
+On Avaota F1, `avaota-f1.dts` reserves **20 MiB** (`0x01400000`) for Allwinner's `ion_size_pool` (VIN camera + VE codec), leaving Linux with **29 MiB `MemTotal`** and **~15 MiB `MemAvailable`**. Attempting `--mode resident` with YOLOv5m's `20.41 MiB` INT8 weights immediately triggers the OOM killer (`Killed process 285 (yolov5m_pext) anon-rss:14756kB`).
+
+Two complementary solutions address this:
+
+- **Software-side compression (zero DTS changes, keeps camera/VE intact)**: Offline liveness interval coloring packs all activations into a **`0.96–1.76 MiB`** arena, 32-pixel tiled `im2col` needs only **`108 KiB`**, and `--mode stream` reuses a single max-layer weight buffer (`2.54 MiB` for YOLOv5m, `2.25 MiB` for ResNet-18) via bulk `pread()`. Peak `VmRSS` stays at **3.3–5.1 MiB**, and `pread()` beats `mmap + MADV_DONTNEED` by ~316 ms on YOLOv5m because it avoids 4 KiB page faults inside GEMM.
+- **Shrinking `size_pool` in `avaota-f1.dts`**: For dedicated AI workloads that do not need 1080p VE encoding, reducing both `reserved-memory/size_pool` and `heap_size_pool@0` from `0x01400000` (20 MiB) to `0x00400000` (4 MiB) returns **16 MiB** to Linux (`~31 MiB` available), letting `--mode resident` hold all 20.41 MiB weights in DDR and cut out the `733 ms` TF-card read overhead.
+
+---
+
+# 5. Live Avaota F1 Benchmarks Across All Three ONNX Models
+
+<div style="margin: 1.5rem 0; overflow-x: auto;">
+<svg viewBox="0 0 920 275" width="920" height="275" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <text x="460" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Avaota F1 (V821B / A27L2) Pure Compute Latency &amp; Sustained Throughput</text>
+  <rect x="260" y="38" width="14" height="10" rx="2" fill="#94a3b8"/>
+  <text x="280" y="47" font-size="10.2" fill="var(--endspace-text-secondary, #52525b)">Pure RV32IMAFDC Scalar (2×2 tiled, -mno-ext-dsp)</text>
+  <rect x="575" y="38" width="14" height="10" rx="2" fill="#10b981"/>
+  <text x="595" y="47" font-size="10.2" fill="#10b981" font-weight="600">Hand-Written Andes P-Ext (-mext-dsp)</text>
+
+  <text x="18" y="88" font-size="11.5" font-weight="700" fill="var(--endspace-text-primary, #18181b)">YOLOv5m (320²)</text>
+  <text x="18" y="104" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">21.17M · 6.153 GMACs</text>
+  <rect x="165" y="72" width="520" height="16" rx="3" fill="#94a3b8" opacity="0.75"/>
+  <text x="692" y="84" font-size="10" fill="var(--endspace-text-secondary, #52525b)">27848 ms (221 MMAC/s)</text>
+  <rect x="165" y="93" width="93" height="16" rx="3" fill="#10b981"/>
+  <text x="265" y="105" font-size="10.5" font-weight="700" fill="#10b981">4953 ms · 1242 MMAC/s (2.48 GOPS) · 5.62×</text>
+
+  <text x="18" y="156" font-size="11.5" font-weight="700" fill="var(--endspace-text-primary, #18181b)">ResNet-18 (224²)</text>
+  <text x="18" y="172" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">11.68M · 1.853 GMACs</text>
+  <rect x="165" y="140" width="460" height="16" rx="3" fill="#94a3b8" opacity="0.75"/>
+  <text x="632" y="152" font-size="10" fill="var(--endspace-text-secondary, #52525b)">8423 ms (220 MMAC/s)</text>
+  <rect x="165" y="161" width="80" height="16" rx="3" fill="#10b981"/>
+  <text x="252" y="173" font-size="10.5" font-weight="700" fill="#10b981">1459 ms · 1270 MMAC/s (2.54 GOPS) · 5.77×</text>
+
+  <text x="18" y="224" font-size="11.5" font-weight="700" fill="var(--endspace-text-primary, #18181b)">MobileNetV2 (224²)</text>
+  <text x="18" y="240" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">3.49M · 0.304 GMACs</text>
+  <rect x="165" y="208" width="400" height="16" rx="3" fill="#94a3b8" opacity="0.75"/>
+  <text x="572" y="220" font-size="10" fill="var(--endspace-text-secondary, #52525b)">1756 ms (173 MMAC/s)</text>
+  <rect x="165" y="229" width="103" height="16" rx="3" fill="#3b82f6"/>
+  <text x="275" y="241" font-size="10.5" font-weight="700" fill="#3b82f6">450 ms (2.22 FPS) · 677 MMAC/s (1.35 GOPS) · 3.90×</text>
+
+  <text x="165" y="266" font-size="9" fill="var(--endspace-text-secondary, #52525b)">Bars normalized per model against scalar baseline. Bit-exact output diff = 0 bytes on all 3 models.</text>
+</svg>
+</div>
+
+| Model (Input) | INT8 Size / Arena | Mode | Scalar Total | P-Ext Total (Compute) | Compute Speedup | Throughput | `VmRSS` | Diff Bytes |
+|---|---|---|---:|---:|---:|---:|---:|---|
+| **YOLOv5m** (`320×320`) | `20.41 MiB` / `1.76 MiB` | `stream` | `28583.20 ms` | **`5685.77 ms`** (`4952.80 ms`) | **`5.62×`** | `1242.4 MMAC/s` | `5.06 MiB` | `0 / 537600` |
+| **ResNet-18** (`224×224`) | `11.20 MiB` / `0.96 MiB` | `stream` | `8622.22 ms` | **`1808.04 ms`** (`1459.41 ms`) | **`5.77×`** | `1270.0 MMAC/s` | `3.96 MiB` | `0 / 1008` |
+| **MobileNetV2** (`224×224`) | `3.49 MiB` / `1.44 MiB` | `resident` | `1756.52 ms` | **`450.15 ms`** (`449.98 ms`) | **`3.90×`** | `676.5 MMAC/s` | `5.57 MiB` | `0 / 1008` |
+
+On high arithmetic-intensity models (**ResNet-18** `Conv k×k` **6.02×**, **YOLOv5m** `Conv k×k` **5.89×**), our hand-written `smaqa` pipeline sustains **1.24–1.27 GMAC/s (2.48–2.54 GOPS)**—over **96% of the single-layer GEMM ceiling**. On **MobileNetV2**, 17 memory-bound Depthwise 3×3 layers account for 27.6% of total time (`124.36 ms`, **2.87×** over scalar), bringing full `224×224` ImageNet classification down to **450 ms (2.22 FPS)** while staying completely resident in RAM (`5.57 MiB`).
+
+Accuracy matches FP32 ONNX Runtime across all three models:
+- **YOLOv5m**: `bus.jpg` detects all 3 people + bus (`0.730–0.912`); `0000004.png` detects all 12 front-row people (`0.710–0.842`).
+- **ResNet-18**: `dog.jpg` → Top-1 `Samoyed` (`0.7709`); `bus.jpg` → Top-1 `minibus` (`0.5596`).
+- **MobileNetV2**: `dog.jpg` → Top-1 `Samoyed` (`0.6761`); `bus.jpg` → Top-2 `golfcart` / `minibus`.
+
+On-board YOLOv5m visualization saved directly from Avaota F1:
+
+![YOLOv5m on-board detection output on Avaota F1](/images/post/2027-01-01-avaota-f1-v821-andes-pext-onnx-operators/det_bus.png)
