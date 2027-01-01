@@ -1,27 +1,44 @@
 ---
 title: 'PExtPersonNet: Hardware-Aware QAT Person Detection for Allwinner V821'
 date: 2027-01-01 17:30:00
+mathjax: true
 tags: [Allwinner, V821, RISC-V, Andes, P-Extension, QAT, RepVGG, Person-Detection, Avaota-F1]
 ---
 
-Deploying object detectors on low-power edge SoCs without a dedicated NPU requires co-designing the network topology with the CPU's SIMD pipeline and memory hierarchy. This article presents `PExtPersonNet-320x192`, a hardware-aware single-class person detector tailored to the Allwinner V821B (single-core Andes A27L2 with RISC-V P-Extension `p0p5`, 64 MiB DDR2). By combining RepVGG-style structural re-parameterization (`RepConv`), globally bounded `ReLU6` activations, and exact-match Quantization-Aware Training (QAT) aligned with our C runtime (`ops_pext.c`), the model achieves `50.95%` INT8 `person AP50` on the full 5,000-image COCO 2017 `val2017` benchmark. Evaluated on Avaota F1 silicon, `PExtPersonNet-320x192` occupies `362.4 KiB` of INT8 weights (`399.3 KiB` `.pnn`), peaks at `1564 KiB` RSS, and runs in `133.38 ms` (`7.50 FPS`), outperforming Allwinner's closed-source `pdet_320x192` baseline (`461.2 KiB`, `2240 KiB`, `152.00 ms`) in size, memory footprint, latency, and detection quality.
+### Abstract
+
+Deploying real-time object detectors on low-power edge SoCs without a dedicated NPU requires co-designing network topology, quantization arithmetic, and low-level SIMD memory access. Targeting the Allwinner V821B (single-core Andes A27L2 with RISC-V P-Extension `p0p5`, 64 MiB DDR2), we present `PExtPersonNet-320x192`, a hardware-aware single-class person detector built exclusively from 16-channel-aligned standard convolutions. By combining RepVGG-style three-branch structural re-parameterization (`RepConv`), globally bounded $\mathrm{ReLU6}$ activations, and masked straight-through estimator Quantization-Aware Training (Masked-STE QAT) bit-aligned with our C runtime (`ops_pext.c`), the network eliminates depthwise bottlenecks, supports zero-copy multi-scale concatenation, and folds all training branches into a single-path inference graph. On the full 5,000-image COCO 2017 `val2017` benchmark, our pure-COCO baseline `v1` achieves $50.95\%$ INT8 $\mathrm{AP}_{50}$, while our seven-dataset IPC-hardened `v2.1` achieves $50.05\%$ INT8 $\mathrm{AP}_{50}$ with $0.00\%$ quantization drop relative to FP32. Evaluated natively on Avaota F1 silicon across 898 surveillance frames, `PExtPersonNet-320x192 v2.1` requires $362.4\ \text{KiB}$ of INT8 weights ($399.3\ \text{KiB}$ `.pnn`), $1564\ \text{KiB}$ RSS, and $132.36\ \text{ms}$ ($7.56\ \text{FPS}$), outperforming Allwinner's closed-source `pdet_320x192` (Release `2.0.0` / Model `4.2.0.0`) in weight size ($-21.4\%$), memory ($-30.2\%$), latency ($-17.4\%$), unseen nighttime recall ($3.4\times\text{–}3.9\times$), and false-positive rate across 438 empty IPC frames ($0.0\%$ vs. $9.4\%$).
 
 ---
 
-# 1. Hardware Constraints and Architectural Design Principles
+# 1. Introduction
 
-Prior profiling of YOLOv5m, ResNet-18, and MobileNetV2 on Avaota F1 (detailed in *RISC-V P-Extension Operators on Allwinner V821 for ONNX Models*) established four architectural rules for the Andes A27L2 `p0p5` pipeline:
+Low-cost IP cameras (IPCs) and battery-powered visual edge nodes frequently operate on NPU-less SoCs such as the Allwinner V821B, where neural inference shares a single-core 32-bit RISC-V CPU (Andes A27L2 with Packed-SIMD P-Extension `p0p5`) and $64\ \text{MiB}$ of DDR2 with the ISP and video encoder. Directly deploying mainstream lightweight detectors (e.g., MobileNet-SSD, YOLOv5n) on such hardware exposes two structural mismatches:
 
-1. **Standard Convolutions over Depthwise Separable Blocks**: A `2×2`-blocked, `4×`-unrolled `smaqa` kernel sustains `1.24–1.27 GMAC/s` (`5.6×–6.0×` over pure RV32IMAFDC scalar) on standard `3×3` and `1×1` convolutions. In contrast, depthwise `3×3` convolutions are memory-bound (`2.87×` speedup with `kmabb`/`kmatt`), reducing MobileNetV2's effective throughput to `676.5 MMAC/s`. `PExtPersonNet` therefore eliminates depthwise convolutions entirely in favor of narrow standard convolutions.
-2. **Channel Widths Divisible by 16**: The `smaqa` inner loop advances along `K = kh × kw × Cin` in 16-byte chunks. Constraining every hidden channel count to multiples of 16 (`16 / 32 / 48 / 64`) removes scalar tail iterations across all layers.
-3. **Globally Bounded `ReLU6 [0, 6]` for Zero-Copy Concatenation**: Multi-scale feature fusion (SPPF and FPN/PANet) introduces five `Concat` nodes. Enforcing `ReLU6` on all 24 hidden convolution outputs guarantees an identical quantization grid (`scale = 6/255`, `zp = -128`) across the entire backbone and neck, turning `Concat` into pure `memcpy` with zero rescaling overhead and minimal zero-shot PTQ degradation.
-4. **64 MiB DDR2 Coexistence**: With 20 MiB reserved in `size_pool` for VIN and CedarC VE, Linux retains ~15 MiB of available RAM. Keeping weights and the static activation arena under 1 MiB combined allows full `--mode resident` execution with zero storage I/O overhead.
+1. **Operator Arithmetic Intensity Mismatch**: Depthwise separable convolutions minimize theoretical MACs, yet their low arithmetic intensity saturates memory bandwidth on single-core processors with small caches, running slower than compact standard $3\times 3$ convolutions.
+2. **Multi-Scale Fusion and Quantization Mismatch**: FPN/PANet necks combine unbounded activations (e.g., $\mathrm{SiLU}$) with repeated cross-scale `Concat` operations, amplifying post-training quantization (PTQ) outlier distortion and imposing rescaling overhead at every concatenation boundary.
+
+Co-designed around the V821B `smaqa` (4-way `int8 × int8 → int32` accumulate) pipeline, `PExtPersonNet-320x192` makes three contributions:
+
+- **Hardware-Aware Architecture**: Guided by operator-level profiling on Avaota F1, we remove depthwise convolutions and runtime residual skips, constrain all hidden widths to multiples of 16 ($C \equiv 0 \pmod{16}$), and enforce global $\mathrm{ReLU6}\ [0,6]$ activations, fitting weights ($362.4\ \text{KiB}$) and the static activation arena ($480.0\ \text{KiB}$) under $1\ \text{MiB}$.
+- **Re-Parameterized Masked-STE QAT**: We algebraically fold 13 three-branch `RepConv` blocks before QAT and introduce interval-masked STE gradients for $\mathrm{ReLU6}$ with offline zero-point bias absorption and 1024-entry LUT epilogues, yielding $0.00\%$ INT8 accuracy drop and bit-exact equivalence ($0 / 20160$ diff bytes) between P-Extension and scalar C backends.
+- **Multi-Domain Surveillance Adaptation & On-Board Evaluation**: We construct a 162,729-sample/epoch training mixture across seven public and real IPC datasets with synthetic 850 nm near-IR degradation, and report 100% on-board Avaota F1 evaluations across 898 surveillance frames plus public COCO `val2017` and LLVIP benchmarks.
 
 ---
 
-# 2. Macro-Architecture and Layer-Wise Profile
+# 2. Hardware-Aware Architectural Co-Design
 
-`PExtPersonNet-320x192` adopts a single-path **RepVGG-style backbone + SPPF + FPN/PANet neck + 3-scale portrait-anchor detection head**. Thirteen `RepConv` blocks use three parallel branches during FP32 training and are algebraically folded into single `3×3` convolutions prior to QAT. The deployed runtime graph contains 27 standard convolutions, 3 `5×5` max-pooling ops, 2 nearest-neighbor `2×` upsamples, and 5 zero-copy concatenations (37 ops and 38 tensors in total).
+### 2.1 Arithmetic Intensity under Andes `smaqa`
+
+Let $P = H_{\text{out}} W_{\text{out}}$ denote the spatial output size, with reduction dimensions $K_{\text{std}} = k_h k_w C_{\text{in}}$ and $K_{\text{dw}} = k_h k_w$ for standard and depthwise convolutions, respectively. Under a $2\times 2$-blocked, $4\times$-unrolled `smaqa` micro-kernel executing four 8-bit MACs per instruction, the arithmetic intensities (MACs per byte transferred) follow:
+
+$$I_{\text{std}} = \frac{P \cdot C_{\text{out}} \cdot k_h k_w C_{\text{in}}}{P \cdot k_h k_w C_{\text{in}} + C_{\text{out}} \cdot k_h k_w C_{\text{in}} + P \cdot C_{\text{out}}} \approx \mathcal{O}\!\left(\min(P, C_{\text{out}})\right), \qquad I_{\text{dw}} = \frac{k_h k_w}{2 + \frac{k_h k_w}{P}} \le \frac{9}{2}$$
+
+Empirical profiling on Avaota F1 confirms that standard $3\times 3$ and $1\times 1$ convolutions with $K_{\text{std}} \equiv 0 \pmod{16}$ sustain $1.24\text{–}1.27\ \text{GMAC/s}$ ($5.6\times\text{–}6.0\times$ over RV32IMAFDC scalar), whereas depthwise $3\times 3$ achieves only $2.87\times$ speedup even with `kmabb`/`kmatt` vectorization, pulling MobileNetV2 down to $676.5\ \text{MMAC/s}$. We therefore enforce four architectural constraints: (i) standard convolutions only, (ii) hidden widths $C \in \{16, 32, 48, 64\}$ eliminating scalar tail loops, (iii) branchless inference via RepVGG folding [1], and (iv) uniform $\mathrm{ReLU6}$ quantization grids $(s_a, z_a) = (\frac{6}{255}, -128)$ across all 24 hidden layers.
+
+### 2.2 Macro-Architecture and Compute Breakdown
+
+`PExtPersonNet-320x192` combines a RepVGG/YOLOv6 single-path backbone [1, 3], a YOLOv5 SPPF + FPN/PANet bidirectional neck [2], and MobileNetV2 bounded $\mathrm{ReLU6}$ activations [4]. After folding all 13 `RepConv` blocks, the deployed graph comprises 27 standard convolutions, 3 $5\times 5$ max-pools, 2 nearest-neighbor $2\times$ upsamples, and 5 zero-copy concatenations (37 ops, 38 tensors).
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 940 330" width="940" height="330" style="width: 100%; max-width: 940px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -39,7 +56,7 @@ Prior profiling of YOLOv5m, ResNet-18, and MobileNetV2 on Avaota F1 (detailed in
       <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#8b5cf6"/>
     </marker>
   </defs>
-  <text x="470" y="22" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Fused PExtPersonNet-320×192 Inference Topology (362.4 KiB Weights · 142.73 MMACs · 480 KiB Arena)</text>
+  <text x="470" y="22" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Fig. 1: Fused PExtPersonNet-320×192 Inference Graph (362.4 KiB Weights · 142.73 MMACs · 480 KiB Arena)</text>
   <rect x="14" y="42" width="106" height="62" rx="7" fill="var(--endspace-bg-primary, #ffffff)" stroke="#64748b" stroke-width="1.3"/>
   <text x="67" y="65" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Input</text>
   <text x="67" y="81" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #52525b)">320×192×3</text>
@@ -105,29 +122,63 @@ Prior profiling of YOLOv5m, ResNet-18, and MobileNetV2 on Avaota F1 (detailed in
   <text x="863" y="209" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">5-dim [tx,ty,tw,th,obj]</text>
   <text x="863" y="227" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Dequant + Sigmoid</text>
   <text x="863" y="245" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">NMS (IoU 0.45)</text>
-  <text x="863" y="271" text-anchor="middle" font-size="9.2" font-weight="700" fill="#3b82f6">0.24 ms decode</text>
-  <text x="470" y="318" text-anchor="middle" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">All 24 hidden convolutions use ReLU6 [0, 6] (shared scale=6/255, zp=-128) and channel widths divisible by 16 (16/32/48/64).</text>
+  <text x="863" y="271" text-anchor="middle" font-size="9.2" font-weight="700" fill="#3b82f6">0.25 ms decode</text>
+  <text x="470" y="318" text-anchor="middle" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">All 24 hidden convolutions use ReLU6 [0, 6] (shared scale=6/255, zp=-128) and widths divisible by 16 (16/32/48/64).</text>
 </svg>
 </div>
 
-| Stage | Layers | Output (`W×H×C`) | Fused Params | MACs (M) | Share |
+**Table 1: Stage-wise parameter and MAC breakdown of `PExtPersonNet-320x192` (with 4-channel runtime `Cin_pad` alignment).**
+
+| Stage | Layers | Output ($W\times H\times C$) | Fused Params | MACs (M) | Share |
 | --- | --- | --- | ---: | ---: | ---: |
-| Stem + Stage 1 | `stem`, `s1_a`(Rep), `s1_b`(1×1) | `80×48×32` | 6,144 | 30.47 | 21.3% |
-| Stage 2 (P3) | `s2_a`(Rep s2), `s2_b`(Rep), `s2_c`(Rep) | `40×24×48` | 55,440 | 53.09 | 37.2% |
-| Stage 3 (P4) | `s3_a`(Rep s2), `s3_b`(Rep), `s3_c`(Rep) | `20×12×64` | 101,568 | 24.34 | 17.1% |
-| Stage 4 + SPPF (P5) | `s4_a`(Rep s2), `s4_b`(Rep), `sppf` | `10×6×64` | 84,192 | 5.03 | 3.5% |
-| FPN Top-Down | `p5_lat`, `p4_td_1/2`, `p3_td_1/2` | `40×24×32` | 41,680 | 18.25 | 12.8% |
-| PANet Bottom-Up | `p3_down`, `p4_bu_1/2`, `p4_down`, `p5_bu_1/2` | `10×6×48` | 80,144 | 10.87 | 7.6% |
-| 3-Scale Heads | `head_p3`, `head_p4`, `head_p5` (`1×1→15`) | `40×24 / 20×12 / 10×6` | 1,965 | 0.67 | 0.5% |
-| **Total** | **27 Convs (13 fused RepConv)** | — | **371,133 (`362.4 KiB`)** | **142.73** | **100.0%** |
+| Stem + Stage 1 | `stem`, `s1_a`(Rep), `s1_b`(1×1) | $80\times 48\times 32$ | 6,144 | 30.47 | $21.3\%$ |
+| Stage 2 (P3) | `s2_a`(Rep s2), `s2_b`(Rep), `s2_c`(Rep) | $40\times 24\times 48$ | 55,440 | 53.09 | $37.2\%$ |
+| Stage 3 (P4) | `s3_a`(Rep s2), `s3_b`(Rep), `s3_c`(Rep) | $20\times 12\times 64$ | 101,568 | 24.34 | $17.1\%$ |
+| Stage 4 + SPPF (P5) | `s4_a`(Rep s2), `s4_b`(Rep), `sppf` | $10\times 6\times 64$ | 84,192 | 5.03 | $3.5\%$ |
+| FPN Top-Down | `p5_lat`, `p4_td_1/2`, `p3_td_1/2` | $40\times 24\times 32$ | 41,680 | 18.25 | $12.8\%$ |
+| PANet Bottom-Up | `p3_down`, `p4_bu_1/2`, `p4_down`, `p5_bu_1/2` | $10\times 6\times 48$ | 80,144 | 10.87 | $7.6\%$ |
+| 3-Scale Heads | `head_p3`, `head_p4`, `head_p5` ($1\times 1\to 15$) | $40\times 24 / 20\times 12 / 10\times 6$ | 1,965 | 0.67 | $0.5\%$ |
+| **Total** | **27 Convs (13 fused RepConv)** | — | **371,133 ($362.4\ \text{KiB}$)** | **142.73** | **$100.0\%$** |
 
 ---
 
-# 3. Structural Re-Parameterization and Exact-Match QAT
+# 3. Structural Re-Parameterization and Hardware-Aligned QAT
 
-### 3.1 RepConv Folding
+### 3.1 Algebraic `RepConv` Folding
 
-During Stage 1 FP32 training, the 13 core `3×3` layers are parameterized as three-branch `RepConv` blocks (`3×3 Conv+BN` + `1×1 Conv+BN` + identity `BN`). Prior to Stage 2, `fuse_for_qat()` folds each branch's BatchNorm statistics into its convolution kernel, zero-pads the `1×1` and identity kernels to `3×3`, and sums them into a single biased `3×3` convolution. Numerical verification confirms a maximum absolute discrepancy of **`1.62 × 10⁻⁵`** across all three detection outputs, while eliminating residual activation buffers and element-wise add ops (reducing the static arena to `480.0 KiB`).
+During Stage 1 FP32 training, 13 core $3\times 3$ blocks are parameterized with three parallel branches:
+
+$$\mathbf{y} = \mathrm{ReLU6}\!\Big(\mathrm{BN}_3(\mathbf{W}_3 * \mathbf{x}) + \mathrm{BN}_1(\mathbf{W}_1 * \mathbf{x}) + \mathrm{BN}_{\text{id}}(\mathbf{x})\Big)$$
+
+with the identity branch omitted whenever $C_{\text{in}} \neq C_{\text{out}}$ or stride $s > 1$. Prior to QAT, each branch absorbs its BatchNorm statistics $(\mu_c, \sigma_c^2, \gamma_c, \beta_c)$:
+
+$$\mathbf{W}'_c = \frac{\gamma_c}{\sqrt{\sigma_c^2 + \varepsilon}}\,\mathbf{W}_c, \qquad b'_c = \beta_c - \frac{\gamma_c \mu_c}{\sqrt{\sigma_c^2 + \varepsilon}}$$
+
+Zero-padding the $1\times 1$ and identity Dirac kernels to $3\times 3$ yields a single equivalent biased convolution:
+
+$$\mathbf{W}_{\text{eq}} = \mathbf{W}'_3 + \mathrm{pad}_{3\times 3}(\mathbf{W}'_1) + \mathbf{W}'_{\text{id}}, \qquad \mathbf{b}_{\text{eq}} = \mathbf{b}'_3 + \mathbf{b}'_1 + \mathbf{b}'_{\text{id}}$$
+
+Numerical verification across all three detection outputs confirms a maximum absolute discrepancy of $1.57\times 10^{-5}$.
+
+### 3.2 Masked-STE QAT Aligned with `.pnn` Integer Arithmetic
+
+To ensure 1:1 equivalence between PyTorch fake quantization and our V821 C runtime (`ops_pext.c`) [5], we apply three quantization formulations:
+
+**1) Per-Channel Symmetric Weight Quantization**: For output channel $c$:
+
+$$s_w^{(c)} = \frac{\max\!\left(\|\mathbf{W}_c\|_\infty,\ 10^{-6}\right)}{127}, \qquad q_w(c) = \mathrm{clip}\!\left(\left\lfloor \frac{\mathbf{W}_c}{s_w^{(c)}} \right\rceil,\ -127,\ 127\right), \qquad \hat{\mathbf{W}}_c = s_w^{(c)} \cdot q_w(c)$$
+
+**2) Bounded $\mathrm{ReLU6}$ Masked Straight-Through Estimator**: All 24 hidden activations share the fixed grid $s_a = \frac{6}{255}, z_a = -128$:
+
+$$\hat{x} = s_a \cdot \left\lfloor \frac{\mathrm{clip}(x, 0, 6)}{s_a} \right\rceil, \qquad \frac{\partial \mathcal{L}}{\partial x} = \frac{\partial \mathcal{L}}{\partial \hat{x}} \cdot \mathbb{I}(0 \le x \le 6)$$
+
+Ablations confirm that omitting the interval indicator $\mathbb{I}(0 \le x \le 6)$ turns all 24 nonlinearities into linear identities in backpropagation, collapsing QAT from $50.32\%$ to $0.01\%$ on epoch 1 once BatchNorm is folded. Combining the masked STE with linear warmup, gradient clipping ($\|\nabla\|_2 \le 2.0$), and EMA ($\tau = 0.995$) eliminates quantization degradation completely.
+
+**3) Zero-Point Bias Absorption & Zero-Copy Concatenation**: Writing quantized inputs as $x = s_x (q_x - z_x)$, the real-valued accumulator for pixel $p$ and output channel $c$ maps directly onto pure `smaqa` dot products plus an offline-folded bias:
+
+$$y_{p,c} = s_x s_w^{(c)} \left(\sum_{k=0}^{K-1} q_x(p, k)\, q_w(c, k)\right) + \tilde{b}_c, \qquad \tilde{b}_c = b_c - s_x z_x s_w^{(c)} \sum_{k=0}^{K-1} q_w(c, k)$$
+
+A 1024-entry lookup table (`fcvt.w.s rne` + `uclip32`) fuses $\mathrm{ReLU6}$ and requantization in a single epilogue. Because every input tensor $A, B$ to all five `Concat` layers satisfies $s_A = s_B = \frac{6}{255}$ and $z_A = z_B = -128$, concatenation reduces to zero-cost memory copy $q_{\text{cat}} = [q_A \,\|\, q_B]$. Detection heads use per-tensor asymmetric quantization clamped to $[\min(x_{\min}, -8.0),\ \max(x_{\max}, 8.0)]$.
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 250" width="920" height="250" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -155,21 +206,21 @@ During Stage 1 FP32 training, the 13 core `3×3` layers are parameterized as thr
   <text x="212" y="100" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #52525b)">BN</text>
   <rect x="28" y="140" width="218" height="36" rx="5" fill="rgba(59,130,246,0.10)" stroke="#3b82f6"/>
   <text x="137" y="162" text-anchor="middle" font-size="9.3" font-weight="600" fill="var(--endspace-text-primary, #18181b)">Branch Sum → ReLU6 [0, 6]</text>
-  <text x="137" y="196" text-anchor="middle" font-size="8.6" fill="var(--endspace-text-secondary, #52525b)">50 Epochs · COCO 70,484 imgs</text>
-  <text x="137" y="213" text-anchor="middle" font-size="9.2" font-weight="700" fill="#3b82f6">FP32 AP50 = 50.52%</text>
+  <text x="137" y="196" text-anchor="middle" font-size="8.6" fill="var(--endspace-text-secondary, #52525b)">7 Datasets · 162,729 imgs/epoch</text>
+  <text x="137" y="213" text-anchor="middle" font-size="9.2" font-weight="700" fill="#3b82f6">v2.1 FP32 AP50 = 50.05%</text>
   <line x1="260" y1="125" x2="300" y2="125" stroke="#f59e0b" stroke-width="1.7" marker-end="url(#arr-qat-en-o)"/>
   <text x="280" y="114" text-anchor="middle" font-size="8.5" font-weight="700" fill="#d97706">Fuse</text>
   <rect x="304" y="18" width="286" height="214" rx="9" fill="var(--endspace-bg-secondary, #f4f4f5)" stroke="#f59e0b" stroke-width="1.4"/>
-  <text x="447" y="40" text-anchor="middle" font-size="11.2" font-weight="700" fill="#d97706">Stage 2: Exact-Match QAT</text>
+  <text x="447" y="40" text-anchor="middle" font-size="11.2" font-weight="700" fill="#d97706">Stage 2: Masked-STE QAT</text>
   <rect x="320" y="54" width="254" height="44" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#f59e0b"/>
-  <text x="447" y="73" text-anchor="middle" font-size="9.3" font-weight="600" fill="var(--endspace-text-primary, #18181b)">Single 3×3 Conv (W_f = W3 + pad(W1) + Wid)</text>
-  <text x="447" y="89" text-anchor="middle" font-size="8.4" fill="var(--endspace-text-secondary, #52525b)">Max diff 1.62e-05 · Per-Ch Sym INT8 [-127, 127]</text>
+  <text x="447" y="73" text-anchor="middle" font-size="9.3" font-weight="600" fill="var(--endspace-text-primary, #18181b)">Single 3×3 Conv (W_eq = W3' + pad(W1') + Wid')</text>
+  <text x="447" y="89" text-anchor="middle" font-size="8.4" fill="var(--endspace-text-secondary, #52525b)">Max diff 1.57e-05 · Per-Ch Sym INT8</text>
   <rect x="320" y="108" width="254" height="58" rx="5" fill="rgba(245,158,11,0.10)" stroke="#f59e0b"/>
-  <text x="447" y="127" text-anchor="middle" font-size="9.3" font-weight="700" fill="#d97706">Masked STE ReLU6 FakeQuantize</text>
+  <text x="447" y="127" text-anchor="middle" font-size="9.3" font-weight="700" fill="#d97706">Bounded ReLU6 Masked-STE FakeQuant</text>
   <text x="447" y="143" text-anchor="middle" font-size="8.4" fill="var(--endspace-text-primary, #18181b)">Fwd: round(clamp(x,0,6) / (6/255)) × (6/255)</text>
-  <text x="447" y="158" text-anchor="middle" font-size="8.4" fill="#d97706">Bwd: grad * ((x &gt;= 0) &amp; (x &lt;= 6)) clamp mask</text>
-  <text x="447" y="191" text-anchor="middle" font-size="8.6" fill="var(--endspace-text-secondary, #52525b)">Zero-shot PTQ: 50.32% → 12 Ep QAT + EMA</text>
-  <text x="447" y="213" text-anchor="middle" font-size="9.3" font-weight="700" fill="#10b981">QAT INT8 AP50 = 50.95% (+0.63%)</text>
+  <text x="447" y="158" text-anchor="middle" font-size="8.4" fill="#d97706">Bwd: grad * I(0 &lt;= x &lt;= 6)</text>
+  <text x="447" y="191" text-anchor="middle" font-size="8.6" fill="var(--endspace-text-secondary, #52525b)">Zero-shot PTQ: 49.70% → 5 Ep QAT</text>
+  <text x="447" y="213" text-anchor="middle" font-size="9.3" font-weight="700" fill="#10b981">v2.1 QAT AP50 = 50.05% (0.00% drop)</text>
   <line x1="590" y1="125" x2="628" y2="125" stroke="#10b981" stroke-width="1.7" marker-end="url(#arr-qat-en-g)"/>
   <text x="609" y="114" text-anchor="middle" font-size="8.5" font-weight="700" fill="#10b981">Export</text>
   <rect x="632" y="18" width="274" height="214" rx="9" fill="var(--endspace-bg-secondary, #f4f4f5)" stroke="#10b981" stroke-width="1.5"/>
@@ -181,86 +232,179 @@ During Stage 1 FP32 training, the 13 core `3×3` layers are parameterized as thr
   <text x="769" y="127" text-anchor="middle" font-size="9.3" font-weight="600" fill="var(--endspace-text-primary, #18181b)">Unified ReLU6 1024-Entry LUT Epilogue</text>
   <text x="769" y="143" text-anchor="middle" font-size="8.4" fill="var(--endspace-text-secondary, #52525b)">fcvt.w.s rne + uclip32(10) · zero-copy Concat</text>
   <rect x="648" y="162" width="242" height="56" rx="5" fill="rgba(16,185,129,0.12)" stroke="#10b981"/>
-  <text x="769" y="182" text-anchor="middle" font-size="9.8" font-weight="700" fill="#10b981">Avaota F1: 133.38 ms (7.50 FPS)</text>
-  <text x="769" y="198" text-anchor="middle" font-size="8.6" fill="var(--endspace-text-primary, #18181b)">399.3 KiB .pnn · VmHWM 1564 KiB</text>
-  <text x="769" y="212" text-anchor="middle" font-size="8.4" fill="#10b981">4.97× P-Ext speedup · 0 / 20160 diff bytes</text>
+  <text x="769" y="182" text-anchor="middle" font-size="9.8" font-weight="700" fill="#10b981">Avaota F1: 132.36 ms (7.56 FPS)</text>
+  <text x="769" y="198" text-anchor="middle" font-size="8.6" fill="var(--endspace-text-primary, #18181b)">399.3 KiB .pnn · VmRSS 1564 KiB</text>
+  <text x="769" y="212" text-anchor="middle" font-size="8.4" fill="#10b981">4.98× P-Ext speedup · 0 / 20160 diff bytes</text>
 </svg>
 </div>
 
-### 3.2 Masked Straight-Through Estimator QAT
+---
 
-Because BatchNorm layers are already folded into the convolutional weights prior to Stage 2, exact-match fake quantization requires careful gradient handling:
+# 4. Detection Formulation and Multi-Domain Adaptation
 
-- **Per-Channel Weight Quantization (`STEQuantWeightPerChannel`)**: Symmetric per-output-channel quantization to `[-127, 127]` with `s_w[oc] = max(|W[oc]|, 1e-6) / 127`.
-- **Masked `ReLU6` Activation Quantization (`STEQuantActReLU6`)**: Forward computes `round(clamp(x, 0, 6) / (6/255)) × (6/255)`; backward applies the clamping mask `(x >= 0) & (x <= 6)`. Without this mask, all 24 nonlinearities behave as linear identities in backpropagation, causing immediate collapse from `50.32%` to `0.01%` on epoch 1. With masked STE, 1-epoch linear warmup (`lr = 8e-5`), gradient clipping (`2.0`), and EMA (`0.995`), QAT rises to `50.57%` on epoch 1 and peaks at `50.95%` on epoch 9.
-- **Unconstrained Head Quantization (`STEQuantActAsym`)**: Per-tensor asymmetric INT8 quantization calibrated over 10 validation batches and bounded by `lo = min(obs_min, -8.0)`, `hi = max(obs_max, 8.0)`, matching the `.pnn` serializer identically.
+### 4.1 Single-Class Anchor Decoding and Objective
+
+At scales $l \in \{3, 4, 5\}$ (strides $s_l \in \{8, 16, 32\}$, grids $40\times 24,\ 20\times 12,\ 10\times 6$), each cell predicts 3 portrait-aspect person anchors with 5 attributes $(t_x, t_y, t_w, t_h, t_o)$ (15 channels/scale, 3,780 total proposals), removing multi-class classification heads:
+
+$$b_x = \big(2\sigma(t_x) - 0.5 + g_x\big)\cdot s_l, \qquad b_y = \big(2\sigma(t_y) - 0.5 + g_y\big)\cdot s_l$$
+
+$$b_w = \big(2\sigma(t_w)\big)^2 p_w, \qquad b_h = \big(2\sigma(t_h)\big)^2 p_h, \qquad p_{\text{obj}} = \sigma(t_o)$$
+
+The composite training loss combines CIoU box regression and IoU-weighted objectness binary cross-entropy:
+
+$$\mathcal{L} = \lambda_{\text{box}} \frac{1}{N_{\text{pos}}} \sum_{i \in \mathcal{P}} \Big(1 - \mathrm{CIoU}(\hat{\mathbf{b}}_i, \mathbf{b}_i)\Big) + \sum_{l \in \{3,4,5\}} \lambda_l\, \mathcal{L}_{\text{BCE}}\!\left(\sigma(t_o^{(l)}),\ y_{\text{iou}}^{(l)}\right)$$
+
+with scale weights $(\lambda_3, \lambda_4, \lambda_5) = (4.0, 1.0, 0.4)$ balancing small-object sensitivity on P3 against coarse scales.
+
+### 4.2 Multi-Dataset Surveillance Mixture and Synthetic 850 nm IR Degradation
+
+To close the domain gap between daytime COCO photography and real 24/7 security cameras, we train `v2` and hard-negative reinforced `v2.1` over a 162,729-sample/epoch mixture spanning seven datasets:
+
+**Table 2: Multi-domain training dataset composition (`v2.1`, 162,729 samples/epoch).**
+
+| Dataset Source | Samples / Epoch | Target Domain Coverage |
+| --- | ---: | --- |
+| COCO 2017 (person + targeted indoor/street negatives) | `86,503` | General poses, scales, and indoor furniture suppression |
+| CrowdHuman (visible boxes `vbox`) [6] | `15,000` | Crowded occlusion and partial upper bodies |
+| WiderPerson (pedestrian, rider, partial) [7] | `9,000` | Small distant pedestrians and oblique angles |
+| LLVIP `visible/train` (stride 2; `test` held out) [8] | `6,012` | Nighttime low-light surveillance pedestrians |
+| ExDark (low-light pos $\times 2$ + hard negatives) [9] | `10,018` | Dark indoor/outdoor lighting and non-person clutter |
+| VisDrone (filtered elevated oblique pedestrians) [10] | `2,484` | High-angle overhead camera geometry |
+| Real IPC positives ($\times 6$) + empty hard negatives ($\times 5$) | `19,962 + 13,750` | Office occlusion, IR corridors, draped coats, and cluttered night-IR desks (`v2.1` uses only the first $65\%$ of newly added empty videos, holding out the final $35\%$ unseen) |
+
+Online IPC augmentations apply $\pm 16^\circ$ tilt rotation ($30\%$), lower-body desk-occlusion cutout ($12\%$), wide scale jitter ($0.45\text{–}1.55\times$), and synthetic 850 nm near-IR degradation:
+
+$$I_{\text{IR}}(u, v) = \mathrm{clip}\!\Big(V(u, v) \cdot \big(\mathbf{w}_{\text{lum}}^\top \mathbf{I}_{\text{RGB}}(u, v)\big)^\gamma + \eta(u, v),\; 0,\; 255\Big)$$
+
+where $\mathbf{w}_{\text{lum}} = [0.299, 0.587, 0.114]^\top$, $V(u, v) = 1 - \alpha r^2(u, v)$ models IR illuminator vignetting, $\gamma \in [0.75, 1.35]$ varies sensor gamma, and $\eta \sim \mathcal{N}(0, \sigma_n^2)$ adds readout noise. In `v2.1`, applying this IR degradation to $40\%$ of pure negative samples (vs. $25\%$ of positives) transfers tens of thousands of COCO/ExDark indoor furniture negatives into the night-IR grayscale domain.
 
 ---
 
-# 4. Detection Head, Training Protocol, and Runtime Optimization
+# 5. Experiments
 
-Three detection heads (`40×24`, `20×12`, `10×6`) predict 5 attributes per anchor (`[tx, ty, tw, th, obj_logit]`, 15 channels/scale, 3,780 total candidates) using portrait-oriented person anchors (`P3: [7×16, 13×32, 22×54]`, `P4: [24×64, 40×96, 64×132]`, `P5: [68×148, 112×172, 190×184]`).
+### 5.1 Implementation Details and COCO 2017 `val2017` Ablations
 
-Training uses 70,484 COCO 2017 images (all 64,115 person images plus 10% randomly sampled non-person hard negatives) and evaluates on all 5,000 `val2017` images via `pycocotools`. On a single GTX 1660 (6 GiB, batch size 128), Stage 1 runs 50 FP32 RepConv epochs (50% Mosaic disabled in the final 8 epochs) and Stage 2 runs 12 QAT epochs after fusion. On the C runtime side, `PNN_TASK_PERSON_DET = 2` adds rectangular `320×192` letterbox decoding and an interior fast-path in `im2col_tile_nhwc()` copying contiguous `kw × Cin_pad` rows for `stride == 1`.
+All models are trained on a single NVIDIA GeForce GTX 1660 (6 GiB, batch size 128, AdamW, cosine schedule, EMA). `v1` trains 50 FP32 + 12 QAT epochs; `v2` trains 20 FP32 + 8 QAT epochs on the 7-dataset mixture; `v2.1` fine-tunes from `v2` for 6 FP32 epochs ($\text{lr}=4\times 10^{-4}$) and 5 QAT epochs ($\text{lr}=8\times 10^{-5}$). All COCO metrics are computed via `pycocotools` over all 5,000 `val2017` images.
 
----
+**Table 3: Quantization ablation and domain-adaptation progression on COCO 2017 `val2017` (5,000 images).**
 
-# 5. Experimental Evaluation
+| Model & Stage | $\mathrm{AP}_{50}$ | $\mathrm{AP}_{50:95}$ | Delta vs. PTQ / FP32 |
+| --- | ---: | ---: | --- |
+| `v1` (COCO-only) FP32 RepConv | $50.52\%$ | $26.18\%$ | — |
+| `v1` Fused Zero-Shot INT8 PTQ | $50.32\%$ | $25.34\%$ | $-0.20\%$ vs. FP32 |
+| `v1` QAT (unmasked $\mathrm{ReLU6}$ STE) | $0.01\%$ | $0.00\%$ | Immediate collapse (Ep 1) |
+| **`v1` Masked-STE QAT (Ep 09)** | **$50.95\%$** | **$25.55\%$** | **$+0.63\%$ vs. PTQ ($+0.43\%$ vs. FP32)** |
+| `v2` (7-Dataset) FP32 $\to$ Masked-STE QAT | $49.95\% \to 49.95\%$ | $24.47\% \to 23.62\%$ | **$0.00\%$ quantization drop** |
+| `v2.1` (+ Night-IR Hard-Neg) FP32 $\to$ Zero-Shot PTQ | $50.05\% \to 49.70\%$ | $24.59\% \to 23.53\%$ | $-0.35\%$ vs. FP32 |
+| **`v2.1` Masked-STE QAT (Ep 05, deployed)** | **$50.05\%$** | **$23.76\%$** | **$0.00\%$ drop ($+0.35\%$ vs. PTQ)** |
 
-### 5.1 COCO 2017 `val2017` Accuracy Progression
+### 5.2 On-Board Hardware Efficiency on Avaota F1
 
-| Stage | `val2017 person AP50` | `val2017 person AP50:95` | Delta vs. PTQ |
-| --- | ---: | ---: | ---: |
-| Stage 1 FP32 RepConv (best Ep 50) | `50.52%` | `26.18%` | `+0.20%` AP50 |
-| Fused Zero-Shot INT8 PTQ | `50.32%` | `25.34%` | Baseline |
-| **Stage 2 Exact-Match QAT (best Ep 09)** | **`50.95%`** | **`25.55%`** | **`+0.63%` AP50 (`+0.43%` over FP32)** |
+Table 4 profiles our P-Extension backend against the pure RV32IMAFDC scalar baseline on Avaota F1 (V821B, musl Buildroot), while Figure 2 compares end-to-end 620-image throughput and memory against Allwinner's closed-source `pdet_320x192` (Release `2.0.0`, Model `4.2.0.0`).
 
-### 5.2 Avaota F1 Benchmark vs. Allwinner `pdet_320x192`
+**Table 4: Operator-level latency breakdown on Avaota F1 (`PExtPersonNet-320x192 v2.1`, `--mode resident`).**
+
+| Operator Class | Scalar RV32IMAFDC (ms) | Andes P-Extension (ms) | Speedup | Parity |
+| --- | ---: | ---: | ---: | --- |
+| Conv $3\times 3$ GEMM (`smaqa`) | $588.08$ | $99.01$ | **$5.94\times$** | Bit-Exact |
+| Conv $1\times 1$ (`smaqa`) | $51.97$ | $11.41$ | **$4.56\times$** | Bit-Exact |
+| Tiled `im2col` (with `stride=1` fast path) | $18.56$ | $18.81$ | $0.99\times$ | Bit-Exact |
+| MaxPool $5\times 5$ (`smax8`) | $0.76$ | $0.19$ | **$3.91\times$** | Bit-Exact |
+| Concat / Upsample / Weight I/O | $0.75$ | $0.82$ | — | Bit-Exact |
+| **Total Inference (0.143 GMACs)** | **$662.80$** | **$132.98$ (1073.3 MMAC/s)** | **$4.98\times$** | **$0 / 20160$ diff bytes** |
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 260" width="920" height="260" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
-  <text x="460" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Avaota F1 (V821B / 320×192): Allwinner pdet vs. QAT PExtPersonNet</text>
-  <rect x="260" y="38" width="14" height="10" rx="2" fill="#94a3b8"/>
-  <text x="280" y="47" font-size="10.2" fill="var(--endspace-text-secondary, #52525b)">Allwinner Factory pdet_320x192</text>
-  <rect x="505" y="38" width="14" height="10" rx="2" fill="#10b981"/>
-  <text x="525" y="47" font-size="10.2" fill="#10b981" font-weight="600">PExtPersonNet-320x192 (QAT + P-Ext)</text>
+  <text x="460" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Fig. 2: Avaota F1 (V821B / 320×192) 620-Image On-Board Efficiency Comparison</text>
+  <rect x="245" y="38" width="14" height="10" rx="2" fill="#94a3b8"/>
+  <text x="265" y="47" font-size="10.2" fill="var(--endspace-text-secondary, #52525b)">Allwinner Factory pdet_320x192 (v4.2.0.0)</text>
+  <rect x="520" y="38" width="14" height="10" rx="2" fill="#ff9500"/>
+  <text x="540" y="47" font-size="10.2" fill="#ea580c" font-weight="600">PExtPersonNet-320x192 v2.1 (QAT + P-Ext)</text>
   <text x="18" y="88" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">INT8 Weights</text>
   <text x="18" y="103" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Lower is better</text>
   <rect x="160" y="72" width="461" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
   <text x="628" y="84" font-size="10" fill="var(--endspace-text-secondary, #52525b)">461.2 KiB</text>
-  <rect x="160" y="92" width="362" height="15" rx="3" fill="#10b981"/>
-  <text x="529" y="104" font-size="10.2" font-weight="700" fill="#10b981">362.4 KiB (-21.4%; 399.3 KiB total .pnn)</text>
-  <text x="18" y="150" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Peak VmHWM</text>
+  <rect x="160" y="92" width="362" height="15" rx="3" fill="#ff9500"/>
+  <text x="529" y="104" font-size="10.2" font-weight="700" fill="#ea580c">362.4 KiB (-21.4%; 399.3 KiB total .pnn)</text>
+  <text x="18" y="150" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Resident VmRSS</text>
   <text x="18" y="165" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Lower is better</text>
   <rect x="160" y="134" width="448" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
   <text x="615" y="146" font-size="10" fill="var(--endspace-text-secondary, #52525b)">2240 KiB (2.19 MiB)</text>
-  <rect x="160" y="154" width="313" height="15" rx="3" fill="#10b981"/>
-  <text x="480" y="166" font-size="10.2" font-weight="700" fill="#10b981">1564 KiB (1.53 MiB, -30.2%)</text>
-  <text x="18" y="212" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Frame Latency</text>
+  <rect x="160" y="154" width="313" height="15" rx="3" fill="#ff9500"/>
+  <text x="480" y="166" font-size="10.2" font-weight="700" fill="#ea580c">1564 KiB (1.53 MiB, -30.2%)</text>
+  <text x="18" y="212" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">620-Img Latency</text>
   <text x="18" y="227" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Lower is better</text>
-  <rect x="160" y="196" width="456" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
-  <text x="623" y="208" font-size="10" fill="var(--endspace-text-secondary, #52525b)">152.00 ms (6.58 FPS)</text>
-  <rect x="160" y="216" width="400" height="15" rx="3" fill="#10b981"/>
-  <text x="567" y="228" font-size="10.2" font-weight="700" fill="#10b981">133.38 ms (7.50 FPS, -12.3% / 4.97× over scalar)</text>
-  <text x="160" y="250" font-size="9" fill="var(--endspace-text-secondary, #52525b)">Measured on Avaota F1 (V821B, Andes A27L2, musl Buildroot); P-Ext vs. scalar diff = 0 / 20160 bytes.</text>
+  <rect x="160" y="196" width="481" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
+  <text x="648" y="208" font-size="10" fill="var(--endspace-text-secondary, #52525b)">160.28 ms (6.24 FPS, p95 160.94 ms)</text>
+  <rect x="160" y="216" width="397" height="15" rx="3" fill="#ff9500"/>
+  <text x="564" y="228" font-size="10.2" font-weight="700" fill="#ea580c">132.36 ms (7.56 FPS, -17.4%, p95 132.61 ms)</text>
+  <text x="160" y="250" font-size="9" fill="var(--endspace-text-secondary, #52525b)">Vendor times aw_run_person_det; ours times pnn_run + yolo_decode_heads (post-decode avg 0.25 ms).</text>
 </svg>
 </div>
 
-| Test Image | Allwinner `pdet_320x192` | `PExtPersonNet-320x192` (QAT, `conf=0.50`) |
-| --- | --- | --- |
-| `0000004.png` (12 front-row players) | `11 / 12` (`0.436–0.817`, 1 missed) | **`12 / 12` detected** (`0.557–0.874`) |
-| `bus.jpg` (3 pedestrians) | `3 / 3` (`0.441–0.477`, right box `y1=197` overshoot) | **`3 / 3`** (`0.715 / 0.619 / 0.593`, tight `y1=415..890`) |
-| `zidane.jpg` (2 close-up persons) | `2 / 2` (`0.643 / 0.639`) | **`2 / 2`** (`0.706 / 0.531`) |
-| `dog.jpg` / GC2083 `post_uvc_hw.jpg` | `0` FP / `0` FP | **`0` FP / `0` FP** |
+### 5.3 Quantitative Benchmarks Across 898 On-Board Surveillance Frames
 
-On-board visualizations rendered directly on Avaota F1 (`0000004.png` 12/12 detections and `bus.jpg` 3/3 detections):
+All detections below were produced directly on **Avaota F1 silicon** ($\tau_{\text{conf}} = 0.45$, $\text{IoU} \ge 0.40$).
 
-![Avaota F1 on-board PExtPersonNet-320x192 detections on 0000004.png](/images/post/2027-01-01-avaota-f1-v821-pext-person-qat/det_pext_0000004.png)
+**Table 5: 620-image stratified surveillance benchmark (100% on-board Avaota F1, $\tau_{\text{conf}} = 0.45$).**
 
-![Avaota F1 on-board PExtPersonNet-320x192 detections on bus.jpg](/images/post/2027-01-01-avaota-f1-v821-pext-person-qat/det_pext_bus.png)
+| Benchmark Subset (Images) | Allwinner `pdet` | `v1` (COCO-only) | `v2` (7-Dataset) | **`v2.1` (Final)** |
+| --- | --- | --- | --- | --- |
+| **Unseen Night RGB** (LLVIP `test`, 100) | BoxRec $19.9\%$ / ImgRec $35.0\%$ (Prec $96.4\%$) | $45.6\%$ / $68.0\%$ ($91.9\%$) | $66.9\%$ / $87.0\%$ ($95.8\%$) | **$68.0\%$ / $88.0\%$ ($94.4\%$), $3.4\times$ Factory** |
+| **Unseen Night IR** (LLVIP IR, 100) | BoxRec $13.2\%$ / ImgRec $24.0\%$ (Prec $100.0\%$) | $27.6\%$ / $47.0\%$ ($96.2\%$) | $49.6\%$ / $72.0\%$ ($95.7\%$) | **$51.1\%$ / $74.0\%$ ($95.2\%$), $3.9\times$ Factory** |
+| **11-Camera Real IPC Positives** (173) | BoxRec $19.4\%$ / ImgRec $42.2\%$ (Prec $100.0\%$) | $39.3\%$ / $78.0\%$ ($95.1\%$) | $55.4\%$ / $86.7\%$ ($98.2\%$) | **$55.2\%$ / $86.7\%$ ($97.3\%$), $2.8\times$ Factory** |
+| **Empty IPC False-Positive Set** (247, $\downarrow$) | $6/247$ ($2.4\%$; draped-coat chair $40.0\%$) | $28/247$ ($11.3\%$) | $0/247$ ($0.0\%$) | **$0/247$ ($0.0\%$)** |
+
+**Table 6: 278-frame field surveillance video suite (100% on-board, $\tau_{\text{conf}} = 0.45$; `v2.1` $132.56\ \text{ms}$ vs. Factory $160.49\ \text{ms}$).**
+
+| Field Surveillance Scene (Frames) | Allwinner `pdet` | `v1` | `v2` | **`v2.1`** | `v2.1` Strictly Unseen Split |
+| --- | --- | --- | --- | --- | --- |
+| Empty 1: Living-room sofa & plush toys (45, $\downarrow$) | $0/45$ ($0.0\%$) | $15/45$ ($33.3\%$) | $0/45$ ($0.0\%$) | **$0/45$ ($0.0\%$)** | Last $35\%$: $0/16$ ($0.0\%$) |
+| Empty 2: Dining chair w/ red coat & mirror (45, $\downarrow$) | $0/45$ ($4.4\%$ $@0.40$) | $0/45$ ($0.0\%$) | $0/45$ ($0.0\%$) | **$0/45$ ($0.0\%$)** | Last $35\%$: $0/16$ ($0.0\%$) |
+| Empty 3: Night-IR office stacked boxes (56, $\downarrow$) | $29/56$ ($51.8\%$) | $0/56$ ($0.0\%$) | $0/56$ ($0.0\%$) | **$0/56$ ($0.0\%$)** | Last $35\%$: $0/20$ ($0.0\%$) |
+| Empty 4: Night-IR cluttered office desks (45, $\downarrow$) | $6/45$ ($13.3\%$) | $3/45$ ($6.7\%$) | $38/45$ ($84.4\%$) | **$0/45$ ($0.0\%$)** | Last $35\%$: $0/16$ ($0.0\%$) |
+| Positive 1: Outdoor distant pedestrian (44, $\uparrow$) | $0/44$ ($0.0\%$) | $1/44$ ($2.3\%$) | $9/44$ ($20.5\%$) | **$14/44$ ($31.8\%$)** | $100\%$ unseen ($0$ bg FP) |
+| Positive 2: Steep-overhead indoor person (43, $\uparrow$) | $17/43$ ($39.5\%$) | $29/43$ ($67.4\%$) | $37/43$ ($86.0\%$) | **$34/43$ ($79.1\%$)** | $100\%$ unseen ($88.4\%$ $@0.40$) |
+
+Across all **438 empty real-world IPC frames** ($247 + 191$) at $\tau_{\text{conf}} = 0.45$, Allwinner `pdet` fires $41/438$ ($9.4\%$) false positives and `v1` fires $46/438$ ($10.5\%$), whereas **`v2.1` achieves $0/438$ ($0.0\%$)** ($1/438 = 0.23\%$ even at $\tau_{\text{conf}} = 0.40$). On an additional 40-image public COCO 2017 `val2017` on-board subset (28 multi-person + 12 indoor/pet negatives), `v2.1` achieves $51.7\%$ box recall in $132.44\ \text{ms}$ compared to $41.4\%$ in $161.98\ \text{ms}$ for Allwinner `pdet`.
+
+### 5.4 Qualitative Comparison on Public Benchmarks
+
+To ensure reproducibility without exposing private footage, Figures 3 and 4 present 100% on-board Avaota F1 detections exclusively on public academic benchmarks (**LLVIP `visible/test`** and **COCO 2017 `val2017`**), color-coded as **Cyan = GT**, **Crimson Red = Allwinner Factory `pdet`**, and **Bright Orange = `PExtPersonNet v2.1`** ($\tau_{\text{conf}} = 0.45$).
+
+![Fig. 3: Avaota F1 on-board comparison on the public LLVIP visible/test nighttime RGB and IR benchmark](/images/post/2027-01-01-avaota-f1-v821-pext-person-qat/board_llvip_night_compare.png)
+
+In Figure 3 (unseen nighttime RGB and IR surveillance from LLVIP), Allwinner `pdet` produces zero detections (`AW=0`) on 10 of 12 panels, whereas `PExtPersonNet v2.1` accurately localizes pedestrians and riders under harsh streetlight glare and monochrome IR contrast.
+
+![Fig. 4: Avaota F1 on-board comparison on public COCO 2017 val2017 multi-person and empty indoor scenes](/images/post/2027-01-01-avaota-f1-v821-pext-person-qat/board_coco_val2017_compare.png)
+
+In Figure 4 (public COCO 2017 `val2017`), `v2.1` recovers occluded multi-person groups (`000000142971`: $4/4$ vs. $1/4$; `000000534605`: $3/3$ vs. $1/3$) and low-light performers (`000000258388`). On the unseen empty bedroom panel `000000000632`, Allwinner `pdet` falsely detects a dark hanging coat on the door (`AW 0.45`), whereas `v2.1` suppresses it cleanly (`V2.1=0`).
 
 ---
 
-# 6. Conclusion
+# 6. Limitations and Discussion
 
-Aligning network topology with the Andes A27L2 `smaqa` datapath—eliminating depthwise layers, enforcing 16-channel alignment, folding RepConv branches, and applying masked-STE QAT over globally bounded `ReLU6` activations—enables a `362.4 KiB` INT8 person detector to reach `50.95%` COCO `val2017` `AP50` and execute at `133.38 ms` (`7.50 FPS`) within `1.53 MiB` peak RSS on Avaota F1, surpassing the vendor closed-source baseline across every metric.
+1. **Resolution Floor**: With a $320\times 192$ input and finest stride $s_3 = 8$ ($40\times 24$ grid), distant pedestrians shorter than $14\ \text{px}$ or heavily occluded seated subjects showing only the top of the head remain difficult. Scaling the input to $384\times 224$ ($\sim 210\ \text{ms}$) provides a direct accuracy-latency trade-off where lower frame rates are acceptable.
+2. **Single-Frame Evaluation**: All metrics above reflect frame-independent detection. Production IPC pipelines typically layer lightweight multi-frame temporal confirmation (e.g., $2/3$ consecutive hits) to further suppress transient jitter.
+3. **Cross-Domain Night-IR Generalization**: Moving from `v2` to `v2.1` demonstrates that targeted night-IR indoor negative mining plus $40\%$ synthetic IR negative augmentation eliminates cluttered-desk false positives without sacrificing recall; extreme fisheye lenses or strong backlight still warrant domain-specific negative coverage.
+
+---
+
+# 7. Conclusion
+
+Co-designing network topology around the Andes A27L2 `smaqa` datapath—eliminating depthwise layers, enforcing 16-channel alignment, algebraically folding `RepConv` blocks, and training with hardware-aligned Masked-STE QAT over globally bounded $\mathrm{ReLU6}$ activations—paired with multi-dataset surveillance adaptation yields a $362.4\ \text{KiB}$ INT8 detector that sustains $50.05\%$ COCO `val2017` $\mathrm{AP}_{50}$ with zero quantization drop, executes in $132.36\ \text{ms}$ ($7.56\ \text{FPS}$) within $1.53\ \text{MiB}$ RSS on Avaota F1, and outperforms Allwinner's closed-source baseline across all 898 on-board surveillance frames and public COCO/LLVIP benchmarks.
+
+---
+
+# References
+
+- [1] X. Ding, X. Zhang, N. Ma, J. Han, G. Ding, and J. Sun. *RepVGG: Making VGG-style ConvNets Great Again*. In Proc. IEEE/CVF CVPR, 2021.
+- [2] G. Jocher et al. *YOLOv5*. Ultralytics, 2020.
+- [3] C. Li et al. *YOLOv6: A Single-Stage Object Detection Framework for Industrial Applications*. arXiv:2209.02976, 2022.
+- [4] M. Sandler, A. Howard, M. Zhu, A. Zhmoginov, and L.-C. Chen. *MobileNetV2: Inverted Residuals and Linear Bottlenecks*. In Proc. IEEE/CVF CVPR, 2018.
+- [5] B. Jacob et al. *Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference*. In Proc. IEEE/CVF CVPR, 2018.
+- [6] S. Shao et al. *CrowdHuman: A Benchmark for Detecting Human in a Crowd*. arXiv:1805.00123, 2018.
+- [7] S. Zhang, Y. Xie, J. Wan, H. Xia, S. Z. Li, and G. Guo. *WiderPerson: A Diverse Dataset for Dense Pedestrian Detection in the Wild*. IEEE Trans. Multimedia (TMM), 2020.
+- [8] X. Jia, C. Zhu, M. Li, W. Tang, and W. Zhou. *LLVIP: A Visible-Infrared Paired Dataset for Low-Light Vision*. In Proc. IEEE/CVF ICCV Workshops, 2021.
+- [9] Y. P. Loh and C. S. Chan. *Getting to Know Low-Light Images with the Exclusively Dark Dataset*. Computer Vision and Image Understanding (CVIU), 2019.
+- [10] P. Zhu et al. *Detection and Tracking Meet Drones Challenge*. IEEE Trans. Pattern Analysis and Machine Intelligence (TPAMI), 2021.

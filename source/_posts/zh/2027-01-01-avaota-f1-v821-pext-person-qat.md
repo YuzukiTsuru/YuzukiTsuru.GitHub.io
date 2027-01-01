@@ -1,27 +1,49 @@
 ---
 title: 面向全志 V821 的轻量 QAT 人形检测网络架构与实现
 date: 2027-01-01 17:30:00
+mathjax: true
 tags: [Allwinner, V821, RISC-V, Andes, P-Extension, QAT, RepVGG, Person-Detection, Avaota-F1]
 ---
 
-在无独立 NPU 的低功耗边缘 SoC 上部署目标检测模型，网络拓扑必须与处理器的指令吞吐特征和内存层次协同设计。本文针对全志 V821B（单核 Andes A27L2，支持 RISC-V P 扩展 `p0p5`，64 MiB DDR2）设计并实现了一款硬件感知单类人形检测网络 `PExtPersonNet-320x192`，通过结构重参数化（RepConv）、全局有界激活（ReLU6）以及与板端 C 运行时逐算子对齐的量化感知训练（QAT），在完整 COCO 2017 `val2017`（5,000 张图像）上取得 `50.95%` 的 INT8 `person AP50`。在 Avaota F1 实机评测中，该模型以 `362.4 KiB` INT8 权重（`.pnn` 总计 `399.3 KiB`）、`1564 KiB` 峰值内存与 `133.38 ms`（`7.50 FPS`）延迟，在体积、内存、速度与实景检出率四个维度全面优于全志原厂闭源人形检测库 `pdet_320x192`（`461.2 KiB`、`2240 KiB`、`152.00 ms`）。
+### 摘要
+
+在缺乏独立神经网络加速器（NPU）、仅依赖单核 RISC-V Packed-SIMD 扩展的低功耗边缘处理器上部署实时目标检测器，需要将网络拓扑、数值量化策略与底层微核访存特征联合设计。针对全志 V821B（单核 Andes A27L2，支持 RISC-V P 扩展 `p0p5`，64 MiB DDR2），本文提出面向 Packed-SIMD 指令吞吐优化的单类人形检测网络 `PExtPersonNet-320x192`。该网络舍弃算术强度偏低的深度可分离卷积，采用全网通道 16 对齐的标准卷积骨干，结合训练期三分支结构重参数化（RepConv）、全局有界激活（$\mathrm{ReLU6}$）以及与板端 C 推理引擎逐算子对齐的掩码直通估计量化感知训练（Masked-STE QAT），实现零重定量化多尺度拼接与零拷贝权重折叠。在完整 COCO 2017 `val2017`（5,000 张图像）上，纯 COCO 基线 `v1` 取得 $50.95\%$ INT8 $\mathrm{AP}_{50}$；经 7 个多源监控数据集与夜间红外困难负样本域适配的 `v2.1` 取得 $50.05\%$ INT8 $\mathrm{AP}_{50}$（相对 FP32 零量化掉点）。在 Avaota F1 实机 898 帧全量同口径评测中，`PExtPersonNet-320x192 v2.1` 以 $362.4\ \text{KiB}$ INT8 权重（完整 `.pnn` $399.3\ \text{KiB}$）、$1564\ \text{KiB}$ 驻留内存与 $132.36\ \text{ms}$（$7.56\ \text{FPS}$）平均延迟运行，在权重体积（$-21.4\%$）、内存占用（$-30.2\%$）、帧延迟（$-17.4\%$）、未见过夜间监控目标召回率（原厂的 $3.4\times\text{–}3.9\times$）及 438 帧真实空景误报率（$0.0\%$ 对比原厂 $9.4\%$）上均优于全志原厂闭源库 `pdet_320x192`（Release `2.0.0` / Model `4.2.0.0`）。
 
 ---
 
-# 1. 硬件约束分析与网络设计准则
+# 1. 引言
 
-前期针对 YOLOv5m、ResNet-18 与 MobileNetV2 在 Avaota F1 上的实机剖析（详见《全志 V821 RISC-V P 扩展 ONNX 算子实现与评测》）揭示了 Andes A27L2 P 扩展的算力分布规律：
+面向 IPC（网络摄像机）与电池低功耗视觉终端的边缘 SoC（如全志 V821B）往往受限于芯片面积与功耗预算，未集成独立 NPU，而是依托单核 32 位 RISC-V 处理器附带的 Packed-SIMD 扩展（Andes P-Extension `p0p5`）执行整型推理，并与图像信号处理器（ISP）、视频编码器（VE）共享仅 $64\ \text{MiB}$ 的片外 DDR2。在此类平台上直接部署通用轻量检测器（如 MobileNet-SSD、YOLOv5n）存在两类典型失配：
 
-1. **标准卷积优先于深度可分离卷积**：在 `2×2` 分块、4 路展开的 `smaqa`（4 路 `int8 × int8 → int32` 乘累加）微核上，标准 `3×3` / `1×1` 卷积可持续维持 `1.24–1.27 GMAC/s`（相对纯 RV32IMAFDC 标量加速 `5.6×–6.0×`）。与之相比，Depthwise `3×3` 卷积算术强度偏低，即便基于 `kmabb`/`kmatt` 向量化也仅实现 `2.87×` 加速，导致 MobileNetV2 整网有效吞吐降至 `676.5 MMAC/s`。因此，`PExtPersonNet` 全网不使用任何 Depthwise 卷积，全部采用通道精简的标准卷积。
-2. **全网通道 16 对齐**：`smaqa` 内循环沿归约维 `K = kh × kw × Cin` 以 16 字节步进。将所有隐藏层通道数约束为 16 的整数倍（`16 / 32 / 48 / 64`），可彻底消除 GEMM 内循环的标量尾段。
-3. **全局 `ReLU6 [0, 6]` 实现零拷贝拼接与低损量化**：SPPF 与 FPN/PANet 引入多处多分支 `Concat`。当全网隐藏层统一使用 `ReLU6` 时，所有隐藏激活共享精确一致的量化参数（`scale = 6/255`，`zp = -128`），使 `Concat` 退化为无重定量化开销的 `memcpy`，并避免常规 PTQ 校准中的离群激活压缩动态范围。
-4. **64 MiB DDR2 共存预算**：在保留 20 MiB ION `size_pool` 供 VIN 与 CedarC VE 使用的前提下，系统可用内存约 15 MiB。模型将权重与静态激活池控制在 1 MiB 以内，支持 `--mode resident` 全权重常驻，消除存储 I/O 延迟。
+1. **算子吞吐与微架构失配**：深度可分离卷积（Depthwise Separable Convolution）虽降低了理论 MAC 计数，但其极低的算术强度在无多级大缓存的单核 MCU/SoC 上受限于访存带宽，实际推理延迟反而高于通道紧凑的标准 $3\times 3$ 卷积。
+2. **多尺度融合与部署量化失配**：FPN/PANet 颈部频繁出现跨尺度特征拼接（Concat）与无界激活（如 $\mathrm{SiLU}$），在 8 位后训练量化（PTQ）下易受离群激活压缩有效动态范围，并在拼接节点引入额外的重定量化计算开销。
+
+针对上述问题，本文围绕 V821B 的 `smaqa`（4 路 `int8 × int8 → int32` 饱和乘累加）指令管线，设计并端到端实测了 `PExtPersonNet-320x192`，主要工作如下：
+
+- **硬件感知网络协同设计**：依据 Avaota F1 实测算子吞吐剖析，全网消除深度可分离卷积与残差跳连，强制所有隐藏通道满足 $C \equiv 0 \pmod{16}$，并将全局隐藏激活统一约束为 $\mathrm{ReLU6}\ [0,6]$，在仅 $362.4\ \text{KiB}$ 权重与 $480.0\ \text{KiB}$ 静态激活池下兼顾检测精度与指令并行度。
+- **结构重参数化与硬件对齐 QAT**：提出基于区间梯度掩码的 $\mathrm{ReLU6}$ 伪量化方案，将训练期三分支 `RepConv` 折叠后的单卷积权重、零点偏置吸收及 1024 项查表尾段与板端 C 运行时逐位对齐，实现 INT8 QAT 相对 FP32 零掉点，且 P-Extension 与纯标量后端输出字节差异为 $0 / 20160$。
+- **多源监控域适配与板端全量验证**：融合 COCO、CrowdHuman、WiderPerson、LLVIP、ExDark、VisDrone 与真实 IPC 难负样本构建 162,729 样本/轮的多域训练集，引入合成 850 nm 近红外退化模型，并在 Avaota F1 芯片上完成 898 帧真实监控与 40 帧 COCO `val2017` 全量同口径实测。
 
 ---
 
-# 2. `PExtPersonNet-320x192` 宏观架构与逐层规格
+# 2. 硬件感知网络协同设计
 
-`PExtPersonNet-320x192` 采用 **RepVGG 风格单路骨干 + SPPF + FPN/PANet 双向颈部 + 三尺度竖向先验检测头** 拓扑。训练期骨干与颈部包含 13 个三分支 `RepConv` 模块，部署前经线性代数折叠合并为单一 `3×3` 卷积，最终运行时仅含 27 层标准卷积、3 层 `5×5` MaxPool、2 层 2× 最近邻上采样与 5 层零拷贝 `Concat`（合计 37 个算子、38 个张量）。
+### 2.1 Andes A27L2 P-Extension 算术强度约束
+
+设特征图空间像素数为 $P = H_{\text{out}} W_{\text{out}}$，标准二维卷积与深度卷积的输入归约维度分别为 $K_{\text{std}} = k_h k_w C_{\text{in}}$ 与 $K_{\text{dw}} = k_h k_w$。在 $2\times 2$ 像素×输出通道分块、4 路循环展开的 `smaqa` 微核中，每条 `smaqa` 指令在单周期内完成 4 次 8 位有符号乘累加。忽略边界缓存失效，标准卷积与深度卷积的算术强度（每字节访存执行的 MAC 数）满足：
+
+$$I_{\text{std}} = \frac{P \cdot C_{\text{out}} \cdot k_h k_w C_{\text{in}}}{P \cdot k_h k_w C_{\text{in}} + C_{\text{out}} \cdot k_h k_w C_{\text{in}} + P \cdot C_{\text{out}}} \approx \mathcal{O}\!\left(\min(P, C_{\text{out}})\right), \qquad I_{\text{dw}} = \frac{k_h k_w}{2 + \frac{k_h k_w}{P}} \le \frac{9}{2}$$
+
+前期在 Avaota F1 上的算子实测证实：当 $K_{\text{std}} \equiv 0 \pmod{16}$ 时，标准 $3\times 3$ / $1\times 1$ 卷积可持续达到 $1.24\text{–}1.27\ \text{GMAC/s}$（较纯 RV32IMAFDC 标量加速 $5.6\times\text{–}6.0\times$）；而 Depthwise $3\times 3$ 卷积即便基于 `kmabb`/`kmatt` 向量化也仅获 $2.87\times$ 加速，拖累 MobileNetV2 整网有效吞吐至 $676.5\ \text{MMAC/s}$。据此确立四条拓扑设计准则：
+
+1. **全标准卷积骨干**：全网不使用 Depthwise 卷积，采用通道精简的标准 $3\times 3$ 与 $1\times 1$ 卷积。
+2. **通道 16 对齐**：所有隐藏层通道取 $C \in \{16, 32, 48, 64\}$，确保归约维 $K = k_h k_w C_{\text{in}}$ 恒为 16 的整数倍，消除 GEMM 内循环标量尾段。
+3. **无残差直筒推理图**：采用训练期多分支、推理期单卷积折叠的 RepVGG 范式 [1]，消除运行时残差激活缓存，将激活池压至 $480.0\ \text{KiB}$。
+4. **全局有界 $\mathrm{ReLU6}$**：全部 24 层隐藏卷积共享固定量化网格 $(s_a, z_a) = (\frac{6}{255}, -128)$，支持零重定量化拼接与低损 8 位量化。
+
+### 2.2 宏观拓扑与逐层计算量分布
+
+`PExtPersonNet-320x192` 结合 RepVGG/YOLOv6 风格单路骨干 [1, 3]、YOLOv5 风格 SPPF + FPN/PANet 双向颈部 [2] 与 MobileNetV2 有界激活 [4]。融合部署图包含 27 层卷积（含 13 层折叠 `RepConv`）、3 层 $5\times 5$ MaxPool、2 层 $2\times$ 最近邻上采样与 5 层零拷贝 `Concat`，共计 37 个算子、38 个张量。
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 940 330" width="940" height="330" style="width: 100%; max-width: 940px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -39,7 +61,7 @@ tags: [Allwinner, V821, RISC-V, Andes, P-Extension, QAT, RepVGG, Person-Detectio
       <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#8b5cf6"/>
     </marker>
   </defs>
-  <text x="470" y="22" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">PExtPersonNet-320×192 融合后推理拓扑（362.4 KiB 权重 · 142.73 MMACs · 480 KiB Arena）</text>
+  <text x="470" y="22" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">图 1：PExtPersonNet-320×192 融合后推理拓扑（362.4 KiB 权重 · 142.73 MMACs · 480 KiB Arena）</text>
   <rect x="14" y="42" width="106" height="62" rx="7" fill="var(--endspace-bg-primary, #ffffff)" stroke="#64748b" stroke-width="1.3"/>
   <text x="67" y="65" text-anchor="middle" font-size="10.5" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Input</text>
   <text x="67" y="81" text-anchor="middle" font-size="9" fill="var(--endspace-text-secondary, #52525b)">320×192×3</text>
@@ -105,31 +127,67 @@ tags: [Allwinner, V821, RISC-V, Andes, P-Extension, QAT, RepVGG, Person-Detectio
   <text x="863" y="209" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">5 维：[tx,ty,tw,th,obj]</text>
   <text x="863" y="227" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">反量化 + Sigmoid</text>
   <text x="863" y="245" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">NMS (IoU 0.45)</text>
-  <text x="863" y="271" text-anchor="middle" font-size="9.2" font-weight="700" fill="#3b82f6">0.24 ms 解码</text>
-  <text x="470" y="318" text-anchor="middle" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">注：全部 24 层隐藏卷积均以 ReLU6 [0, 6] 激活（共享 scale=6/255, zp=-128），隐藏通道均为 16 的整数倍（16/32/48/64）</text>
+  <text x="863" y="271" text-anchor="middle" font-size="9.2" font-weight="700" fill="#3b82f6">0.25 ms 解码</text>
+  <text x="470" y="318" text-anchor="middle" font-size="9.2" fill="var(--endspace-text-secondary, #52525b)">全部 24 层隐藏卷积采用 ReLU6 [0, 6]（共享 scale=6/255, zp=-128），隐藏通道均为 16 的整数倍（16/32/48/64）</text>
 </svg>
 </div>
 
-全网 27 层卷积的通道与算力统计如下（按运行时实际 4 通道对齐 `Cin_pad` 计算）：
+**表 1：`PExtPersonNet-320x192` 逐阶段参数量与计算量统计（按运行时 4 通道对齐 `Cin_pad` 计）**
 
-| 模块阶段 | 构成层 | 输出尺寸 (`W×H×C`) | 融合后参数量 | 计算量 (MMACs) | 算力占比 |
+| 模块阶段 | 构成层 | 输出尺寸 ($W\times H\times C$) | 融合后参数量 | 计算量 (MMACs) | 算力占比 |
 | --- | --- | --- | ---: | ---: | ---: |
-| Stem + Stage 1 | `stem`, `s1_a`(Rep), `s1_b`(1×1) | `80×48×32` | 6,144 | 30.47 | 21.3% |
-| Stage 2 (P3) | `s2_a`(Rep s2), `s2_b`(Rep), `s2_c`(Rep) | `40×24×48` | 55,440 | 53.09 | 37.2% |
-| Stage 3 (P4) | `s3_a`(Rep s2), `s3_b`(Rep), `s3_c`(Rep) | `20×12×64` | 101,568 | 24.34 | 17.1% |
-| Stage 4 + SPPF (P5) | `s4_a`(Rep s2), `s4_b`(Rep), `sppf` | `10×6×64` | 84,192 | 5.03 | 3.5% |
-| FPN Top-Down | `p5_lat`, `p4_td_1/2`, `p3_td_1/2` | `40×24×32` | 41,680 | 18.25 | 12.8% |
-| PANet Bottom-Up | `p3_down`, `p4_bu_1/2`, `p4_down`, `p5_bu_1/2` | `10×6×48` | 80,144 | 10.87 | 7.6% |
-| 3-Scale Heads | `head_p3`, `head_p4`, `head_p5` (`1×1→15`) | `40×24 / 20×12 / 10×6` | 1,965 | 0.67 | 0.5% |
-| **总计** | **27 层卷积（含 13 层融合 RepConv）** | — | **371,133 (`362.4 KiB`)** | **142.73** | **100.0%** |
+| Stem + Stage 1 | `stem`, `s1_a`(Rep), `s1_b`(1×1) | $80\times 48\times 32$ | 6,144 | 30.47 | $21.3\%$ |
+| Stage 2 (P3) | `s2_a`(Rep s2), `s2_b`(Rep), `s2_c`(Rep) | $40\times 24\times 48$ | 55,440 | 53.09 | $37.2\%$ |
+| Stage 3 (P4) | `s3_a`(Rep s2), `s3_b`(Rep), `s3_c`(Rep) | $20\times 12\times 64$ | 101,568 | 24.34 | $17.1\%$ |
+| Stage 4 + SPPF (P5) | `s4_a`(Rep s2), `s4_b`(Rep), `sppf` | $10\times 6\times 64$ | 84,192 | 5.03 | $3.5\%$ |
+| FPN Top-Down | `p5_lat`, `p4_td_1/2`, `p3_td_1/2` | $40\times 24\times 32$ | 41,680 | 18.25 | $12.8\%$ |
+| PANet Bottom-Up | `p3_down`, `p4_bu_1/2`, `p4_down`, `p5_bu_1/2` | $10\times 6\times 48$ | 80,144 | 10.87 | $7.6\%$ |
+| 3-Scale Heads | `head_p3`, `head_p4`, `head_p5` ($1\times 1\to 15$) | $40\times 24 / 20\times 12 / 10\times 6$ | 1,965 | 0.67 | $0.5\%$ |
+| **总计** | **27 层卷积（含 13 层融合 RepConv）** | — | **371,133 ($362.4\ \text{KiB}$)** | **142.73** | **$100.0\%$** |
 
 ---
 
-# 3. 结构重参数化与精确对齐硬件的 QAT 机制
+# 3. 结构重参数化与硬件对齐量化感知训练
 
-### 3.1 RepConv 三分支训练与等价单卷积折叠
+### 3.1 `RepConv` 代数折叠
 
-为在仅 362 KiB 参数规模下保持多尺度特征表达能力，Stage 1–4 骨干与 FPN/PANet 颈部中的 13 层核心 `3×3` 卷积在 FP32 训练期采用三分支 `RepConv`（`3×3 Conv+BN` + `1×1 Conv+BN` + 恒等 `BN`）。Stage 1 完成后，`fuse_for_qat()` 将各分支的 BatchNorm 参数折叠至对应卷积核，零填充 `1×1` 核与单位脉冲核至 `3×3` 空间尺寸并线性求和，得到单个带偏置的纯 `3×3 Conv`。数值检验显示，融合前后三尺度输出的最大绝对误差仅 **`1.62 × 10⁻⁵`**。推理期既享有残差多分支的训练收益，又完全省去了残差分支内存驻留与 `ew_add` 算子开销，使全网静态激活池控制在 `480.0 KiB`。
+在 Stage 1 浮点训练期，骨干与颈部中的 13 层核心 $3\times 3$ 卷积参数化为三分支结构：
+
+$$\mathbf{y} = \mathrm{ReLU6}\!\Big(\mathrm{BN}_3(\mathbf{W}_3 * \mathbf{x}) + \mathrm{BN}_1(\mathbf{W}_1 * \mathbf{x}) + \mathrm{BN}_{\text{id}}(\mathbf{x})\Big)$$
+
+其中当 $C_{\text{in}} \neq C_{\text{out}}$ 或步幅 $s > 1$ 时省略恒等分支。进入 QAT 前，先对每个分支将批归一化参数 $(\mu_c, \sigma_c^2, \gamma_c, \beta_c)$ 吸收至卷积核：
+
+$$\mathbf{W}'_c = \frac{\gamma_c}{\sqrt{\sigma_c^2 + \varepsilon}}\,\mathbf{W}_c, \qquad b'_c = \beta_c - \frac{\gamma_c \mu_c}{\sqrt{\sigma_c^2 + \varepsilon}}$$
+
+再将 $1\times 1$ 卷积核与恒等单位脉冲核零填充至 $3\times 3$ 空间尺寸并线性相加，得到单一推理卷积核：
+
+$$\mathbf{W}_{\text{eq}} = \mathbf{W}'_3 + \mathrm{pad}_{3\times 3}(\mathbf{W}'_1) + \mathbf{W}'_{\text{id}}, \qquad \mathbf{b}_{\text{eq}} = \mathbf{b}'_3 + \mathbf{b}'_1 + \mathbf{b}'_{\text{id}}$$
+
+随机输入数值校验显示，折叠前后三尺度检测输出的最大绝对误差不超过 $1.57\times 10^{-5}$。
+
+### 3.2 掩码直通估计（Masked-STE）与精确硬件对齐 QAT
+
+为使 PyTorch 训练期伪量化算子与板端 `.pnn` 推理代码（`ops_pext.c`）逐项等价 [5]，设计三类伪量化约束：
+
+**1）逐输出通道对称权重量化**：对第 $c$ 个输出通道的融合权重 $\mathbf{W}_c$，计算对称缩放因子与伪量化权重：
+
+$$s_w^{(c)} = \frac{\max\!\left(\|\mathbf{W}_c\|_\infty,\ 10^{-6}\right)}{127}, \qquad q_w(c) = \mathrm{clip}\!\left(\left\lfloor \frac{\mathbf{W}_c}{s_w^{(c)}} \right\rceil,\ -127,\ 127\right), \qquad \hat{\mathbf{W}}_c = s_w^{(c)} \cdot q_w(c)$$
+
+**2）全局有界 $\mathrm{ReLU6}$ 掩码直通估计**：所有 24 层隐藏激活固定量化网格 $s_a = \frac{6}{255}, z_a = -128$，前向量化与反向梯度定义为：
+
+$$\hat{x} = s_a \cdot \left\lfloor \frac{\mathrm{clip}(x, 0, 6)}{s_a} \right\rceil, \qquad \frac{\partial \mathcal{L}}{\partial x} = \frac{\partial \mathcal{L}}{\partial \hat{x}} \cdot \mathbb{I}(0 \le x \le 6)$$
+
+消融实验表明，若反向传播遗漏区间指示函数 $\mathbb{I}(0 \le x \le 6)$，全部 24 层 $\mathrm{ReLU6}$ 梯度将退化为线性恒等映射，在 BN 已折叠的无归一化图中导致 QAT 首轮即由 $50.32\%$ 崩塌至 $0.01\%$。补齐区间掩码并配合线性 warmup、梯度裁剪（$\|\nabla\|_2 \le 2.0$）与 QAT EMA（$\tau = 0.995$）后，微调稳定收敛并反超 PTQ 与 FP32 基线。
+
+**3）零点偏置吸收与零拷贝多尺度拼接**：将输入张量表示为 $x = s_x (q_x - z_x)$，任意像素 $p$ 在通道 $c$ 上的实数卷积输出可改写为纯整数 `smaqa` 内积加离线预计算偏置：
+
+$$y_{p,c} = s_x s_w^{(c)} \left(\sum_{k=0}^{K-1} q_x(p, k)\, q_w(c, k)\right) + \tilde{b}_c, \qquad \tilde{b}_c = b_c - s_x z_x s_w^{(c)} \sum_{k=0}^{K-1} q_w(c, k)$$
+
+输出端通过 1024 项定点查表（`fcvt.w.s rne` + `uclip32`）一步完成 $\mathrm{ReLU6}$ 与重定量化。由于所有待拼接特征张量 $A, B$ 严格满足 $s_A = s_B = \frac{6}{255}$ 与 $z_A = z_B = -128$，SPPF 与 FPN/PANet 中全部 5 处 `Concat` 满足：
+
+$$q_{\text{cat}} = \big[\, q_A \;\big\|\; q_B \,\big]$$
+
+无需任何乘加缩放即可直接按行 `memcpy`。三个无界检测头张量采用非对称逐张量观测量化，并固定安全边界 $[\min(x_{\min}, -8.0),\ \max(x_{\max}, 8.0)]$ 以防止背景锚点极端负 logit 饱和。
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 250" width="920" height="250" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
@@ -157,21 +215,21 @@ tags: [Allwinner, V821, RISC-V, Andes, P-Extension, QAT, RepVGG, Person-Detectio
   <text x="212" y="100" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #52525b)">BN</text>
   <rect x="28" y="140" width="218" height="36" rx="5" fill="rgba(59,130,246,0.10)" stroke="#3b82f6"/>
   <text x="137" y="162" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #18181b)">分支求和 → ReLU6 [0, 6]</text>
-  <text x="137" y="196" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">50 Epochs · COCO 70,484 图</text>
-  <text x="137" y="213" text-anchor="middle" font-size="9.2" font-weight="700" fill="#3b82f6">FP32 AP50 = 50.52%</text>
+  <text x="137" y="196" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">7 数据集 162,729 样本/轮</text>
+  <text x="137" y="213" text-anchor="middle" font-size="9.2" font-weight="700" fill="#3b82f6">v2.1 FP32 AP50 = 50.05%</text>
   <line x1="260" y1="125" x2="300" y2="125" stroke="#f59e0b" stroke-width="1.7" marker-end="url(#arr-qat-zh-o)"/>
   <text x="280" y="114" text-anchor="middle" font-size="8.5" font-weight="700" fill="#d97706">代数折叠</text>
   <rect x="304" y="18" width="286" height="214" rx="9" fill="var(--endspace-bg-secondary, #f4f4f5)" stroke="#f59e0b" stroke-width="1.4"/>
-  <text x="447" y="40" text-anchor="middle" font-size="11.5" font-weight="700" fill="#d97706">Stage 2：精确对齐 QAT 微调</text>
+  <text x="447" y="40" text-anchor="middle" font-size="11.5" font-weight="700" fill="#d97706">Stage 2：Masked-STE QAT</text>
   <rect x="320" y="54" width="254" height="44" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#f59e0b"/>
-  <text x="447" y="73" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #18181b)">单 3×3 Conv（W_f = W3 + pad(W1) + Wid）</text>
-  <text x="447" y="89" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #52525b)">融合最大误差 1.62e-05 · 逐通道对称 INT8 [-127, 127]</text>
+  <text x="447" y="73" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #18181b)">单 3×3 Conv（W_eq = W3' + pad(W1') + Wid'）</text>
+  <text x="447" y="89" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #52525b)">融合最大误差 1.57e-05 · 逐通道对称 INT8</text>
   <rect x="320" y="108" width="254" height="58" rx="5" fill="rgba(245,158,11,0.10)" stroke="#f59e0b"/>
-  <text x="447" y="127" text-anchor="middle" font-size="9.5" font-weight="700" fill="#d97706">Masked STE ReLU6 伪量化</text>
+  <text x="447" y="127" text-anchor="middle" font-size="9.5" font-weight="700" fill="#d97706">有界 ReLU6 区间掩码直通估计</text>
   <text x="447" y="143" text-anchor="middle" font-size="8.6" fill="var(--endspace-text-primary, #18181b)">前向：round(clamp(x,0,6) / (6/255)) × (6/255)</text>
-  <text x="447" y="158" text-anchor="middle" font-size="8.5" fill="#d97706">反向：grad * ((x &gt;= 0) &amp; (x &lt;= 6)) 区间掩码</text>
-  <text x="447" y="191" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Zero-shot PTQ: 50.32% → 12 Ep QAT + EMA</text>
-  <text x="447" y="213" text-anchor="middle" font-size="9.5" font-weight="700" fill="#10b981">QAT INT8 AP50 = 50.95% (+0.63%)</text>
+  <text x="447" y="158" text-anchor="middle" font-size="8.5" fill="#d97706">反向：grad * I(0 &lt;= x &lt;= 6)</text>
+  <text x="447" y="191" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Zero-shot PTQ: 49.70% → 5 Ep QAT</text>
+  <text x="447" y="213" text-anchor="middle" font-size="9.5" font-weight="700" fill="#10b981">v2.1 QAT AP50 = 50.05%（0.00% 掉点）</text>
   <line x1="590" y1="125" x2="628" y2="125" stroke="#10b981" stroke-width="1.7" marker-end="url(#arr-qat-zh-g)"/>
   <text x="609" y="114" text-anchor="middle" font-size="8.5" font-weight="700" fill="#10b981">直出</text>
   <rect x="632" y="18" width="274" height="214" rx="9" fill="var(--endspace-bg-secondary, #f4f4f5)" stroke="#10b981" stroke-width="1.5"/>
@@ -181,92 +239,181 @@ tags: [Allwinner, V821, RISC-V, Andes, P-Extension, QAT, RepVGG, Person-Detectio
   <text x="769" y="89" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #52525b)">2×2 分块 4× 展开 smaqa · 零尾循环</text>
   <rect x="648" y="108" width="242" height="44" rx="5" fill="var(--endspace-bg-primary, #ffffff)" stroke="#10b981"/>
   <text x="769" y="127" text-anchor="middle" font-size="9.5" font-weight="600" fill="var(--endspace-text-primary, #18181b)">统一 ReLU6 1024 项 LUT 尾段</text>
-  <text x="769" y="143" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #52525b)">fcvt.w.s rne + uclip32(10) · 零重定量化拼接</text>
+  <text x="769" y="143" text-anchor="middle" font-size="8.5" fill="var(--endspace-text-secondary, #52525b)">fcvt.w.s rne + uclip32(10) · 零拷贝 Concat</text>
   <rect x="648" y="162" width="242" height="56" rx="5" fill="rgba(16,185,129,0.12)" stroke="#10b981"/>
-  <text x="769" y="182" text-anchor="middle" font-size="10" font-weight="700" fill="#10b981">Avaota F1 实测：133.38 ms (7.50 FPS)</text>
-  <text x="769" y="198" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-primary, #18181b)">399.3 KiB .pnn · VmHWM 1564 KiB</text>
-  <text x="769" y="212" text-anchor="middle" font-size="8.4" fill="#10b981">4.97× P-Ext 加速 · 0 / 20160 字节差异</text>
+  <text x="769" y="182" text-anchor="middle" font-size="10" font-weight="700" fill="#10b981">Avaota F1 实测：132.36 ms (7.56 FPS)</text>
+  <text x="769" y="198" text-anchor="middle" font-size="8.8" fill="var(--endspace-text-primary, #18181b)">399.3 KiB .pnn · VmRSS 1564 KiB</text>
+  <text x="769" y="212" text-anchor="middle" font-size="8.4" fill="#10b981">4.98× P-Ext 加速 · 0 / 20160 字节差异</text>
 </svg>
 </div>
 
-### 3.2 带区间梯度掩码的精确对齐 QAT
+---
 
-融合后的网络不再包含 BatchNorm 层，常规 QAT 容易因激活范围漂移或反向梯度失真而发散。本实现的伪量化模块与 `.pnn` 推理算子逐项对齐：
+# 4. 单类检测建模与多源监控域适配
 
-- **权重伪量化（`STEQuantWeightPerChannel`）**：按输出通道对称量化至 `[-127, 127]`，缩放因子 `s_w[oc] = max(|W[oc]|, 1e-6) / 127`。
-- **有界激活伪量化（`STEQuantActReLU6`）**：前向执行 `round(clamp(x, 0, 6) / (6/255)) × (6/255)`，反向必须对输入施加 `(x >= 0) & (x <= 6)` 区间掩码。消融实验证实，缺失该掩码时反向传播会将 24 层 ReLU6 退化为线性恒等函数，QAT 首轮即由 `50.32%` 崩塌至 `0.01%`；补齐区间掩码并结合 1 轮线性 warmup（峰值学习率 `8 × 10⁻⁵`）、梯度裁剪（`max_norm = 2.0`）与 QAT EMA（`decay = 0.995`）后，首轮 `AP50` 即升至 `50.57%`，第 9 轮收敛至 `50.95%`。
-- **无界检测头伪量化（`STEQuantActAsym`）**：在验证集 10 个批次上校准观测极值 `[obs_min, obs_max]`，并与 `.pnn` 导出器保持一致下限/上限约束 `lo = min(obs_min, -8.0)`、`hi = max(obs_max, 8.0)`，避免背景锚框的极端负 `obj_logit` 饱和。
+### 4.1 竖向锚框回归与复合检测损失
+
+在 $320\times 192$ 横屏输入下，三个检测尺度 $l \in \{3, 4, 5\}$（步幅 $s_l \in \{8, 16, 32\}$，网格 $40\times 24,\ 20\times 12,\ 10\times 6$）为每个网格单元分配 3 组竖向人像先验锚框 $(p_w, p_h)$，裁去多类别分类分支，仅输出 5 维向量 $(t_x, t_y, t_w, t_h, t_o)$（每尺度 15 通道，全图 3,780 个候选框）。边界框解码方程如下：
+
+$$b_x = \big(2\sigma(t_x) - 0.5 + g_x\big)\cdot s_l, \qquad b_y = \big(2\sigma(t_y) - 0.5 + g_y\big)\cdot s_l$$
+
+$$b_w = \big(2\sigma(t_w)\big)^2 p_w, \qquad b_h = \big(2\sigma(t_h)\big)^2 p_h, \qquad p_{\text{obj}} = \sigma(t_o)$$
+
+训练目标函数采用 CIoU 边界框回归损失与 IoU 质量加权的二元交叉熵目标置信度损失联合优化：
+
+$$\mathcal{L} = \lambda_{\text{box}} \frac{1}{N_{\text{pos}}} \sum_{i \in \mathcal{P}} \Big(1 - \mathrm{CIoU}(\hat{\mathbf{b}}_i, \mathbf{b}_i)\Big) + \sum_{l \in \{3,4,5\}} \lambda_l\, \mathcal{L}_{\text{BCE}}\!\left(\sigma(t_o^{(l)}),\ y_{\text{iou}}^{(l)}\right)$$
+
+其中尺度权重 $(\lambda_3, \lambda_4, \lambda_5) = (4.0, 1.0, 0.4)$ 用以平衡高分辨率层（小目标）与低分辨率层的正负样本比例。
+
+### 4.2 多源监控数据构建与合成 850 nm 近红外退化
+
+仅使用 COCO 2017 训练的基线模型 `v1` 在白天街景上表现良好，但在真实监控场景下面临低照度/夜间红外域偏移与室内静态杂物误报。为此本文整合 7 类多源数据构建每轮 $162,729$ 样本的域适配训练集（`v2` 与难负样本加固版 `v2.1`）：
+
+**表 2：多源监控域适配训练数据集构成（`v2.1`，每轮 162,729 样本）**
+
+| 数据源 | 采样规模 / 轮 | 目标域覆盖与作用 |
+| --- | ---: | --- |
+| COCO 2017（含人 + 定向室内/街景难负样本） | `86,503` | 通用人体姿态、尺度与室内家具背景抑制 |
+| CrowdHuman（可见体框 `vbox`）[6] | `15,000` | 密集遮挡与半身人体 |
+| WiderPerson（行人/骑行/部分可见）[7] | `9,000` | 远距小目标与多视角监控行人 |
+| LLVIP `visible/train`（步长 2，保留 `test` 未见）[8] | `6,012` | 真实夜间低照度道路监控行人 |
+| ExDark（低光正样本 $\times 2$ + 低光难负样本）[9] | `10,018` | 极暗室内外光照与暗景非人干扰 |
+| VisDrone（过滤高位俯拍行人）[10] | `2,484` | 高架斜视角与大俯角人体轮廓 |
+| 真实 IPC 正样本（$\times 6$）+ 空景困难负样本（$\times 5$） | `19,962 + 13,750` | 办公遮挡、红外走廊、椅背衣物与夜间红外桌面（`v2.1` 仅取新空视频前 $65\%$，后 $35\%$ 严格留作未见验证） |
+
+针对单通道 850 nm 夜间红外相机成像特性，在在线增强中引入倾角旋转（$\pm 16^\circ$，概率 $30\%$）、模拟桌面下半身遮挡（$12\%$）、宽幅尺度抖动（$0.45\text{–}1.55\times$）及合成近红外退化模型：
+
+$$I_{\text{IR}}(u, v) = \mathrm{clip}\!\Big(V(u, v) \cdot \big(\mathbf{w}_{\text{lum}}^\top \mathbf{I}_{\text{RGB}}(u, v)\big)^\gamma + \eta(u, v),\; 0,\; 255\Big)$$
+
+其中 $\mathbf{w}_{\text{lum}} = [0.299, 0.587, 0.114]^\top$，$V(u, v) = 1 - \alpha r^2(u, v)$ 模拟补光灯中心亮、四角暗的径向暗角，$\gamma \in [0.75, 1.35]$ 模拟红外增益曲线，$\eta \sim \mathcal{N}(0, \sigma_n^2)$ 为读出噪声。`v2.1` 将该退化在纯负样本上的触发概率由 $25\%$ 提升至 $40\%$，使数万张 COCO/ExDark 室内家具负样本在夜间红外灰度域下形成泛化抑制能力。
 
 ---
 
-# 4. 单类检测头、训练配置与运行时优化
+# 5. 实验与板端评测
 
-针对 `320×192` 横屏输入下人形目标多为竖直矩形的统计特性，网络采用单类 5 维预测 `[tx, ty, tw, th, obj_logit]`（每尺度 15 通道，全图 3,780 个候选框），三尺度先验锚框分别为 P3（`[7×16, 13×32, 22×54]`）、P4（`[24×64, 40×96, 64×132]`）与 P5（`[68×148, 112×172, 190×184]`）。
+### 5.1 训练设置与 COCO 2017 `val2017` 消融实验
 
-训练集基于完整 COCO 2017 构建，包含全部 64,115 张含人图像与 10% 随机采样的无人类背景难负样本（共 70,484 张），以抑制空景误报；评测集采用完整 5,000 张 `val2017` 并经 `pycocotools` 计算标准 `person` 指标。在单卡 GTX 1660（6 GiB）上以 Batch Size 128 完成两阶段训练：Stage 1 执行 50 轮 FP32 RepConv 训练（前 42 轮启用 50% Mosaic，后 8 轮关闭 Mosaic 精调定位）；Stage 2 执行 RepConv 折叠与 12 轮 QAT 微调，并直接导出融合 Opset-12 ONNX 与 `.pnn`。
+全部训练在单卡 NVIDIA GeForce GTX 1660（6 GiB VRAM）上完成（Batch Size 128，AdamW 优化器，余弦退火学习率，模型 EMA）。`v1` 训练 50 轮 FP32 与 12 轮 QAT；`v2` 在 7 数据集上微调 20 轮 FP32 与 8 轮 QAT；`v2.1` 从 `v2` 权重出发执行 6 轮 FP32 微调（$\text{lr}=4\times 10^{-4}$）与 5 轮 QAT（$\text{lr}=8\times 10^{-5}$）。所有 COCO 指标均经 `pycocotools` 在完整 5,000 张 `val2017` 上评测。
 
-C 端运行时同步扩展了 `PNN_TASK_PERSON_DET = 2`（支持非正方形 `320×192` 信箱缩放与单类 5 属性解码），并在 `im2col_tile_nhwc()` 中针对 `stride == 1` 的非边界像素增加按行连续 `kw × Cin_pad` 整块拷贝快速路径，减少小核卷积的循环寻址开销。
+**表 3：COCO 2017 `val2017`（5,000 张图像）量化消融与域适配演进**
 
----
+| 模型与实验配置 | $\mathrm{AP}_{50}$ | $\mathrm{AP}_{50:95}$ | 相对同版 PTQ / FP32 变化 |
+| --- | ---: | ---: | --- |
+| `v1`（纯 COCO）FP32 RepConv | $50.52\%$ | $26.18\%$ | — |
+| `v1` 折叠后 Zero-shot INT8 PTQ | $50.32\%$ | $25.34\%$ | $-0.20\%$ vs. FP32 |
+| `v1` QAT（无 $\mathrm{ReLU6}$ 区间梯度掩码） | $0.01\%$ | $0.00\%$ | 首轮梯度失真崩塌 |
+| **`v1` Masked-STE QAT（Ep 09）** | **$50.95\%$** | **$25.55\%$** | **$+0.63\%$ vs. PTQ（$+0.43\%$ vs. FP32）** |
+| `v2`（7 数据集）FP32 → Masked-STE QAT | $49.95\% \to 49.95\%$ | $24.47\% \to 23.62\%$ | **$0.00\%$ 量化掉点** |
+| `v2.1`（+ 夜间红外难负样本）FP32 → Zero-shot PTQ | $50.05\% \to 49.70\%$ | $24.59\% \to 23.53\%$ | $-0.35\%$ vs. FP32 |
+| **`v2.1` Masked-STE QAT（Ep 05，最终部署版）** | **$50.05\%$** | **$23.76\%$** | **$0.00\%$ 掉点（$+0.35\%$ vs. PTQ）** |
 
-# 5. 实验结果与 Avaota F1 实机对比
+### 5.2 Avaota F1 板端硬件效率与算子加速剖析
 
-### 5.1 COCO 2017 `val2017` 精度消融
+在 Avaota F1（V821B，Andes A27L2，musl Buildroot）上对比 P-Extension 与纯 RV32IMAFDC 标量后端，并在同一批 620 张监控图像上与全志原厂闭源库 `pdet_320x192`（Release `2.0.0`，Model `4.2.0.0`）进行连续推理耗时与内存对比：
 
-| 阶段 | `val2017 person AP50` | `val2017 person AP50:95` | 相对 PTQ 增益 |
-| --- | ---: | ---: | ---: |
-| Stage 1 FP32 RepConv（Ep 50 最佳） | `50.52%` | `26.18%` | `+0.20%` AP50 |
-| RepConv+BN 融合 → Zero-shot INT8 PTQ | `50.32%` | `25.34%` | 基准 |
-| **Stage 2 Exact-Match QAT（Ep 09 最佳）** | **`50.95%`** | **`25.55%`** | **`+0.63%` AP50（超过 FP32 `+0.43%`）** |
+**表 4：Avaota F1 单帧算子级耗时剖析（`PExtPersonNet-320x192 v2.1`，`--mode resident`）**
 
-### 5.2 Avaota F1 与全志原厂 `pdet_320x192` 同平台实测对比
+| 算子类别 | 纯标量 RV32IMAFDC (ms) | Andes P-Extension (ms) | 加速比 | 数值一致性 |
+| --- | ---: | ---: | ---: | --- |
+| Conv $3\times 3$ GEMM (`smaqa`) | $588.08$ | $99.01$ | **$5.94\times$** | Bit-Exact |
+| Conv $1\times 1$ (`smaqa`) | $51.97$ | $11.41$ | **$4.56\times$** | Bit-Exact |
+| 分块 `im2col`（含 `stride=1` 快路径） | $18.56$ | $18.81$ | $0.99\times$ | Bit-Exact |
+| MaxPool $5\times 5$ (`smax8`) | $0.76$ | $0.19$ | **$3.91\times$** | Bit-Exact |
+| Concat / Upsample / Weight I/O | $0.75$ | $0.82$ | — | Bit-Exact |
+| **整网推理总计（0.143 GMACs）** | **$662.80$** | **$132.98$（1073.3 MMAC/s）** | **$4.98\times$** | **$0 / 20160$ 字节差异** |
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
 <svg viewBox="0 0 920 260" width="920" height="260" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
-  <text x="460" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Avaota F1（V821B / 320×192）全志原厂 pdet 与自研 QAT PExtPersonNet 核心指标对比</text>
-  <rect x="285" y="38" width="14" height="10" rx="2" fill="#94a3b8"/>
-  <text x="305" y="47" font-size="10.2" fill="var(--endspace-text-secondary, #52525b)">全志原厂 pdet_320x192（闭源库）</text>
-  <rect x="525" y="38" width="14" height="10" rx="2" fill="#10b981"/>
-  <text x="545" y="47" font-size="10.2" fill="#10b981" font-weight="600">PExtPersonNet-320x192（QAT + 手写 P-Ext）</text>
+  <text x="460" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">图 2：Avaota F1（V821B / 320×192）620 帧连续实测硬件效率对比</text>
+  <rect x="265" y="38" width="14" height="10" rx="2" fill="#94a3b8"/>
+  <text x="285" y="47" font-size="10.2" fill="var(--endspace-text-secondary, #52525b)">全志原厂 pdet_320x192（v4.2.0.0）</text>
+  <rect x="520" y="38" width="14" height="10" rx="2" fill="#ff9500"/>
+  <text x="540" y="47" font-size="10.2" fill="#ea580c" font-weight="600">PExtPersonNet-320x192 v2.1（QAT + P-Ext）</text>
   <text x="18" y="88" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">INT8 权重体积</text>
   <text x="18" y="103" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">越低越优</text>
   <rect x="160" y="72" width="461" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
   <text x="628" y="84" font-size="10" fill="var(--endspace-text-secondary, #52525b)">461.2 KiB</text>
-  <rect x="160" y="92" width="362" height="15" rx="3" fill="#10b981"/>
-  <text x="529" y="104" font-size="10.2" font-weight="700" fill="#10b981">362.4 KiB（-21.4%，含头/表总计 399.3 KiB）</text>
-  <text x="18" y="150" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">峰值内存 VmHWM</text>
+  <rect x="160" y="92" width="362" height="15" rx="3" fill="#ff9500"/>
+  <text x="529" y="104" font-size="10.2" font-weight="700" fill="#ea580c">362.4 KiB（-21.4%，完整 .pnn 399.3 KiB）</text>
+  <text x="18" y="150" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">驻留内存 VmRSS</text>
   <text x="18" y="165" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">越低越优</text>
   <rect x="160" y="134" width="448" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
   <text x="615" y="146" font-size="10" fill="var(--endspace-text-secondary, #52525b)">2240 KiB (2.19 MiB)</text>
-  <rect x="160" y="154" width="313" height="15" rx="3" fill="#10b981"/>
-  <text x="480" y="166" font-size="10.2" font-weight="700" fill="#10b981">1564 KiB (1.53 MiB，-30.2%)</text>
-  <text x="18" y="212" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">单帧推理延迟</text>
+  <rect x="160" y="154" width="313" height="15" rx="3" fill="#ff9500"/>
+  <text x="480" y="166" font-size="10.2" font-weight="700" fill="#ea580c">1564 KiB (1.53 MiB，-30.2%)</text>
+  <text x="18" y="212" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">620 帧平均延迟</text>
   <text x="18" y="227" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">越低越优</text>
-  <rect x="160" y="196" width="456" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
-  <text x="623" y="208" font-size="10" fill="var(--endspace-text-secondary, #52525b)">152.00 ms (6.58 FPS)</text>
-  <rect x="160" y="216" width="400" height="15" rx="3" fill="#10b981"/>
-  <text x="567" y="228" font-size="10.2" font-weight="700" fill="#10b981">133.38 ms (7.50 FPS，-12.3% / 4.97× over scalar)</text>
-  <text x="160" y="250" font-size="9" fill="var(--endspace-text-secondary, #52525b)">实测平台：Avaota F1 (V821B, Andes A27L2, musl Buildroot)，P-Ext 与纯标量输出 0 / 20160 字节差异。</text>
+  <rect x="160" y="196" width="481" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
+  <text x="648" y="208" font-size="10" fill="var(--endspace-text-secondary, #52525b)">160.28 ms (6.24 FPS, p95 160.94 ms)</text>
+  <rect x="160" y="216" width="397" height="15" rx="3" fill="#ff9500"/>
+  <text x="564" y="228" font-size="10.2" font-weight="700" fill="#ea580c">132.36 ms (7.56 FPS, -17.4%, p95 132.61 ms)</text>
+  <text x="160" y="250" font-size="9" fill="var(--endspace-text-secondary, #52525b)">注：原厂统计 aw_run_person_det，自研模型统计 pnn_run + yolo_decode_heads（后处理解码均值 0.25 ms）。</text>
 </svg>
 </div>
 
-在全志自带 12 人基准图 `0000004.png`、街景图 `bus.jpg`、半身特写 `zidane.jpg`、非人类干扰图 `dog.jpg` 以及 GC2083 实拍桌面图 `post_uvc_hw.jpg` 上的同机定性与定量对比如下：
+### 5.3 898 帧真实监控全量纯板端定量评测
 
-| 测试样本 | 全志原厂 `pdet_320x192` | `PExtPersonNet-320x192`（QAT，`conf=0.50`） |
-| --- | --- | --- |
-| `0000004.png`（12 人前排合照） | `11 / 12`（`0.436–0.817`，漏检 1 人） | **`12 / 12` 全员检出**（`0.557–0.874`） |
-| `bus.jpg`（3 名路人） | `3 / 3`（置信度 `0.441–0.477`，右框顶漂移至 `y1=197`） | **`3 / 3`**（`0.715 / 0.619 / 0.593`，右框紧贴 `y1=415..890`） |
-| `zidane.jpg`（2 人特写） | `2 / 2`（`0.643 / 0.639`） | **`2 / 2`**（`0.706 / 0.531`，无重框） |
-| `dog.jpg` / GC2083 `post_uvc_hw.jpg` | `0` 误检 / `0` 误检 | **`0` 误检 / `0` 误检** |
+以下所有检出框与误报率均由四个模型在 **Avaota F1 芯片上独立推理输出**（统一置信度阈值 $\tau_{\text{conf}} = 0.45$，匹配阈值 $\text{IoU} \ge 0.40$）。
 
-Avaota F1 板端直接推理并绘制的检测结果如下（左为全志自带 12 人合照 `0000004.png` 全员检出，右为 `bus.jpg` 三名行人精确定位）：
+**表 5：620 帧分层监控基准集纯板端实测对比（$\tau_{\text{conf}} = 0.45$）**
 
-![Avaota F1 板端 PExtPersonNet-320x192 在 0000004.png 上的 12/12 检出结果](/images/post/2027-01-01-avaota-f1-v821-pext-person-qat/det_pext_0000004.png)
+| 测试子集（样本数） | 全志原厂 `pdet` | `v1` (纯 COCO) | `v2` (7 数据集) | **`v2.1` (最终版)** |
+| --- | --- | --- | --- | --- |
+| **未见过夜间 RGB**（LLVIP `test`, 100） | BoxRec $19.9\%$ / ImgRec $35.0\%$ (Prec $96.4\%$) | $45.6\%$ / $68.0\%$ ($91.9\%$) | $66.9\%$ / $87.0\%$ ($95.8\%$) | **$68.0\%$ / $88.0\%$ ($94.4\%$)，原厂 $3.4\times$** |
+| **未见过夜间红外**（LLVIP IR, 100） | BoxRec $13.2\%$ / ImgRec $24.0\%$ (Prec $100.0\%$) | $27.6\%$ / $47.0\%$ ($96.2\%$) | $49.6\%$ / $72.0\%$ ($95.7\%$) | **$51.1\%$ / $74.0\%$ ($95.2\%$)，原厂 $3.9\times$** |
+| **11 路真实 IPC 正样本**（173） | BoxRec $19.4\%$ / ImgRec $42.2\%$ (Prec $100.0\%$) | $39.3\%$ / $78.0\%$ ($95.1\%$) | $55.4\%$ / $86.7\%$ ($98.2\%$) | **$55.2\%$ / $86.7\%$ ($97.3\%$)，原厂 $2.8\times$** |
+| **纯空 IPC 误报集**（247，$\downarrow$） | $6/247$（$2.4\%$，椅背外套 $40.0\%$） | $28/247$（$11.3\%$） | $0/247$（$0.0\%$） | **$0/247$（$0.0\%$）** |
 
-![Avaota F1 板端 PExtPersonNet-320x192 在 bus.jpg 上的 3/3 检出结果](/images/post/2027-01-01-avaota-f1-v821-pext-person-qat/det_pext_bus.png)
+**表 6：278 帧现场监控实录视频纯板端实测对比（$\tau_{\text{conf}} = 0.45$；板端均值 `v2.1` $132.56\ \text{ms}$ vs. 原厂 $160.49\ \text{ms}$）**
+
+| 实录场景类别（抽帧数） | 全志原厂 `pdet` | `v1` | `v2` | **`v2.1`** | `v2.1` 严格未见帧 |
+| --- | --- | --- | --- | --- | --- |
+| 空景 1：客厅沙发与玩偶（45，$\downarrow$） | $0/45$ ($0.0\%$) | $15/45$ ($33.3\%$) | $0/45$ ($0.0\%$) | **$0/45$ ($0.0\%$)** | 后 $35\%$：$0/16$ ($0.0\%$) |
+| 空景 2：餐椅红衣与镜面（45，$\downarrow$） | $0/45$（$@0.40$ 误报 $4.4\%$） | $0/45$ ($0.0\%$) | $0/45$ ($0.0\%$) | **$0/45$ ($0.0\%$)** | 后 $35\%$：$0/16$ ($0.0\%$) |
+| 空景 3：夜间红外办公叠箱（56，$\downarrow$） | $29/56$ ($51.8\%$) | $0/56$ ($0.0\%$) | $0/56$ ($0.0\%$) | **$0/56$ ($0.0\%$)** | 后 $35\%$：$0/20$ ($0.0\%$) |
+| 空景 4：夜间红外杂乱工位（45，$\downarrow$） | $6/45$ ($13.3\%$) | $3/45$ ($6.7\%$) | $38/45$ ($84.4\%$) | **$0/45$ ($0.0\%$)** | 后 $35\%$：$0/16$ ($0.0\%$) |
+| 正样本 1：户外林荫远距行人（44，$\uparrow$） | $0/44$ ($0.0\%$) | $1/44$ ($2.3\%$) | $9/44$ ($20.5\%$) | **$14/44$ ($31.8\%$)** | $100\%$ 未见（零背景误报） |
+| 正样本 2：大角度俯拍人员（43，$\uparrow$） | $17/43$ ($39.5\%$) | $29/43$ ($67.4\%$) | $37/43$ ($86.0\%$) | **$34/43$ ($79.1\%$)** | $100\%$ 未见（$@0.40$ 达 $88.4\%$） |
+
+汇总两套真实监控评测集中的全部 **438 帧纯空景画面**（$247 + 191$），全志原厂在 $\tau_{\text{conf}}=0.45$ 下出现 $41/438$（$9.4\%$）误报，`v1` 为 $46/438$（$10.5\%$），而 **`v2.1` 取得 $0/438$（$0.0\%$）零误报**（放宽至 $\tau_{\text{conf}}=0.40$ 亦仅 $1/438 = 0.23\%$）。此外，在 40 张 COCO 2017 `val2017` 抽样公开图（28 张多人复杂场景 + 12 张室内/宠物空景）的纯板端对比中，`v2.1` 以 $132.44\ \text{ms}$ 取得 $51.7\%$ 目标召回（对比原厂 $161.98\ \text{ms}$ 与 $41.4\%$）。
+
+### 5.4 公开数据集纯板端定性对比
+
+为保证评测可复现性与隐私合规，本文所有可视化对比均基于公开学术数据集（LLVIP `visible/test` 与 COCO 2017 `val2017`），且检测框全部取自 Avaota F1 板端实跑结果（**青色**为真值 GT，**玫红色**为全志原厂 `pdet` 板端输出，**亮橙色**为 `PExtPersonNet v2.1` 板端输出，$\tau_{\text{conf}}=0.45$）。
+
+![图 3：Avaota F1 板端在公开夜间监控数据集 LLVIP visible/test（RGB 与红外灰度）上的三色对比](/images/post/2027-01-01-avaota-f1-v821-pext-person-qat/board_llvip_night_compare.png)
+
+如图 3 所示，在未见过夜间低照度道路监控（RGB 与红外灰度）中，全志原厂在 12 个典型切片里有 10 帧完全漏检（`AW=0`），而 `v2.1` 亮橙色框准确检出绝大部分骑行与步行目标。
+
+![图 4：Avaota F1 板端在公开数据集 COCO 2017 val2017 多人复杂场景与室内空景上的三色对比](/images/post/2027-01-01-avaota-f1-v821-pext-person-qat/board_coco_val2017_compare.png)
+
+如图 4 所示，在公开 COCO `val2017` 多人遮挡、远距雪景与低光场景中，`v2.1` 的召回显著高于原厂（如 `000000142971` 检出 $4/4$ vs. $1/4$，`000000534605` 检出 $3/3$ vs. $1/3$）；在第 10 格未见过的空卧室图 `000000000632` 中，原厂将门后悬挂的黑色外套误报为人（`AW 0.45`），而经过难负样本加固的 `v2.1` 保持零误报。
 
 ---
 
-# 6. 结论
+# 6. 局限性与讨论
 
-实验表明，在缺乏独立 NPU、仅依赖单核 RISC-V Packed-SIMD 扩展的边缘处理器上，依据 `smaqa` 硬件吞吐特性消除深度可分离卷积、约束 16 通道对齐、结合 RepConv 结构重参数化与全局有界 `ReLU6` 精确对齐 QAT，可在 `362.4 KiB` INT8 权重规模下实现 `50.95%` 的 COCO `val2017` 人形 `AP50`，并在 Avaota F1 上以 `133.38 ms`（`7.50 FPS`）与 `1.53 MiB` 峰值内存运行，全面超越原厂闭源检测方案。
+1. **输入分辨率下限**：受 $320\times 192$ 输入与最小步幅 $s_3 = 8$（$40\times 24$ 特征图）约束，像素高度小于 $14\ \text{px}$ 的超远距行人或仅露头顶的重度遮挡工位人员仍存在漏检风险。若部署端允许将延迟放宽至 $\sim 210\ \text{ms}$，将输入提升至 $384\times 224$ 或增加 P2 辅助特征层可进一步改善小目标召回。
+2. **静态单帧与时序滤波**：本文评测全部基于单帧独立推理。实际 IPC 工程部署中，在单帧低误报模型之上叠加多帧跟踪确认（如连续 $2/3$ 帧命中）可进一步降低偶发瞬态误报。
+3. **跨摄像头红外泛化**：`v2` 到 `v2.1` 的对比表明，针对特定夜间红外杂乱桌面引入负样本并提升合成红外退化比例可彻底消除误报且不损伤召回，但对于差异极大的鱼眼畸变或高对比度强逆光场景，仍需持续扩充对应域的难负样本。
+
+---
+
+# 7. 结论
+
+本文围绕全志 V821B 单核 Andes A27L2 的 Packed-SIMD 硬件约束，提出了软硬协同设计的单类人形检测网络 `PExtPersonNet-320x192`。通过消除深度可分离卷积、约束 16 通道对齐、折叠 `RepConv` 三分支、引入带区间梯度掩码的 $\mathrm{ReLU6}$ 精确对齐 QAT 以及多源监控域适配，模型在 $362.4\ \text{KiB}$ INT8 权重规模下维持 $50.05\%$ COCO `val2017` $\mathrm{AP}_{50}$（量化零掉点），并在 Avaota F1 上以 $132.36\ \text{ms}$（$7.56\ \text{FPS}$）、$1.53\ \text{MiB}$ 驻留内存与 $0/20160$ 逐字节一致性运行，在 898 帧真实监控与公开数据集全量纯板端对比中全面超越原厂闭源检测库。
+
+---
+
+# 参考文献
+
+- [1] X. Ding, X. Zhang, N. Ma, J. Han, G. Ding, and J. Sun. *RepVGG: Making VGG-style ConvNets Great Again*. In Proc. IEEE/CVF CVPR, 2021.
+- [2] G. Jocher et al. *YOLOv5*. Ultralytics, 2020.
+- [3] C. Li et al. *YOLOv6: A Single-Stage Object Detection Framework for Industrial Applications*. arXiv:2209.02976, 2022.
+- [4] M. Sandler, A. Howard, M. Zhu, A. Zhmoginov, and L.-C. Chen. *MobileNetV2: Inverted Residuals and Linear Bottlenecks*. In Proc. IEEE/CVF CVPR, 2018.
+- [5] B. Jacob et al. *Quantization and Training of Neural Networks for Efficient Integer-Arithmetic-Only Inference*. In Proc. IEEE/CVF CVPR, 2018.
+- [6] S. Shao et al. *CrowdHuman: A Benchmark for Detecting Human in a Crowd*. arXiv:1805.00123, 2018.
+- [7] S. Zhang, Y. Xie, J. Wan, H. Xia, S. Z. Li, and G. Guo. *WiderPerson: A Diverse Dataset for Dense Pedestrian Detection in the Wild*. IEEE Trans. Multimedia (TMM), 2020.
+- [8] X. Jia, C. Zhu, M. Li, W. Tang, and W. Zhou. *LLVIP: A Visible-Infrared Paired Dataset for Low-Light Vision*. In Proc. IEEE/CVF ICCV Workshops, 2021.
+- [9] Y. P. Loh and C. S. Chan. *Getting to Know Low-Light Images with the Exclusively Dark Dataset*. Computer Vision and Image Understanding (CVIU), 2019.
+- [10] P. Zhu et al. *Detection and Tracking Meet Drones Challenge*. IEEE Trans. Pattern Analysis and Machine Intelligence (TPAMI), 2021.
