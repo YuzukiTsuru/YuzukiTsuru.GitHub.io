@@ -1,12 +1,12 @@
 ---
-title: 'Hand-Writing RISC-V P-Extension Operators on Allwinner V821 (Andes A27L2): Running YOLOv5m, ResNet-18, and MobileNetV2 ONNX Without Third-Party NN Libraries'
+title: 'Hand-Writing RISC-V P-Extension Operators on Allwinner V821 (Andes A27L2): Running YOLOv5m, ResNet-18, and MobileNetV2 ONNX Models'
 date: 2027-01-01 12:15:00
 tags: [Allwinner, V821, RISC-V, Andes, P-Extension, SIMD, ONNX, YOLOv5, ResNet, MobileNet, Avaota-F1]
 ---
 
 Allwinner V821 has no dedicated NPU. The "AI operator acceleration" advertised for the chip comes from the **Andes A27L2** CPU core's **RISC-V P-Extension (Packed-SIMD DSP `p0p5`)**, half-precision FP16 (`zfh1p0`), and Andes V5 custom extension (`xandes5p0`).
 
-This post documents the full investigation and build-from-scratch implementation: reverse-engineering Allwinner's closed-source `aw_person_detection_v821.h` (`libnn_p.so`), hand-writing 13 RISC-V P-Extension instructions in a self-contained 108 KiB ONNX INT8 runtime (zero `libnn_p`, zero `onnxruntime`, zero `ncnn`), handling 64 MiB DDR2 memory constraints around `size_pool`, and benchmarking three real pretrained ONNX models—**YOLOv5m (21.17M params)**, **ResNet-18 (11.68M params)**, and **MobileNetV2 (3.49M params)**—live on **Avaota F1 (V821B)** with bit-exact scalar verification.
+This post documents the full investigation and implementation: reverse-engineering Allwinner's `aw_person_detection_v821.h` (`libnn_p.so`), hand-writing 13 RISC-V P-Extension instructions in a self-contained 108 KiB ONNX INT8 runtime, handling 64 MiB DDR2 memory constraints around `size_pool`, and benchmarking three real pretrained ONNX models—**YOLOv5m (21.17M params)**, **ResNet-18 (11.68M params)**, and **MobileNetV2 (3.49M params)**—live on **Avaota F1 (V821B)** with bit-exact scalar verification.
 
 ---
 
@@ -158,11 +158,463 @@ GCC `-mext-dsp` can auto-vectorize simple ReLU (`smax8`), but **cannot recognize
 
 ---
 
-# 3. Kernel Design Highlights
+# 3. Complete Operator Implementations
 
-1. **NHWC Alignment & Zero-Point Folding**: Every tensor is stored in NHWC with `C_pad` rounded up to a multiple of 4 (`C=3 → 4`, Detect `C=255 → 256`). Input zero-points are folded offline into per-channel bias (`bias_adj[oc] = bias[oc] - s_in * w_scale[oc] * zp_in * sum(w_q[oc])`), keeping the `smaqa` inner loop pure dot products. Border padding in `im2col` fills `zp_in` rather than `0`.
-2. **Software-Pipelined `smaqa` GEMM + 1024-Entry LUT**: 2×2 output blocking with 4× K-unrolling lets GCC 10.4.0 interleave next-iteration `lw` loads right ahead of current `smaqa` instructions (37 instructions for 64 INT8 MACs = **1.73 MACs/inst**, zero register spills). The epilogue uses a single hardware `fcvt.w.s rd, fs1, rne` instruction plus 1-cycle `uclip32(idx, 10)` into a 1 KiB activation LUT—handling SiLU (YOLOv5m), ReLU (ResNet-18), and ReLU6 (MobileNetV2) with zero `expf()` calls.
-3. **Depthwise 3×3 via `kmabb` / `kmatt`**: Storing MobileNetV2 depthwise weights tap-major `[9, C_pad]` enables loading 4 channels per `lw`, unpacking with `sunpkd820`/`sunpkd831`, and accumulating with 4 single-cycle `kmabb`/`kmatt` instructions—speeding up all 17 DWConv 3×3 layers by **2.87×** (`356.75 ms → 124.36 ms`).
+### 3.1 NHWC Alignment, Zero-Point Folding, and Instruction Wrappers
+
+Every tensor is stored in NHWC with `C_pad` rounded up to a multiple of 4 (`C=3 → 4`, Detect `C=255 → 256`) so inner loops can load 4 packed `int8` lanes via `uint32_t *`. Input zero-points are folded offline into per-channel bias (`bias_adj[oc] = bias[oc] - s_in * w_scale[oc] * zp_in * sum(w_q[oc])`), keeping the `smaqa` inner loop pure dot products, while `im2col` border padding fills `zp_in` rather than `0`.
+
+Common instruction wrappers and the unified `fcvt.w.s` + 1024-entry LUT requantization epilogue (`SiLU`, `ReLU`, and `ReLU6`):
+
+```c
+#include <nds_intrinsic.h>
+
+static inline int32_t fast_round_i32(float x) {
+    int32_t r;
+    __asm__("fcvt.w.s %0, %1, rne" : "=r"(r) : "f"(x));
+    return r;
+}
+
+static inline int32_t  pext_smaqa(int32_t acc, uint32_t a, uint32_t b) { return __nds__smaqa(acc, a, b); }
+static inline int32_t  pext_kmabb(int32_t acc, uint32_t a, uint32_t b) { return __nds__kmabb(acc, a, b); }
+static inline int32_t  pext_kmatt(int32_t acc, uint32_t a, uint32_t b) { return __nds__kmatt(acc, a, b); }
+static inline int32_t  pext_kmada(int32_t acc, uint32_t a, uint32_t b) { return __nds__kmada(acc, a, b); }
+static inline int32_t  pext_sclip8(int32_t x)                          { return __nds__sclip32(x, 7); }
+static inline uint32_t pext_uclip10(int32_t x)                         { return (uint32_t)__nds__uclip32(x, 10); }
+static inline uint32_t pext_smax8(uint32_t a, uint32_t b)              { return __nds__smax8(a, b); }
+static inline int32_t  pext_maxw(int32_t a, int32_t b)                 { return __nds__maxw(a, b); }
+static inline uint32_t pext_pkbb16(uint32_t a, uint32_t b)             { return __nds__pkbb16(a, b); }
+static inline uint32_t pext_pktt16(uint32_t a, uint32_t b)             { return __nds__pktt16(a, b); }
+static inline uint32_t pext_sunpkd820(uint32_t a)                      { return __nds__sunpkd820(a); }
+static inline uint32_t pext_sunpkd831(uint32_t a)                      { return __nds__sunpkd831(a); }
+static inline uint32_t pext_sub16(uint32_t a, uint32_t b)              { return __nds__sub16(a, b); }
+
+static inline int8_t requant_one(
+    int32_t acc, float scale, float bias,
+    int has_act, const int8_t *act_lut, float lut_scale, float lut_offset,
+    float inv_s_out, int zp_out)
+{
+    float val = (float)acc * scale + bias;
+    if (has_act) {
+        int32_t idx = fast_round_i32(val * lut_scale + lut_offset);
+        return act_lut[pext_uclip10(idx)];
+    } else {
+        int32_t q = fast_round_i32(val * inv_s_out) + zp_out;
+        return (int8_t)pext_sclip8(q);
+    }
+}
+```
+
+### 3.2 Operator 1: Conv 1×1 / k×k / FC (`smaqa` 2×2 Blocked, 4× Unrolled)
+
+```c
+static void pext_gemm_s8_requant(
+    const int8_t *A, const int8_t *W, int8_t *Y,
+    int N, int M, int K, int M_stride,
+    const float *combined_scale, const float *bias_adj,
+    int has_act, const int8_t *act_lut, float lut_scale, float lut_offset,
+    float inv_s_out, int zp_out)
+{
+    const int K4 = K >> 2;
+    const int K4_u4 = K4 & ~3;
+    int n = 0;
+
+    for (; n + 1 < N; n += 2) {
+        const uint32_t *a0_base = (const uint32_t *)(A + (size_t)n * K);
+        const uint32_t *a1_base = (const uint32_t *)(A + (size_t)(n + 1) * K);
+        int8_t *y0 = Y + (size_t)n * M_stride;
+        int8_t *y1 = Y + (size_t)(n + 1) * M_stride;
+
+        int m = 0;
+        for (; m + 1 < M; m += 2) {
+            const uint32_t *w0 = (const uint32_t *)(W + (size_t)m * K);
+            const uint32_t *w1 = (const uint32_t *)(W + (size_t)(m + 1) * K);
+            const uint32_t *a0 = a0_base;
+            const uint32_t *a1 = a1_base;
+
+            int32_t c00 = 0, c01 = 0, c10 = 0, c11 = 0;
+            int k = 0;
+
+            for (; k < K4_u4; k += 4) {
+                uint32_t va0 = a0[0], va1 = a1[0], vw0 = w0[0], vw1 = w1[0];
+                c00 = pext_smaqa(c00, va0, vw0);
+                c01 = pext_smaqa(c01, va0, vw1);
+                c10 = pext_smaqa(c10, va1, vw0);
+                c11 = pext_smaqa(c11, va1, vw1);
+
+                va0 = a0[1]; va1 = a1[1]; vw0 = w0[1]; vw1 = w1[1];
+                c00 = pext_smaqa(c00, va0, vw0);
+                c01 = pext_smaqa(c01, va0, vw1);
+                c10 = pext_smaqa(c10, va1, vw0);
+                c11 = pext_smaqa(c11, va1, vw1);
+
+                va0 = a0[2]; va1 = a1[2]; vw0 = w0[2]; vw1 = w1[2];
+                c00 = pext_smaqa(c00, va0, vw0);
+                c01 = pext_smaqa(c01, va0, vw1);
+                c10 = pext_smaqa(c10, va1, vw0);
+                c11 = pext_smaqa(c11, va1, vw1);
+
+                va0 = a0[3]; va1 = a1[3]; vw0 = w0[3]; vw1 = w1[3];
+                c00 = pext_smaqa(c00, va0, vw0);
+                c01 = pext_smaqa(c01, va0, vw1);
+                c10 = pext_smaqa(c10, va1, vw0);
+                c11 = pext_smaqa(c11, va1, vw1);
+
+                a0 += 4; a1 += 4; w0 += 4; w1 += 4;
+            }
+            for (; k < K4; k++) {
+                uint32_t va0 = *a0++, va1 = *a1++, vw0 = *w0++, vw1 = *w1++;
+                c00 = pext_smaqa(c00, va0, vw0);
+                c01 = pext_smaqa(c01, va0, vw1);
+                c10 = pext_smaqa(c10, va1, vw0);
+                c11 = pext_smaqa(c11, va1, vw1);
+            }
+
+            float s0 = combined_scale[m],     b0 = bias_adj[m];
+            float s1 = combined_scale[m + 1], b1 = bias_adj[m + 1];
+            y0[m]     = requant_one(c00, s0, b0, has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+            y0[m + 1] = requant_one(c01, s1, b1, has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+            y1[m]     = requant_one(c10, s0, b0, has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+            y1[m + 1] = requant_one(c11, s1, b1, has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+        }
+        if (m < M) {
+            const uint32_t *w0 = (const uint32_t *)(W + (size_t)m * K);
+            int32_t c00 = 0, c10 = 0;
+            for (int k = 0; k < K4; k++) {
+                uint32_t vw = w0[k];
+                c00 = pext_smaqa(c00, a0_base[k], vw);
+                c10 = pext_smaqa(c10, a1_base[k], vw);
+            }
+            float s0 = combined_scale[m], b0 = bias_adj[m];
+            y0[m] = requant_one(c00, s0, b0, has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+            y1[m] = requant_one(c10, s0, b0, has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+        }
+    }
+
+    /* Odd N tail (also serves FC layers with N=1) */
+    for (; n < N; n++) {
+        const uint32_t *a0_base = (const uint32_t *)(A + (size_t)n * K);
+        int8_t *y0 = Y + (size_t)n * M_stride;
+        int m = 0;
+        for (; m + 1 < M; m += 2) {
+            const uint32_t *w0 = (const uint32_t *)(W + (size_t)m * K);
+            const uint32_t *w1 = (const uint32_t *)(W + (size_t)(m + 1) * K);
+            const uint32_t *a0 = a0_base;
+            int32_t c0 = 0, c1 = 0;
+            int k = 0;
+            for (; k < K4_u4; k += 4) {
+                uint32_t va = a0[0]; c0 = pext_smaqa(c0, va, w0[0]); c1 = pext_smaqa(c1, va, w1[0]);
+                va = a0[1];          c0 = pext_smaqa(c0, va, w0[1]); c1 = pext_smaqa(c1, va, w1[1]);
+                va = a0[2];          c0 = pext_smaqa(c0, va, w0[2]); c1 = pext_smaqa(c1, va, w1[2]);
+                va = a0[3];          c0 = pext_smaqa(c0, va, w0[3]); c1 = pext_smaqa(c1, va, w1[3]);
+                a0 += 4; w0 += 4; w1 += 4;
+            }
+            for (; k < K4; k++) {
+                uint32_t va = *a0++;
+                c0 = pext_smaqa(c0, va, *w0++);
+                c1 = pext_smaqa(c1, va, *w1++);
+            }
+            y0[m]     = requant_one(c0, combined_scale[m],     bias_adj[m],
+                                    has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+            y0[m + 1] = requant_one(c1, combined_scale[m + 1], bias_adj[m + 1],
+                                    has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+        }
+        if (m < M) {
+            const uint32_t *w0 = (const uint32_t *)(W + (size_t)m * K);
+            int32_t c0 = 0;
+            for (int k = 0; k < K4; k++) c0 = pext_smaqa(c0, a0_base[k], w0[k]);
+            y0[m] = requant_one(c0, combined_scale[m], bias_adj[m],
+                                has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+        }
+    }
+}
+```
+
+### 3.3 Operator 2: Depthwise k×k Conv (`sunpkd820/831` + `kmabb/kmatt`)
+
+```c
+static void pext_dwconv2d_s8_requant(
+    const int8_t *in, const int8_t *w_tap, int8_t *out,
+    int Hin, int Win, int Hout, int Wout, int C_pad, int8_t zp_in,
+    int kh, int kw, int stride, int pad,
+    const float *combined_scale, const float *bias_adj,
+    int has_act, const int8_t *act_lut, float lut_scale, float lut_offset,
+    float inv_s_out, int zp_out)
+{
+    const int C4 = C_pad >> 2;
+    const int n_taps = kh * kw;
+    const uint32_t *w_tap4 = (const uint32_t *)w_tap;
+
+    uint32_t zp_stack[512];
+    uint32_t *zp_row = (C4 <= 512) ? zp_stack : (uint32_t *)malloc((size_t)C_pad);
+    memset(zp_row, (uint8_t)zp_in, (size_t)C_pad);
+
+    const uint32_t *ptrs[25];
+
+    for (int oy = 0; oy < Hout; oy++) {
+        int iy0 = oy * stride - pad;
+        for (int ox = 0; ox < Wout; ox++) {
+            int ix0 = ox * stride - pad;
+            int t = 0;
+            for (int ky = 0; ky < kh; ky++) {
+                int iy = iy0 + ky;
+                for (int kx = 0; kx < kw; kx++, t++) {
+                    int ix = ix0 + kx;
+                    if ((unsigned)iy < (unsigned)Hin && (unsigned)ix < (unsigned)Win) {
+                        ptrs[t] = (const uint32_t *)(in + ((size_t)iy * Win + ix) * C_pad);
+                    } else {
+                        ptrs[t] = zp_row;
+                    }
+                }
+            }
+
+            uint32_t *dst4 = (uint32_t *)(out + ((size_t)oy * Wout + ox) * C_pad);
+            for (int c4 = 0; c4 < C4; c4++) {
+                int32_t a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+                const uint32_t *wt = w_tap4 + c4;
+
+                if (n_taps == 9) {
+                    for (int k = 0; k < 9; k++) {
+                        uint32_t x4 = ptrs[k][c4];
+                        uint32_t w4 = wt[k * C4];
+                        uint32_t x20 = pext_sunpkd820(x4), x31 = pext_sunpkd831(x4);
+                        uint32_t w20 = pext_sunpkd820(w4), w31 = pext_sunpkd831(w4);
+                        a0 = pext_kmabb(a0, x20, w20);
+                        a2 = pext_kmatt(a2, x20, w20);
+                        a1 = pext_kmabb(a1, x31, w31);
+                        a3 = pext_kmatt(a3, x31, w31);
+                    }
+                } else {
+                    for (int k = 0; k < n_taps; k++) {
+                        uint32_t x4 = ptrs[k][c4];
+                        uint32_t w4 = wt[k * C4];
+                        uint32_t x20 = pext_sunpkd820(x4), x31 = pext_sunpkd831(x4);
+                        uint32_t w20 = pext_sunpkd820(w4), w31 = pext_sunpkd831(w4);
+                        a0 = pext_kmabb(a0, x20, w20);
+                        a2 = pext_kmatt(a2, x20, w20);
+                        a1 = pext_kmabb(a1, x31, w31);
+                        a3 = pext_kmatt(a3, x31, w31);
+                    }
+                }
+
+                int c = c4 << 2;
+                int8_t y0 = requant_one(a0, combined_scale[c + 0], bias_adj[c + 0], has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+                int8_t y1 = requant_one(a1, combined_scale[c + 1], bias_adj[c + 1], has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+                int8_t y2 = requant_one(a2, combined_scale[c + 2], bias_adj[c + 2], has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+                int8_t y3 = requant_one(a3, combined_scale[c + 3], bias_adj[c + 3], has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+
+                dst4[c4] = ((uint32_t)(uint8_t)y0)
+                         | ((uint32_t)(uint8_t)y1 << 8)
+                         | ((uint32_t)(uint8_t)y2 << 16)
+                         | ((uint32_t)(uint8_t)y3 << 24);
+            }
+        }
+    }
+
+    if (zp_row != zp_stack) free(zp_row);
+}
+```
+
+### 3.4 Operator 3: MaxPool2d (`smax8`)
+
+```c
+static void pext_maxpool2d_s8(
+    const int8_t *in, int8_t *out,
+    int Hin, int Win, int Hout, int Wout, int C_pad, int k, int stride, int pad)
+{
+    const int C4 = C_pad >> 2;
+    const int C4_u4 = C4 & ~3;
+
+    for (int oy = 0; oy < Hout; oy++) {
+        int iy0 = oy * stride - pad;
+        int iy_start = iy0 < 0 ? 0 : iy0;
+        int iy_end = iy0 + k;
+        if (iy_end > Hin) iy_end = Hin;
+
+        for (int ox = 0; ox < Wout; ox++) {
+            int ix0 = ox * stride - pad;
+            int ix_start = ix0 < 0 ? 0 : ix0;
+            int ix_end = ix0 + k;
+            if (ix_end > Win) ix_end = Win;
+
+            uint32_t *dst = (uint32_t *)(out + ((size_t)oy * Wout + ox) * C_pad);
+            memset(dst, 0x80, (size_t)C_pad);
+
+            for (int iy = iy_start; iy < iy_end; iy++) {
+                for (int ix = ix_start; ix < ix_end; ix++) {
+                    const uint32_t *src = (const uint32_t *)(in + ((size_t)iy * Win + ix) * C_pad);
+                    int c = 0;
+                    for (; c < C4_u4; c += 4) {
+                        dst[c]     = pext_smax8(dst[c],     src[c]);
+                        dst[c + 1] = pext_smax8(dst[c + 1], src[c + 1]);
+                        dst[c + 2] = pext_smax8(dst[c + 2], src[c + 2]);
+                        dst[c + 3] = pext_smax8(dst[c + 3], src[c + 3]);
+                    }
+                    for (; c < C4; c++) {
+                        dst[c] = pext_smax8(dst[c], src[c]);
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+### 3.5 Operator 4: Residual Add & Fused `Add+ReLU` (`pkbb16/tt16`, `sunpkd820/831`, `sub16`, `kmada`, `maxw`, `sclip32`)
+
+```c
+static void pext_ew_add_s8(
+    const int8_t *a, const int8_t *b, int8_t *out, int len,
+    float sa, int zpa, float sb, int zpb, float sy, int zpy, int fuse_relu)
+{
+    int32_t ra_i = fast_round_i32((sa / sy) * 4096.0f);
+    int32_t rb_i = fast_round_i32((sb / sy) * 4096.0f);
+
+    if (ra_i >= -32768 && ra_i <= 32767 && rb_i >= -32768 && rb_i <= 32767) {
+        const uint32_t zpa_pair = pext_pkbb16((uint32_t)zpa, (uint32_t)zpa);
+        const uint32_t zpb_pair = pext_pkbb16((uint32_t)zpb, (uint32_t)zpb);
+        const uint32_t coeff = pext_pkbb16((uint32_t)(uint16_t)(int16_t)rb_i,
+                                           (uint32_t)(uint16_t)(int16_t)ra_i);
+        const int32_t bias_q12 = (zpy << 12) + 2048;
+        const int32_t min_q = fuse_relu ? zpy : -128;
+
+        const uint32_t *a4 = (const uint32_t *)a;
+        const uint32_t *b4 = (const uint32_t *)b;
+        uint32_t *o4 = (uint32_t *)out;
+        const int n4 = len >> 2;
+
+        for (int i = 0; i < n4; i++) {
+            uint32_t va = a4[i], vb = b4[i];
+            uint32_t da20 = pext_sub16(pext_sunpkd820(va), zpa_pair);
+            uint32_t da31 = pext_sub16(pext_sunpkd831(va), zpa_pair);
+            uint32_t db20 = pext_sub16(pext_sunpkd820(vb), zpb_pair);
+            uint32_t db31 = pext_sub16(pext_sunpkd831(vb), zpb_pair);
+
+            uint32_t p0 = pext_pkbb16(db20, da20);
+            uint32_t p1 = pext_pkbb16(db31, da31);
+            uint32_t p2 = pext_pktt16(db20, da20);
+            uint32_t p3 = pext_pktt16(db31, da31);
+
+            int32_t r0 = pext_sclip8(pext_maxw(pext_kmada(bias_q12, p0, coeff) >> 12, min_q));
+            int32_t r1 = pext_sclip8(pext_maxw(pext_kmada(bias_q12, p1, coeff) >> 12, min_q));
+            int32_t r2 = pext_sclip8(pext_maxw(pext_kmada(bias_q12, p2, coeff) >> 12, min_q));
+            int32_t r3 = pext_sclip8(pext_maxw(pext_kmada(bias_q12, p3, coeff) >> 12, min_q));
+
+            o4[i] = ((uint32_t)(uint8_t)r0)
+                  | ((uint32_t)(uint8_t)r1 << 8)
+                  | ((uint32_t)(uint8_t)r2 << 16)
+                  | ((uint32_t)(uint8_t)r3 << 24);
+        }
+        for (int i = n4 << 2; i < len; i++) {
+            int32_t acc = bias_q12 + ((int32_t)a[i] - zpa) * ra_i + ((int32_t)b[i] - zpb) * rb_i;
+            out[i] = (int8_t)pext_sclip8(pext_maxw(acc >> 12, min_q));
+        }
+    } else {
+        float ra = sa / sy, rb = sb / sy;
+        int32_t min_q = fuse_relu ? zpy : -128;
+        for (int i = 0; i < len; i++) {
+            float v = ((float)a[i] - zpa) * ra + ((float)b[i] - zpb) * rb + zpy;
+            out[i] = (int8_t)pext_sclip8(pext_maxw(fast_round_i32(v), min_q));
+        }
+    }
+}
+```
+
+### 3.6 Operators 5–7: GlobalAveragePool, Requantize, and Dequantize
+
+```c
+static void pext_global_avgpool_s8(
+    const int8_t *in, int8_t *out, int H, int W, int C_pad,
+    float s_in, int zp_in, float s_out, int zp_out)
+{
+    const int HW = H * W;
+    const int C4 = C_pad >> 2;
+    const float mult = s_in / (s_out * (float)HW);
+    const int32_t zp_sum = zp_in * HW;
+
+    for (int c4 = 0; c4 < C4; c4++) {
+        int32_t s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+        const uint32_t *p = ((const uint32_t *)in) + c4;
+        for (int n = 0; n < HW; n++) {
+            uint32_t v = p[(size_t)n * C4];
+            uint32_t d20 = pext_sunpkd820(v);
+            uint32_t d31 = pext_sunpkd831(v);
+            s0 += (int16_t)(d20 & 0xFFFF);
+            s2 += (int16_t)(d20 >> 16);
+            s1 += (int16_t)(d31 & 0xFFFF);
+            s3 += (int16_t)(d31 >> 16);
+        }
+        int32_t y0 = pext_sclip8(fast_round_i32((float)(s0 - zp_sum) * mult) + zp_out);
+        int32_t y1 = pext_sclip8(fast_round_i32((float)(s1 - zp_sum) * mult) + zp_out);
+        int32_t y2 = pext_sclip8(fast_round_i32((float)(s2 - zp_sum) * mult) + zp_out);
+        int32_t y3 = pext_sclip8(fast_round_i32((float)(s3 - zp_sum) * mult) + zp_out);
+        ((uint32_t *)out)[c4] = ((uint32_t)(uint8_t)y0)
+                              | ((uint32_t)(uint8_t)y1 << 8)
+                              | ((uint32_t)(uint8_t)y2 << 16)
+                              | ((uint32_t)(uint8_t)y3 << 24);
+    }
+}
+
+static void pext_requant_s8(
+    const int8_t *in, int8_t *out, int len,
+    float s_in, int zp_in, float s_out, int zp_out)
+{
+    if (fabsf(s_in - s_out) < 1e-7f && zp_in == zp_out) {
+        memcpy(out, in, (size_t)len);
+        return;
+    }
+    int32_t r_q12 = fast_round_i32((s_in / s_out) * 4096.0f);
+    int32_t bias_q12 = (zp_out << 12) + 2048;
+    const uint32_t zp_pair = pext_pkbb16((uint32_t)zp_in, (uint32_t)zp_in);
+
+    const uint32_t *src4 = (const uint32_t *)in;
+    uint32_t *dst4 = (uint32_t *)out;
+    int n4 = len >> 2;
+    for (int i = 0; i < n4; i++) {
+        uint32_t v = src4[i];
+        uint32_t d20 = pext_sub16(pext_sunpkd820(v), zp_pair);
+        uint32_t d31 = pext_sub16(pext_sunpkd831(v), zp_pair);
+        int32_t x0 = (int16_t)(d20 & 0xFFFF);
+        int32_t x1 = (int16_t)(d31 & 0xFFFF);
+        int32_t x2 = (int16_t)(d20 >> 16);
+        int32_t x3 = (int16_t)(d31 >> 16);
+
+        int32_t y0 = pext_sclip8((bias_q12 + x0 * r_q12) >> 12);
+        int32_t y1 = pext_sclip8((bias_q12 + x1 * r_q12) >> 12);
+        int32_t y2 = pext_sclip8((bias_q12 + x2 * r_q12) >> 12);
+        int32_t y3 = pext_sclip8((bias_q12 + x3 * r_q12) >> 12);
+
+        dst4[i] = ((uint32_t)(uint8_t)y0)
+                | ((uint32_t)(uint8_t)y1 << 8)
+                | ((uint32_t)(uint8_t)y2 << 16)
+                | ((uint32_t)(uint8_t)y3 << 24);
+    }
+    for (int i = n4 << 2; i < len; i++) {
+        int32_t acc = bias_q12 + ((int32_t)in[i] - zp_in) * r_q12;
+        out[i] = (int8_t)pext_sclip8(acc >> 12);
+    }
+}
+
+static void pext_dequantize_s8_f32(
+    const int8_t *in, float *out, int len, float scale, int zp)
+{
+    const uint32_t zp_pair = pext_pkbb16((uint32_t)zp, (uint32_t)zp);
+    const uint32_t *src4 = (const uint32_t *)in;
+    int n4 = len >> 2;
+    for (int i = 0; i < n4; i++) {
+        uint32_t v = src4[i];
+        uint32_t d20 = pext_sub16(pext_sunpkd820(v), zp_pair);
+        uint32_t d31 = pext_sub16(pext_sunpkd831(v), zp_pair);
+        out[i * 4 + 0] = (float)(int16_t)(d20 & 0xFFFF) * scale;
+        out[i * 4 + 1] = (float)(int16_t)(d31 & 0xFFFF) * scale;
+        out[i * 4 + 2] = (float)(int16_t)(d20 >> 16) * scale;
+        out[i * 4 + 3] = (float)(int16_t)(d31 >> 16) * scale;
+    }
+    for (int i = n4 << 2; i < len; i++) {
+        out[i] = (float)((int32_t)in[i] - zp) * scale;
+    }
+}
+```
 
 ---
 

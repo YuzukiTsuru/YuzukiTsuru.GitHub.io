@@ -6,7 +6,7 @@ tags: [Allwinner, V821, RISC-V, Andes, P-Extension, SIMD, ONNX, YOLOv5, ResNet, 
 
 全志 V821 没有独立 NPU，官方宣传的“AI 算子加速”来自主核 **Andes A27L2** 内建的 **RISC-V P 扩展（Packed-SIMD DSP `p0p5`）**、半精度浮点 `zfh1p0` 与晶心定制扩展 `xandes5p0`。
 
-这篇文章记录完整的研究与实现过程：先拆解原厂闭源人形检测库 `aw_person_detection_v821.h`（`libnn_p.so`）弄清它究竟用了哪些硬件指令，接着**完全不调用 `libnn_p` 等第三方推理库**，从零手写 13 条 RISC-V P 扩展算子和一个 108 KiB 的 ONNX INT8 轻量运行时，在 **Avaota F1（V821B，64 MiB DDR2）** 上跑通 **YOLOv5m（2117 万参数）**、**ResNet-18（1168 万参数）** 与 **MobileNetV2（349 万参数）** 三个真实 ONNX 模型，最后给出 64 MiB 内存下应对 `size_pool` 挤占的两套方案，以及逐字节对齐的纯 RV32IMAFDC 标量对比数据。
+这篇文章记录完整的研究与实现过程：先拆解原厂人形检测库 `aw_person_detection_v821.h`（`libnn_p.so`）弄清它究竟用了哪些硬件指令，接着手写 13 条 RISC-V P 扩展算子和一个 108 KiB 的 ONNX INT8 轻量运行时，在 **Avaota F1（V821B，64 MiB DDR2）** 上跑通 **YOLOv5m（2117 万参数）**、**ResNet-18（1168 万参数）** 与 **MobileNetV2（349 万参数）** 三个真实 ONNX 模型，最后给出 64 MiB 内存下应对 `size_pool` 挤占的两套方案，以及逐字节对齐的纯 RV32IMAFDC 标量对比数据。
 
 ---
 
@@ -43,7 +43,7 @@ Tag_RISCV_arch: "rv32i2p0_m2p0_a2p0_f2p0_d2p0_c2p0_p0p5_zfh1p0_xandes5p0"
 
 # 二、工具链陷阱与手写 13 条 P 扩展指令
 
-弄清硬件无需解锁后，下一步是脱离 `libnn_p`，自己手写 P 扩展算子并验证真实加速比。
+弄清硬件无需解锁后，下一步是自己手写 P 扩展算子并验证真实加速比。
 
 ### 2.1 GCC `-mext-dsp` 的两种写法与标量对照陷阱
 
@@ -175,17 +175,183 @@ static inline int32_t asm_smaqa(int32_t acc, uint32_t a, uint32_t b) {
 
 ---
 
-# 三、核心算子实现细节与反汇编验证
+# 三、全部算子的完整实现代码与反汇编验证
 
-### 3.1 NHWC 对齐与输入零点吸收
+### 3.1 NHWC 对齐、输入零点吸收与公共指令封装
 
 三个模型在离线编译时统一转换成 **NHWC（`[H, W, C_pad]`）**，所有通道步长向上对齐到 4 的倍数（输入 `C=3→4`，YOLOv5 检测头 `C=255→256`）。这样每个空间像素的起始地址天然 4 字节对齐，内循环可以直接用 `uint32_t *` 打包读取。
 
 非对称激活 `(x_q - zp_in)` 与逐通道权重 `w_q[oc]` 做卷积时，离线把 `-zp_in * sum(w_q[oc])` 预吸收进 `bias_adj[oc]`，内循环变成纯 `smaqa` 点积，零点减法彻底移出循环。`im2col` 边界填充值必须填 `zp_in` 而不能填 `0`，否则边缘会引入 `-zp_in * s_in` 的虚假偏置。
 
-### 3.2 Conv / FC：`2×2` 分块 + 4 路展开 `smaqa` + 1024 项激活 LUT
+首先在 `src/ops_pext.c` 顶部封装 13 条 Andes P 扩展指令、硬件浮点取整 `fcvt.w.s` 与统一的重定量化/1024 项激活 LUT 尾段（同一套代码通吃 YOLOv5m 的 **SiLU**、ResNet-18 的 **ReLU** 和 MobileNetV2 的 **ReLU6**）：
 
-`2×2` 输出分块同时维护 4 个累加器（2 像素 × 2 输出通道），访存指令减半。再沿 `K` 方向 4 路展开（每次 16 字节），GCC 10.4.0 自动生成了零停顿的双缓冲流水（`build/riscv/ops_pext.o` 实测反汇编）：
+```c
+#include <nds_intrinsic.h>
+
+static inline int32_t fast_round_i32(float x) {
+    int32_t r;
+    __asm__("fcvt.w.s %0, %1, rne" : "=r"(r) : "f"(x));
+    return r;
+}
+
+static inline int32_t  pext_smaqa(int32_t acc, uint32_t a, uint32_t b) { return __nds__smaqa(acc, a, b); }
+static inline int32_t  pext_kmabb(int32_t acc, uint32_t a, uint32_t b) { return __nds__kmabb(acc, a, b); }
+static inline int32_t  pext_kmatt(int32_t acc, uint32_t a, uint32_t b) { return __nds__kmatt(acc, a, b); }
+static inline int32_t  pext_kmada(int32_t acc, uint32_t a, uint32_t b) { return __nds__kmada(acc, a, b); }
+static inline int32_t  pext_sclip8(int32_t x)                          { return __nds__sclip32(x, 7); }
+static inline uint32_t pext_uclip10(int32_t x)                         { return (uint32_t)__nds__uclip32(x, 10); }
+static inline uint32_t pext_smax8(uint32_t a, uint32_t b)              { return __nds__smax8(a, b); }
+static inline int32_t  pext_maxw(int32_t a, int32_t b)                 { return __nds__maxw(a, b); }
+static inline uint32_t pext_pkbb16(uint32_t a, uint32_t b)             { return __nds__pkbb16(a, b); }
+static inline uint32_t pext_pktt16(uint32_t a, uint32_t b)             { return __nds__pktt16(a, b); }
+static inline uint32_t pext_sunpkd820(uint32_t a)                      { return __nds__sunpkd820(a); }
+static inline uint32_t pext_sunpkd831(uint32_t a)                      { return __nds__sunpkd831(a); }
+static inline uint32_t pext_sub16(uint32_t a, uint32_t b)              { return __nds__sub16(a, b); }
+
+static inline int8_t requant_one(
+    int32_t acc, float scale, float bias,
+    int has_act, const int8_t *act_lut, float lut_scale, float lut_offset,
+    float inv_s_out, int zp_out)
+{
+    float val = (float)acc * scale + bias;
+    if (has_act) {
+        int32_t idx = fast_round_i32(val * lut_scale + lut_offset);
+        return act_lut[pext_uclip10(idx)];
+    } else {
+        int32_t q = fast_round_i32(val * inv_s_out) + zp_out;
+        return (int8_t)pext_sclip8(q);
+    }
+}
+```
+
+### 3.2 算子 1：Conv 1×1 / k×k / FC（`2×2` 分块 + 4 路展开 `smaqa`）
+
+`2×2` 输出分块同时维护 4 个累加器（2 像素 × 2 输出通道），访存指令减半。再沿 `K` 方向 4 路展开（每次 16 字节），全连接层（`Gemm 512→1000` / `1280→1000`）直接以 `N = 1` 复用下面的奇数 `N` 分支：
+
+```c
+static void pext_gemm_s8_requant(
+    const int8_t *A, const int8_t *W, int8_t *Y,
+    int N, int M, int K, int M_stride,
+    const float *combined_scale, const float *bias_adj,
+    int has_act, const int8_t *act_lut, float lut_scale, float lut_offset,
+    float inv_s_out, int zp_out)
+{
+    const int K4 = K >> 2;
+    const int K4_u4 = K4 & ~3;
+    int n = 0;
+
+    for (; n + 1 < N; n += 2) {
+        const uint32_t *a0_base = (const uint32_t *)(A + (size_t)n * K);
+        const uint32_t *a1_base = (const uint32_t *)(A + (size_t)(n + 1) * K);
+        int8_t *y0 = Y + (size_t)n * M_stride;
+        int8_t *y1 = Y + (size_t)(n + 1) * M_stride;
+
+        int m = 0;
+        for (; m + 1 < M; m += 2) {
+            const uint32_t *w0 = (const uint32_t *)(W + (size_t)m * K);
+            const uint32_t *w1 = (const uint32_t *)(W + (size_t)(m + 1) * K);
+            const uint32_t *a0 = a0_base;
+            const uint32_t *a1 = a1_base;
+
+            int32_t c00 = 0, c01 = 0, c10 = 0, c11 = 0;
+            int k = 0;
+
+            for (; k < K4_u4; k += 4) {
+                uint32_t va0 = a0[0], va1 = a1[0], vw0 = w0[0], vw1 = w1[0];
+                c00 = pext_smaqa(c00, va0, vw0);
+                c01 = pext_smaqa(c01, va0, vw1);
+                c10 = pext_smaqa(c10, va1, vw0);
+                c11 = pext_smaqa(c11, va1, vw1);
+
+                va0 = a0[1]; va1 = a1[1]; vw0 = w0[1]; vw1 = w1[1];
+                c00 = pext_smaqa(c00, va0, vw0);
+                c01 = pext_smaqa(c01, va0, vw1);
+                c10 = pext_smaqa(c10, va1, vw0);
+                c11 = pext_smaqa(c11, va1, vw1);
+
+                va0 = a0[2]; va1 = a1[2]; vw0 = w0[2]; vw1 = w1[2];
+                c00 = pext_smaqa(c00, va0, vw0);
+                c01 = pext_smaqa(c01, va0, vw1);
+                c10 = pext_smaqa(c10, va1, vw0);
+                c11 = pext_smaqa(c11, va1, vw1);
+
+                va0 = a0[3]; va1 = a1[3]; vw0 = w0[3]; vw1 = w1[3];
+                c00 = pext_smaqa(c00, va0, vw0);
+                c01 = pext_smaqa(c01, va0, vw1);
+                c10 = pext_smaqa(c10, va1, vw0);
+                c11 = pext_smaqa(c11, va1, vw1);
+
+                a0 += 4; a1 += 4; w0 += 4; w1 += 4;
+            }
+            for (; k < K4; k++) {
+                uint32_t va0 = *a0++, va1 = *a1++, vw0 = *w0++, vw1 = *w1++;
+                c00 = pext_smaqa(c00, va0, vw0);
+                c01 = pext_smaqa(c01, va0, vw1);
+                c10 = pext_smaqa(c10, va1, vw0);
+                c11 = pext_smaqa(c11, va1, vw1);
+            }
+
+            float s0 = combined_scale[m],     b0 = bias_adj[m];
+            float s1 = combined_scale[m + 1], b1 = bias_adj[m + 1];
+            y0[m]     = requant_one(c00, s0, b0, has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+            y0[m + 1] = requant_one(c01, s1, b1, has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+            y1[m]     = requant_one(c10, s0, b0, has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+            y1[m + 1] = requant_one(c11, s1, b1, has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+        }
+        if (m < M) {
+            const uint32_t *w0 = (const uint32_t *)(W + (size_t)m * K);
+            int32_t c00 = 0, c10 = 0;
+            for (int k = 0; k < K4; k++) {
+                uint32_t vw = w0[k];
+                c00 = pext_smaqa(c00, a0_base[k], vw);
+                c10 = pext_smaqa(c10, a1_base[k], vw);
+            }
+            float s0 = combined_scale[m], b0 = bias_adj[m];
+            y0[m] = requant_one(c00, s0, b0, has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+            y1[m] = requant_one(c10, s0, b0, has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+        }
+    }
+
+    /* 奇数 N 尾段（同时处理 ResNet / MobileNetV2 的 FC 层 N=1） */
+    for (; n < N; n++) {
+        const uint32_t *a0_base = (const uint32_t *)(A + (size_t)n * K);
+        int8_t *y0 = Y + (size_t)n * M_stride;
+        int m = 0;
+        for (; m + 1 < M; m += 2) {
+            const uint32_t *w0 = (const uint32_t *)(W + (size_t)m * K);
+            const uint32_t *w1 = (const uint32_t *)(W + (size_t)(m + 1) * K);
+            const uint32_t *a0 = a0_base;
+            int32_t c0 = 0, c1 = 0;
+            int k = 0;
+            for (; k < K4_u4; k += 4) {
+                uint32_t va = a0[0]; c0 = pext_smaqa(c0, va, w0[0]); c1 = pext_smaqa(c1, va, w1[0]);
+                va = a0[1];          c0 = pext_smaqa(c0, va, w0[1]); c1 = pext_smaqa(c1, va, w1[1]);
+                va = a0[2];          c0 = pext_smaqa(c0, va, w0[2]); c1 = pext_smaqa(c1, va, w1[2]);
+                va = a0[3];          c0 = pext_smaqa(c0, va, w0[3]); c1 = pext_smaqa(c1, va, w1[3]);
+                a0 += 4; w0 += 4; w1 += 4;
+            }
+            for (; k < K4; k++) {
+                uint32_t va = *a0++;
+                c0 = pext_smaqa(c0, va, *w0++);
+                c1 = pext_smaqa(c1, va, *w1++);
+            }
+            y0[m]     = requant_one(c0, combined_scale[m],     bias_adj[m],
+                                    has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+            y0[m + 1] = requant_one(c1, combined_scale[m + 1], bias_adj[m + 1],
+                                    has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+        }
+        if (m < M) {
+            const uint32_t *w0 = (const uint32_t *)(W + (size_t)m * K);
+            int32_t c0 = 0;
+            for (int k = 0; k < K4; k++) c0 = pext_smaqa(c0, a0_base[k], w0[k]);
+            y0[m] = requant_one(c0, combined_scale[m], bias_adj[m],
+                                has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+        }
+    }
+}
+```
+
+GCC 10.4.0 编译后在 `build/riscv/ops_pext.o` 中自动生成了零停顿的双缓冲流水：
 
 ```asm
  62a:   00442303        lw      t1,4(s0)        # 预取下一拍激活与权重
@@ -198,31 +364,304 @@ static inline int32_t asm_smaqa(int32_t acc, uint32_t a, uint32_t b) {
  644:   c9ce877f        smaqa   a4,t4,t3
 ```
 
-激活与重定量化放在尾段，用单条硬件浮点指令 `fcvt.w.s rd, fs1, rne` 取代 musl 的 `lrintf()`，再配合单周期 `uclip32(idx, 10)` 查 1 KiB 的 `act_lut[1024]`，同一套代码零改动通吃 YOLOv5m 的 **SiLU**、ResNet-18 的 **ReLU** 和 MobileNetV2 的 **ReLU6**。全连接层（`Gemm 512→1000` / `1280→1000`）在编译阶段直接映射为 `1×1` 特征图上的 `Conv 1×1`，自动走 `smaqa` 加速。
+### 3.3 算子 2：Depthwise k×k 卷积（`sunpkd820/831` + `kmabb/kmatt`）
 
-### 3.3 MobileNetV2 Depthwise 3×3：`sunpkd820/831` + `kmabb/kmatt`
-
-Depthwise 卷积每个通道独立卷积，不能跨通道做 `smaqa` 点积。本工程把 Depthwise 权重重排为 Tap-major 格式 `[9, C_pad]`，在通道维每次读 1 个字（4 通道），用 `sunpkd820`/`sunpkd831` 拆包成两组 `2×int16`，直接喂给单周期 16×16 乘加指令 `kmabb`（低半字）和 `kmatt`（高半字）：
+Depthwise 卷积每个通道独立计算，不能跨通道做 `smaqa` 点积。把 Depthwise 权重离线重排为 Tap-major 格式 `[kh * kw, C_pad]`，通道维每次 `lw` 载入 4 通道，用 `sunpkd820`/`sunpkd831` 拆包成两组 `2×int16`，直接喂给单周期 16×16 乘加指令 `kmabb`（低半字）和 `kmatt`（高半字）。边界像素通过预填 `zp_in` 的 `zp_row` 指针数组统一索引，内循环零分支：
 
 ```c
-for (int k = 0; k < 9; k++) {
-    uint32_t x4 = ptrs[k][c4];
-    uint32_t w4 = wt[k * C4];
-    uint32_t x20 = __nds__sunpkd820(x4), x31 = __nds__sunpkd831(x4);
-    uint32_t w20 = __nds__sunpkd820(w4), w31 = __nds__sunpkd831(w4);
-    a0 = __nds__kmabb(a0, x20, w20);
-    a2 = __nds__kmatt(a2, x20, w20);
-    a1 = __nds__kmabb(a1, x31, w31);
-    a3 = __nds__kmatt(a3, x31, w31);
+static void pext_dwconv2d_s8_requant(
+    const int8_t *in, const int8_t *w_tap, int8_t *out,
+    int Hin, int Win, int Hout, int Wout, int C_pad, int8_t zp_in,
+    int kh, int kw, int stride, int pad,
+    const float *combined_scale, const float *bias_adj,
+    int has_act, const int8_t *act_lut, float lut_scale, float lut_offset,
+    float inv_s_out, int zp_out)
+{
+    const int C4 = C_pad >> 2;
+    const int n_taps = kh * kw;
+    const uint32_t *w_tap4 = (const uint32_t *)w_tap;
+
+    uint32_t zp_stack[512];
+    uint32_t *zp_row = (C4 <= 512) ? zp_stack : (uint32_t *)malloc((size_t)C_pad);
+    memset(zp_row, (uint8_t)zp_in, (size_t)C_pad);
+
+    const uint32_t *ptrs[25];
+
+    for (int oy = 0; oy < Hout; oy++) {
+        int iy0 = oy * stride - pad;
+        for (int ox = 0; ox < Wout; ox++) {
+            int ix0 = ox * stride - pad;
+            int t = 0;
+            for (int ky = 0; ky < kh; ky++) {
+                int iy = iy0 + ky;
+                for (int kx = 0; kx < kw; kx++, t++) {
+                    int ix = ix0 + kx;
+                    if ((unsigned)iy < (unsigned)Hin && (unsigned)ix < (unsigned)Win) {
+                        ptrs[t] = (const uint32_t *)(in + ((size_t)iy * Win + ix) * C_pad);
+                    } else {
+                        ptrs[t] = zp_row;
+                    }
+                }
+            }
+
+            uint32_t *dst4 = (uint32_t *)(out + ((size_t)oy * Wout + ox) * C_pad);
+            for (int c4 = 0; c4 < C4; c4++) {
+                int32_t a0 = 0, a1 = 0, a2 = 0, a3 = 0;
+                const uint32_t *wt = w_tap4 + c4;
+
+                if (n_taps == 9) {
+                    for (int k = 0; k < 9; k++) {
+                        uint32_t x4 = ptrs[k][c4];
+                        uint32_t w4 = wt[k * C4];
+                        uint32_t x20 = pext_sunpkd820(x4), x31 = pext_sunpkd831(x4);
+                        uint32_t w20 = pext_sunpkd820(w4), w31 = pext_sunpkd831(w4);
+                        a0 = pext_kmabb(a0, x20, w20);
+                        a2 = pext_kmatt(a2, x20, w20);
+                        a1 = pext_kmabb(a1, x31, w31);
+                        a3 = pext_kmatt(a3, x31, w31);
+                    }
+                } else {
+                    for (int k = 0; k < n_taps; k++) {
+                        uint32_t x4 = ptrs[k][c4];
+                        uint32_t w4 = wt[k * C4];
+                        uint32_t x20 = pext_sunpkd820(x4), x31 = pext_sunpkd831(x4);
+                        uint32_t w20 = pext_sunpkd820(w4), w31 = pext_sunpkd831(w4);
+                        a0 = pext_kmabb(a0, x20, w20);
+                        a2 = pext_kmatt(a2, x20, w20);
+                        a1 = pext_kmabb(a1, x31, w31);
+                        a3 = pext_kmatt(a3, x31, w31);
+                    }
+                }
+
+                int c = c4 << 2;
+                int8_t y0 = requant_one(a0, combined_scale[c + 0], bias_adj[c + 0], has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+                int8_t y1 = requant_one(a1, combined_scale[c + 1], bias_adj[c + 1], has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+                int8_t y2 = requant_one(a2, combined_scale[c + 2], bias_adj[c + 2], has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+                int8_t y3 = requant_one(a3, combined_scale[c + 3], bias_adj[c + 3], has_act, act_lut, lut_scale, lut_offset, inv_s_out, zp_out);
+
+                dst4[c4] = ((uint32_t)(uint8_t)y0)
+                         | ((uint32_t)(uint8_t)y1 << 8)
+                         | ((uint32_t)(uint8_t)y2 << 16)
+                         | ((uint32_t)(uint8_t)y3 << 24);
+            }
+        }
+    }
+
+    if (zp_row != zp_stack) free(zp_row);
 }
 ```
 
-边界像素通过预填 `zp_in` 的 `zp_row` 指针数组统一索引，通道内循环零条件分支。实测 MobileNetV2 全部 17 层 DWConv 3×3 总耗时从 `356.75 ms` 压到 **`124.36 ms`（2.87×）**。
+实测 MobileNetV2 全部 17 层 DWConv 3×3 总耗时从 `356.75 ms` 压到 **`124.36 ms`（2.87×）**。
 
-### 3.4 残差 Add（含 ResNet `Add+ReLU`）与 MaxPool
+### 3.4 算子 3：MaxPool2d（`smax8` 4 路并行最大值）
 
-- **残差 Add**：把两个分支的缩放比转成 Q12 定点，用 `pkbb16` 把 `[rb | ra]` 拼进同一个寄存器，循环内用 `sunpkd820/831` + `sub16` 减零点、`pkbb16/tt16` 配对后，一条 `kmada` 同时算完两项乘加。ResNet-18 的 `Add + ReLU` 只需在移位后多插一条 `__nds__maxw(r, zpy)`，单周期融合 ReLU。
-- **MaxPool**：无论是 YOLOv5m SPPF 的 `5×5 s=1` 还是 ResNet-18 的 `3×3 s=2`，在 NHWC 下都按 4 路展开调用 `smax8`，一次比较 16 通道，实测加速 **3.99× ~ 4.75×**。
+无论是 YOLOv5m SPPF 的 `5×5 s=1` 还是 ResNet-18 的 `3×3 s=2`，在 NHWC 下都按 4 路展开调用 `smax8`，一次比较 16 通道，实测加速 **3.99× ~ 4.75×**：
+
+```c
+static void pext_maxpool2d_s8(
+    const int8_t *in, int8_t *out,
+    int Hin, int Win, int Hout, int Wout, int C_pad, int k, int stride, int pad)
+{
+    const int C4 = C_pad >> 2;
+    const int C4_u4 = C4 & ~3;
+
+    for (int oy = 0; oy < Hout; oy++) {
+        int iy0 = oy * stride - pad;
+        int iy_start = iy0 < 0 ? 0 : iy0;
+        int iy_end = iy0 + k;
+        if (iy_end > Hin) iy_end = Hin;
+
+        for (int ox = 0; ox < Wout; ox++) {
+            int ix0 = ox * stride - pad;
+            int ix_start = ix0 < 0 ? 0 : ix0;
+            int ix_end = ix0 + k;
+            if (ix_end > Win) ix_end = Win;
+
+            uint32_t *dst = (uint32_t *)(out + ((size_t)oy * Wout + ox) * C_pad);
+            memset(dst, 0x80, (size_t)C_pad); /* 0x80808080 = 四个 int8(-128) */
+
+            for (int iy = iy_start; iy < iy_end; iy++) {
+                for (int ix = ix_start; ix < ix_end; ix++) {
+                    const uint32_t *src = (const uint32_t *)(in + ((size_t)iy * Win + ix) * C_pad);
+                    int c = 0;
+                    for (; c < C4_u4; c += 4) {
+                        dst[c]     = pext_smax8(dst[c],     src[c]);
+                        dst[c + 1] = pext_smax8(dst[c + 1], src[c + 1]);
+                        dst[c + 2] = pext_smax8(dst[c + 2], src[c + 2]);
+                        dst[c + 3] = pext_smax8(dst[c + 3], src[c + 3]);
+                    }
+                    for (; c < C4; c++) {
+                        dst[c] = pext_smax8(dst[c], src[c]);
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+### 3.5 算子 4：残差 Add 与融合 `Add+ReLU`（`pkbb16/tt16` + `sunpkd820/831` + `sub16` + `kmada` + `maxw` + `sclip32`）
+
+把两个分支的缩放比转成 Q12 定点，用 `pkbb16` 把 `[rb | ra]` 拼进同一个寄存器。循环内用 `sunpkd820/831` 与 `sub16` 减零点、`pkbb16/tt16` 配对后，一条 `kmada` 同时算完两项乘加。ResNet-18 的 `Add + ReLU` 只需在移位后多插一条 `pext_maxw(..., min_q)`，单周期融合 ReLU：
+
+```c
+static void pext_ew_add_s8(
+    const int8_t *a, const int8_t *b, int8_t *out, int len,
+    float sa, int zpa, float sb, int zpb, float sy, int zpy, int fuse_relu)
+{
+    int32_t ra_i = fast_round_i32((sa / sy) * 4096.0f);
+    int32_t rb_i = fast_round_i32((sb / sy) * 4096.0f);
+
+    if (ra_i >= -32768 && ra_i <= 32767 && rb_i >= -32768 && rb_i <= 32767) {
+        const uint32_t zpa_pair = pext_pkbb16((uint32_t)zpa, (uint32_t)zpa);
+        const uint32_t zpb_pair = pext_pkbb16((uint32_t)zpb, (uint32_t)zpb);
+        const uint32_t coeff = pext_pkbb16((uint32_t)(uint16_t)(int16_t)rb_i,
+                                           (uint32_t)(uint16_t)(int16_t)ra_i);
+        const int32_t bias_q12 = (zpy << 12) + 2048;
+        const int32_t min_q = fuse_relu ? zpy : -128;
+
+        const uint32_t *a4 = (const uint32_t *)a;
+        const uint32_t *b4 = (const uint32_t *)b;
+        uint32_t *o4 = (uint32_t *)out;
+        const int n4 = len >> 2;
+
+        for (int i = 0; i < n4; i++) {
+            uint32_t va = a4[i], vb = b4[i];
+            uint32_t da20 = pext_sub16(pext_sunpkd820(va), zpa_pair);
+            uint32_t da31 = pext_sub16(pext_sunpkd831(va), zpa_pair);
+            uint32_t db20 = pext_sub16(pext_sunpkd820(vb), zpb_pair);
+            uint32_t db31 = pext_sub16(pext_sunpkd831(vb), zpb_pair);
+
+            uint32_t p0 = pext_pkbb16(db20, da20);
+            uint32_t p1 = pext_pkbb16(db31, da31);
+            uint32_t p2 = pext_pktt16(db20, da20);
+            uint32_t p3 = pext_pktt16(db31, da31);
+
+            int32_t r0 = pext_sclip8(pext_maxw(pext_kmada(bias_q12, p0, coeff) >> 12, min_q));
+            int32_t r1 = pext_sclip8(pext_maxw(pext_kmada(bias_q12, p1, coeff) >> 12, min_q));
+            int32_t r2 = pext_sclip8(pext_maxw(pext_kmada(bias_q12, p2, coeff) >> 12, min_q));
+            int32_t r3 = pext_sclip8(pext_maxw(pext_kmada(bias_q12, p3, coeff) >> 12, min_q));
+
+            o4[i] = ((uint32_t)(uint8_t)r0)
+                  | ((uint32_t)(uint8_t)r1 << 8)
+                  | ((uint32_t)(uint8_t)r2 << 16)
+                  | ((uint32_t)(uint8_t)r3 << 24);
+        }
+        for (int i = n4 << 2; i < len; i++) {
+            int32_t acc = bias_q12 + ((int32_t)a[i] - zpa) * ra_i + ((int32_t)b[i] - zpb) * rb_i;
+            out[i] = (int8_t)pext_sclip8(pext_maxw(acc >> 12, min_q));
+        }
+    } else {
+        float ra = sa / sy, rb = sb / sy;
+        int32_t min_q = fuse_relu ? zpy : -128;
+        for (int i = 0; i < len; i++) {
+            float v = ((float)a[i] - zpa) * ra + ((float)b[i] - zpb) * rb + zpy;
+            out[i] = (int8_t)pext_sclip8(pext_maxw(fast_round_i32(v), min_q));
+        }
+    }
+}
+```
+
+### 3.6 算子 5~7：GlobalAveragePool、Concat 重定量化与检测头反量化
+
+这三个辅助算子均采用 4 字节打包读取配合 `sunpkd820`/`sunpkd831`、`pkbb16`、`sub16` 与 `sclip32` 实现：
+
+```c
+/* GlobalAveragePool NHWC [H, W, C_pad] -> [1, 1, C_pad] */
+static void pext_global_avgpool_s8(
+    const int8_t *in, int8_t *out, int H, int W, int C_pad,
+    float s_in, int zp_in, float s_out, int zp_out)
+{
+    const int HW = H * W;
+    const int C4 = C_pad >> 2;
+    const float mult = s_in / (s_out * (float)HW);
+    const int32_t zp_sum = zp_in * HW;
+
+    for (int c4 = 0; c4 < C4; c4++) {
+        int32_t s0 = 0, s1 = 0, s2 = 0, s3 = 0;
+        const uint32_t *p = ((const uint32_t *)in) + c4;
+        for (int n = 0; n < HW; n++) {
+            uint32_t v = p[(size_t)n * C4];
+            uint32_t d20 = pext_sunpkd820(v);
+            uint32_t d31 = pext_sunpkd831(v);
+            s0 += (int16_t)(d20 & 0xFFFF);
+            s2 += (int16_t)(d20 >> 16);
+            s1 += (int16_t)(d31 & 0xFFFF);
+            s3 += (int16_t)(d31 >> 16);
+        }
+        int32_t y0 = pext_sclip8(fast_round_i32((float)(s0 - zp_sum) * mult) + zp_out);
+        int32_t y1 = pext_sclip8(fast_round_i32((float)(s1 - zp_sum) * mult) + zp_out);
+        int32_t y2 = pext_sclip8(fast_round_i32((float)(s2 - zp_sum) * mult) + zp_out);
+        int32_t y3 = pext_sclip8(fast_round_i32((float)(s3 - zp_sum) * mult) + zp_out);
+        ((uint32_t *)out)[c4] = ((uint32_t)(uint8_t)y0)
+                              | ((uint32_t)(uint8_t)y1 << 8)
+                              | ((uint32_t)(uint8_t)y2 << 16)
+                              | ((uint32_t)(uint8_t)y3 << 24);
+    }
+}
+
+/* Concat 分支重定量化（Q12 定点缩放） */
+static void pext_requant_s8(
+    const int8_t *in, int8_t *out, int len,
+    float s_in, int zp_in, float s_out, int zp_out)
+{
+    if (fabsf(s_in - s_out) < 1e-7f && zp_in == zp_out) {
+        memcpy(out, in, (size_t)len);
+        return;
+    }
+    int32_t r_q12 = fast_round_i32((s_in / s_out) * 4096.0f);
+    int32_t bias_q12 = (zp_out << 12) + 2048;
+    const uint32_t zp_pair = pext_pkbb16((uint32_t)zp_in, (uint32_t)zp_in);
+
+    const uint32_t *src4 = (const uint32_t *)in;
+    uint32_t *dst4 = (uint32_t *)out;
+    int n4 = len >> 2;
+    for (int i = 0; i < n4; i++) {
+        uint32_t v = src4[i];
+        uint32_t d20 = pext_sub16(pext_sunpkd820(v), zp_pair);
+        uint32_t d31 = pext_sub16(pext_sunpkd831(v), zp_pair);
+        int32_t x0 = (int16_t)(d20 & 0xFFFF);
+        int32_t x1 = (int16_t)(d31 & 0xFFFF);
+        int32_t x2 = (int16_t)(d20 >> 16);
+        int32_t x3 = (int16_t)(d31 >> 16);
+
+        int32_t y0 = pext_sclip8((bias_q12 + x0 * r_q12) >> 12);
+        int32_t y1 = pext_sclip8((bias_q12 + x1 * r_q12) >> 12);
+        int32_t y2 = pext_sclip8((bias_q12 + x2 * r_q12) >> 12);
+        int32_t y3 = pext_sclip8((bias_q12 + x3 * r_q12) >> 12);
+
+        dst4[i] = ((uint32_t)(uint8_t)y0)
+                | ((uint32_t)(uint8_t)y1 << 8)
+                | ((uint32_t)(uint8_t)y2 << 16)
+                | ((uint32_t)(uint8_t)y3 << 24);
+    }
+    for (int i = n4 << 2; i < len; i++) {
+        int32_t acc = bias_q12 + ((int32_t)in[i] - zp_in) * r_q12;
+        out[i] = (int8_t)pext_sclip8(acc >> 12);
+    }
+}
+
+/* 检测头 / 分类输出反量化 int8 -> float32 */
+static void pext_dequantize_s8_f32(
+    const int8_t *in, float *out, int len, float scale, int zp)
+{
+    const uint32_t zp_pair = pext_pkbb16((uint32_t)zp, (uint32_t)zp);
+    const uint32_t *src4 = (const uint32_t *)in;
+    int n4 = len >> 2;
+    for (int i = 0; i < n4; i++) {
+        uint32_t v = src4[i];
+        uint32_t d20 = pext_sub16(pext_sunpkd820(v), zp_pair);
+        uint32_t d31 = pext_sub16(pext_sunpkd831(v), zp_pair);
+        out[i * 4 + 0] = (float)(int16_t)(d20 & 0xFFFF) * scale;
+        out[i * 4 + 1] = (float)(int16_t)(d31 & 0xFFFF) * scale;
+        out[i * 4 + 2] = (float)(int16_t)(d20 >> 16) * scale;
+        out[i * 4 + 3] = (float)(int16_t)(d31 >> 16) * scale;
+    }
+    for (int i = n4 << 2; i < len; i++) {
+        out[i] = (float)((int32_t)in[i] - zp) * scale;
+    }
+}
+```
 
 通过 `make verify-disasm` 验证编译产物：
 
