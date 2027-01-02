@@ -7,7 +7,7 @@ tags: [Allwinner, V821, RISC-V, Andes, P-Extension, QAT, RepVGG, Person-Detectio
 
 ### Abstract
 
-Deploying real-time object detectors on low-power edge SoCs without a dedicated NPU requires co-designing network topology, quantization arithmetic, and low-level SIMD memory access. Targeting the Allwinner V821B (single-core Andes A27L2 with RISC-V P-Extension `p0p5`, 64 MiB DDR2), we present `PExtPersonNet-320x192`, a hardware-aware single-class person detector built exclusively from 16-channel-aligned standard convolutions. By combining RepVGG-style three-branch structural re-parameterization (`RepConv`), globally bounded $\mathrm{ReLU6}$ activations, and masked straight-through estimator Quantization-Aware Training (Masked-STE QAT) bit-aligned with our C runtime (`ops_pext.c`), the network eliminates depthwise bottlenecks, supports zero-copy multi-scale concatenation, and folds all training branches into a single-path inference graph. On the full 5,000-image COCO 2017 `val2017` benchmark, our pure-COCO baseline `v1` achieves $50.95\%$ INT8 $\mathrm{AP}_{50}$, while our seven-dataset IPC-hardened `v2.1` achieves $50.05\%$ INT8 $\mathrm{AP}_{50}$ with $0.00\%$ quantization drop relative to FP32. Evaluated natively on Avaota F1 silicon across 898 surveillance frames, `PExtPersonNet-320x192 v2.1` requires $362.4\ \text{KiB}$ of INT8 weights ($399.3\ \text{KiB}$ `.pnn`), $1564\ \text{KiB}$ RSS, and $132.36\ \text{ms}$ ($7.56\ \text{FPS}$), outperforming Allwinner's closed-source `pdet_320x192` (Release `2.0.0` / Model `4.2.0.0`) in weight size ($-21.4\%$), memory ($-30.2\%$), latency ($-17.4\%$), unseen nighttime recall ($3.4\times\text{–}3.9\times$), and false-positive rate across 438 empty IPC frames ($0.0\%$ vs. $9.4\%$).
+Deploying real-time object detectors on low-power edge SoCs without a dedicated NPU requires co-designing network topology, quantization arithmetic, and low-level SIMD memory access. Targeting the Allwinner V821B (single-core Andes A27L2 with RISC-V P-Extension `p0p5`, 64 MiB DDR2), we present `PExtPersonNet-320x192`, a hardware-aware single-class person detector built exclusively from 16-channel-aligned standard convolutions. By combining RepVGG-style three-branch structural re-parameterization (`RepConv`), globally bounded $\mathrm{ReLU6}$ activations, and masked straight-through estimator Quantization-Aware Training (Masked-STE QAT) bit-aligned with our C runtime (`ops_pext.c`), the network eliminates depthwise bottlenecks, supports zero-copy multi-scale concatenation, and folds all training branches into a single-path inference graph. On the full 5,000-image COCO 2017 `val2017` benchmark, our pure-COCO baseline `v1` achieves $50.95\%$ INT8 $\mathrm{AP}_{50}$, while our seven-dataset IPC-hardened `v2.1` achieves $50.05\%$ INT8 $\mathrm{AP}_{50}$ with $0.00\%$ quantization drop relative to FP32. Evaluated natively on Avaota F1 silicon across 898 surveillance frames, `PExtPersonNet-320x192 v2.1` requires $362.4\ \text{KiB}$ of INT8 weights ($399.3\ \text{KiB}$ `.pnn`) and runs in $132.36\ \text{ms}$ ($7.56\ \text{FPS}$, $1564\ \text{KiB}$ RSS) on our initial $2\times 2$ C kernel. Upgrading the runtime with a hand-scheduled zero-spill $4\times 4$ RV32 P-Extension assembly micro-kernel, pure integer `kmmac.u`/`sra.u`/`sclip32`/`insb` requantization, and L1-hot dynamic tiling further accelerates the exact same weights—with zero retraining and zero accuracy loss—to **$78.41\ \text{ms}$ ($12.75\ \text{FPS}$, $1820.2\ \text{MMAC/s}$, $1988\ \text{KiB}$ RSS)**, $2.04\times$ faster than Allwinner's closed-source `pdet_320x192` ($160.28\ \text{ms}$). Under live $1280\times 720@15\ \text{FPS}$ 1/8-stride UVC streaming, pure AI thread CPU drops from $30.8\%$ (Factory) to **$16.2\%$** ($-47.4\%$), while maintaining $3.4\times\text{–}3.9\times$ higher unseen nighttime recall and $0.0\%$ empty-scene false positives across 438 IPC frames (vs. $9.4\%$ Factory).
 
 ---
 
@@ -304,43 +304,64 @@ Table 4 profiles our P-Extension backend against the pure RV32IMAFDC scalar base
 
 **Table 4: Operator-level latency breakdown on Avaota F1 (`PExtPersonNet-320x192 v2.1`, `--mode resident`).**
 
-| Operator Class | Scalar RV32IMAFDC (ms) | Andes P-Extension (ms) | Speedup | Parity |
-| --- | ---: | ---: | ---: | --- |
-| Conv $3\times 3$ GEMM (`smaqa`) | $588.08$ | $99.01$ | **$5.94\times$** | Bit-Exact |
-| Conv $1\times 1$ (`smaqa`) | $51.97$ | $11.41$ | **$4.56\times$** | Bit-Exact |
-| Tiled `im2col` (with `stride=1` fast path) | $18.56$ | $18.81$ | $0.99\times$ | Bit-Exact |
-| MaxPool $5\times 5$ (`smax8`) | $0.76$ | $0.19$ | **$3.91\times$** | Bit-Exact |
-| Concat / Upsample / Weight I/O | $0.75$ | $0.82$ | — | Bit-Exact |
-| **Total Inference (0.143 GMACs)** | **$662.80$** | **$132.98$ (1073.3 MMAC/s)** | **$4.98\times$** | **$0 / 20160$ diff bytes** |
+| Operator Class | Scalar RV32IMAFDC (ms) | P-Ext v1 ($2\times 2$ C+LUT, ms) | **P-Ext v2 ($4\times 4$ ASM+Int, ms)** | Speedup vs. Scalar |
+| --- | ---: | ---: | ---: | ---: |
+| Conv $3\times 3$ GEMM (`smaqa`) | $588.08$ | $99.01$ | **$63.20$** | **$9.31\times$** |
+| Conv $1\times 1$ (`smaqa`) | $51.97$ | $11.41$ | **$7.27$** | **$7.15\times$** |
+| Tiled `im2col` / 32-bit overlap `pack4` | $18.56$ | $18.81$ | **$5.84$** | **$3.18\times$** |
+| MaxPool $5\times 5$ (`smax8`) | $0.76$ | $0.19$ | **$0.19$** | **$3.91\times$** |
+| Concat / Upsample / Weight I/O / Decode | $1.41$ | $1.48$ | **$1.38$** | — |
+| **Total Inference (0.143 GMACs)** | **$662.80$** | **$132.98$ (1073 MMAC/s)** | **$78.41$ (1820.2 MMAC/s)** | **$8.45\times$** |
+
+> **Zero-Loss Micro-Kernel Upgrade**: P-Ext v2 repacks weights into 4-channel contiguous strips once at initialization ($+424\ \text{KiB}$ RAM; total `VmRSS` $1988\ \text{KiB}$, still $11.2\%$ below Factory's $2240\ \text{KiB}$), replaces all floating-point and 1024-byte LUT epilogues across all 27 convolutions with single-cycle integer `kmmac.u` $\to$ `sra.u` $\to$ `sclip32` $\to$ `insb`, and executes 32 `smaqa` ops per 51 instructions across 16 live accumulators with zero stack spills and 16 KiB L1 dynamic tiling. On `0000004.png`, all 12/12 detections match to 3 decimal places, and 278-frame field evaluation averages $78.29\ \text{ms}$.
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
-<svg viewBox="0 0 920 260" width="920" height="260" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
-  <text x="460" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Fig. 2: Avaota F1 (V821B / 320×192) 620-Image On-Board Efficiency Comparison</text>
-  <rect x="245" y="38" width="14" height="10" rx="2" fill="#94a3b8"/>
-  <text x="265" y="47" font-size="10.2" fill="var(--endspace-text-secondary, #52525b)">Allwinner Factory pdet_320x192 (v4.2.0.0)</text>
-  <rect x="520" y="38" width="14" height="10" rx="2" fill="#ff9500"/>
-  <text x="540" y="47" font-size="10.2" fill="#ea580c" font-weight="600">PExtPersonNet-320x192 v2.1 (QAT + P-Ext)</text>
-  <text x="18" y="88" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">INT8 Weights</text>
+<svg viewBox="0 0 920 300" width="920" height="300" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <text x="460" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Fig. 2: Avaota F1 (V821B / 320×192) Latency, UVC CPU, and Memory Comparison</text>
+  <rect x="115" y="38" width="14" height="10" rx="2" fill="#94a3b8"/>
+  <text x="135" y="47" font-size="10" fill="var(--endspace-text-secondary, #52525b)">Allwinner Factory pdet_320x192</text>
+  <rect x="345" y="38" width="14" height="10" rx="2" fill="#f59e0b"/>
+  <text x="365" y="47" font-size="10" fill="#d97706">v2.1 (Initial 2×2 C Kernel)</text>
+  <rect x="545" y="38" width="14" height="10" rx="2" fill="#10b981"/>
+  <text x="565" y="47" font-size="10" fill="#059669" font-weight="700">v2.1 (4×4 ASM + Integer Requant)</text>
+  <text x="18" y="88" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Single-Frame Latency</text>
   <text x="18" y="103" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Lower is better</text>
-  <rect x="160" y="72" width="461" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
-  <text x="628" y="84" font-size="10" fill="var(--endspace-text-secondary, #52525b)">461.2 KiB</text>
-  <rect x="160" y="92" width="362" height="15" rx="3" fill="#ff9500"/>
-  <text x="529" y="104" font-size="10.2" font-weight="700" fill="#ea580c">362.4 KiB (-21.4%; 399.3 KiB total .pnn)</text>
-  <text x="18" y="150" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Resident VmRSS</text>
-  <text x="18" y="165" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Lower is better</text>
-  <rect x="160" y="134" width="448" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
-  <text x="615" y="146" font-size="10" fill="var(--endspace-text-secondary, #52525b)">2240 KiB (2.19 MiB)</text>
-  <rect x="160" y="154" width="313" height="15" rx="3" fill="#ff9500"/>
-  <text x="480" y="166" font-size="10.2" font-weight="700" fill="#ea580c">1564 KiB (1.53 MiB, -30.2%)</text>
-  <text x="18" y="212" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">620-Img Latency</text>
-  <text x="18" y="227" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Lower is better</text>
-  <rect x="160" y="196" width="481" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
-  <text x="648" y="208" font-size="10" fill="var(--endspace-text-secondary, #52525b)">160.28 ms (6.24 FPS, p95 160.94 ms)</text>
-  <rect x="160" y="216" width="397" height="15" rx="3" fill="#ff9500"/>
-  <text x="564" y="228" font-size="10.2" font-weight="700" fill="#ea580c">132.36 ms (7.56 FPS, -17.4%, p95 132.61 ms)</text>
-  <text x="160" y="250" font-size="9" fill="var(--endspace-text-secondary, #52525b)">Vendor times aw_run_person_det; ours times pnn_run + yolo_decode_heads (post-decode avg 0.25 ms).</text>
+  <rect x="160" y="70" width="481" height="14" rx="3" fill="#94a3b8" opacity="0.78"/>
+  <text x="648" y="81" font-size="9.8" fill="var(--endspace-text-secondary, #52525b)">160.28 ms (6.24 FPS)</text>
+  <rect x="160" y="88" width="397" height="14" rx="3" fill="#f59e0b" opacity="0.88"/>
+  <text x="564" y="99" font-size="9.8" fill="#d97706">132.36 ms (7.56 FPS, -17.4%)</text>
+  <rect x="160" y="106" width="235" height="14" rx="3" fill="#10b981"/>
+  <text x="402" y="117" font-size="10.2" font-weight="700" fill="#059669">78.41 ms (12.75 FPS, 2.04× faster / -51.1%)</text>
+  <text x="18" y="164" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">1/8 UVC AI CPU</text>
+  <text x="18" y="179" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">720p@15fps · Δnice</text>
+  <rect x="160" y="146" width="462" height="14" rx="3" fill="#94a3b8" opacity="0.78"/>
+  <text x="629" y="157" font-size="9.8" fill="var(--endspace-text-secondary, #52525b)">30.8% (156.0 ms pure CPU/infer)</text>
+  <rect x="160" y="164" width="393" height="14" rx="3" fill="#f59e0b" opacity="0.88"/>
+  <text x="560" y="175" font-size="9.8" fill="#d97706">26.2% (133.5 ms pure CPU/infer)</text>
+  <rect x="160" y="182" width="243" height="14" rx="3" fill="#10b981"/>
+  <text x="410" y="193" font-size="10.2" font-weight="700" fill="#059669">16.2% (81.5 ms pure CPU/infer, -47.4% vs Factory)</text>
+  <text x="18" y="240" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">Resident VmRSS</text>
+  <text x="18" y="255" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">Standalone · Lower better</text>
+  <rect x="160" y="222" width="448" height="14" rx="3" fill="#94a3b8" opacity="0.78"/>
+  <text x="615" y="233" font-size="9.8" fill="var(--endspace-text-secondary, #52525b)">2240 KiB (2.19 MiB)</text>
+  <rect x="160" y="240" width="313" height="14" rx="3" fill="#f59e0b" opacity="0.88"/>
+  <text x="480" y="251" font-size="9.8" fill="#d97706">1564 KiB (1.53 MiB, -30.2%)</text>
+  <rect x="160" y="258" width="398" height="14" rx="3" fill="#10b981"/>
+  <text x="565" y="269" font-size="10.2" font-weight="700" fill="#059669">1988 KiB (incl. 4-ch packed weights, -11.2% vs Factory)</text>
+  <text x="160" y="290" font-size="9" fill="var(--endspace-text-secondary, #52525b)">Live UVC measurements use identical camera_capture_pext code swapping only the linked detector library over 154 frames / 20 inferences.</text>
 </svg>
 </div>
+
+**Table 4B: Head-to-head live UVC (1280×720@15 FPS, every-8-frames) CPU comparison on Avaota F1.**
+
+| Metric (Exact 154 Frames / 20 Inferences) | Allwinner `pdet_320x192` | `v2.1` (Initial C) | **`v2.1` (4×4 ASM Opt)** | Gain vs. Factory |
+| --- | ---: | ---: | ---: | --- |
+| Pure AI Thread CPU (`/proc/stat` `Δnice`) | $30.8\%$ (`312` ticks) | $26.2\%$ (`267` ticks) | **$16.2\%$ (`163` ticks)** | **$-47.4\%$ ($-14.6\%$ CPU)** |
+| Pure CPU / Wall Time per Inference | $156.0$ / $197.1\ \text{ms}$ | $133.5$ / $176.5\ \text{ms}$ | **$81.5$ / $110.5\ \text{ms}$** | **$-74.5\ \text{ms}$ CPU** |
+| Whole-Process UVC+ISP+VE+AI CPU (`ΔPID`) | $59.4\%$ (`602` ticks) | $56.2\%$ (`572` ticks) | **$45.1\%$ (`455` ticks)** | **$-14.3\%$ CPU** |
+| UVC Peak `VmHWM` / Binary Size | $8228\ \text{KiB}$ / $988\ \text{KiB}$ | — / $547\ \text{KiB}$ | **$7656\ \text{KiB}$ / $552\ \text{KiB}$** | **$-572\ \text{KiB}$ / $-44.1\%$** |
+
+We also packaged `v2.1` as a single-library drop-in replacement `libaw_person_det_v821.{a,so}` (`musl` and `glibc`) matching `aw_person_detection_v821.h` with weak-symbol `aw_image.h` helpers and optional `pbsada` motion gating. For our ultra-low-CPU $37.7\ \text{ms}$ variant `v2.1f` and full micro-kernel/distillation details, see the companion paper *38ms Person Detection on V821: Kernel, KD & Gating*.
 
 ### 5.3 Quantitative Benchmarks Across 898 On-Board Surveillance Frames
 
@@ -392,7 +413,7 @@ In Figure 4 (public COCO 2017 `val2017`), `v2.1` recovers occluded multi-person 
 
 # 7. Conclusion
 
-Co-designing network topology around the Andes A27L2 `smaqa` datapath—eliminating depthwise layers, enforcing 16-channel alignment, algebraically folding `RepConv` blocks, and training with hardware-aligned Masked-STE QAT over globally bounded $\mathrm{ReLU6}$ activations—paired with multi-dataset surveillance adaptation yields a $362.4\ \text{KiB}$ INT8 detector that sustains $50.05\%$ COCO `val2017` $\mathrm{AP}_{50}$ with zero quantization drop, executes in $132.36\ \text{ms}$ ($7.56\ \text{FPS}$) within $1.53\ \text{MiB}$ RSS on Avaota F1, and outperforms Allwinner's closed-source baseline across all 898 on-board surveillance frames and public COCO/LLVIP benchmarks.
+Co-designing network topology around the Andes A27L2 `smaqa` datapath—eliminating depthwise layers, enforcing 16-channel alignment, algebraically folding `RepConv` blocks, and training with hardware-aligned Masked-STE QAT over globally bounded $\mathrm{ReLU6}$ activations—paired with multi-dataset surveillance adaptation yields a $362.4\ \text{KiB}$ INT8 detector that sustains $50.05\%$ COCO `val2017` $\mathrm{AP}_{50}$ with zero quantization drop. Further combining a zero-spill $4\times 4$ RV32 P-Extension assembly micro-kernel with pure integer requantization compresses on-board Avaota F1 latency to **$78.41\ \text{ms}$ ($12.75\ \text{FPS}$, $1820.2\ \text{MMAC/s}$, $1988\ \text{KiB}$ RSS)** and cuts live 1/8-stride UVC AI CPU to **$16.2\%$** ($-47.4\%$ vs. Factory $30.8\%$), outperforming Allwinner's closed-source baseline across all 898 on-board surveillance frames and public COCO/LLVIP benchmarks.
 
 ---
 

@@ -7,7 +7,7 @@ tags: [Allwinner, V821, RISC-V, Andes, P-Extension, QAT, RepVGG, Person-Detectio
 
 ### 摘要
 
-在缺乏独立神经网络加速器（NPU）、仅依赖单核 RISC-V Packed-SIMD 扩展的低功耗边缘处理器上部署实时目标检测器，需要将网络拓扑、数值量化策略与底层微核访存特征联合设计。针对全志 V821B（单核 Andes A27L2，支持 RISC-V P 扩展 `p0p5`，64 MiB DDR2），本文提出面向 Packed-SIMD 指令吞吐优化的单类人形检测网络 `PExtPersonNet-320x192`。该网络舍弃算术强度偏低的深度可分离卷积，采用全网通道 16 对齐的标准卷积骨干，结合训练期三分支结构重参数化（RepConv）、全局有界激活（$\mathrm{ReLU6}$）以及与板端 C 推理引擎逐算子对齐的掩码直通估计量化感知训练（Masked-STE QAT），实现零重定量化多尺度拼接与零拷贝权重折叠。在完整 COCO 2017 `val2017`（5,000 张图像）上，纯 COCO 基线 `v1` 取得 $50.95\%$ INT8 $\mathrm{AP}_{50}$；经 7 个多源监控数据集与夜间红外困难负样本域适配的 `v2.1` 取得 $50.05\%$ INT8 $\mathrm{AP}_{50}$（相对 FP32 零量化掉点）。在 Avaota F1 实机 898 帧全量同口径评测中，`PExtPersonNet-320x192 v2.1` 以 $362.4\ \text{KiB}$ INT8 权重（完整 `.pnn` $399.3\ \text{KiB}$）、$1564\ \text{KiB}$ 驻留内存与 $132.36\ \text{ms}$（$7.56\ \text{FPS}$）平均延迟运行，在权重体积（$-21.4\%$）、内存占用（$-30.2\%$）、帧延迟（$-17.4\%$）、未见过夜间监控目标召回率（原厂的 $3.4\times\text{–}3.9\times$）及 438 帧真实空景误报率（$0.0\%$ 对比原厂 $9.4\%$）上均优于全志原厂闭源库 `pdet_320x192`（Release `2.0.0` / Model `4.2.0.0`）。
+在缺乏独立神经网络加速器（NPU）、仅依赖单核 RISC-V Packed-SIMD 扩展的低功耗边缘处理器上部署实时目标检测器，需要将网络拓扑、数值量化策略与底层微核访存特征联合设计。针对全志 V821B（单核 Andes A27L2，支持 RISC-V P 扩展 `p0p5`，64 MiB DDR2），本文提出面向 Packed-SIMD 指令吞吐优化的单类人形检测网络 `PExtPersonNet-320x192`。该网络舍弃算术强度偏低的深度可分离卷积，采用全网通道 16 对齐的标准卷积骨干，结合训练期三分支结构重参数化（RepConv）、全局有界激活（$\mathrm{ReLU6}$）以及与板端 C 推理引擎逐算子对齐的掩码直通估计量化感知训练（Masked-STE QAT），实现零重定量化多尺度拼接与零拷贝权重折叠。在完整 COCO 2017 `val2017`（5,000 张图像）上，纯 COCO 基线 `v1` 取得 $50.95\%$ INT8 $\mathrm{AP}_{50}$；经 7 个多源监控数据集与夜间红外困难负样本域适配的 `v2.1` 取得 $50.05\%$ INT8 $\mathrm{AP}_{50}$（相对 FP32 零量化掉点）。在 Avaota F1 实机 898 帧全量同口径评测中，`PExtPersonNet-320x192 v2.1` 以 $362.4\ \text{KiB}$ INT8 权重（完整 `.pnn` $399.3\ \text{KiB}$）运行，经初版 $2\times 2$ C 微核取得 $132.36\ \text{ms}$（$7.56\ \text{FPS}$，$1564\ \text{KiB}$ 驻留内存）；进一步引入手写零溢出 $4\times 4$ RV32 P-Ext 汇编微核、纯定点 `kmmac.u`+`sra.u`+`sclip32`+`insb` 输出尾段与 L1 动态分块后，在不改动任何模型权重且保持零精度损失的前提下将单帧延迟压至 **$78.41\ \text{ms}$（$12.75\ \text{FPS}$，$1820.2\ \text{MMAC/s}$，$1988\ \text{KiB}$ 驻留内存）**——较全志原厂闭源库 `pdet_320x192`（Release `2.0.0` / Model `4.2.0.0`，`160.28 ms`）快 $2.04\times$，在 $1280\times 720@15\ \text{FPS}$ 隔 8 帧 UVC 实时流中将纯 AI 线程单核 CPU 占用由原厂 $30.8\%$ 腰斩至 $16.2\%$（$-47.4\%$），并在未见过夜间监控目标召回率（原厂的 $3.4\times\text{–}3.9\times$）及 438 帧真实空景误报率（$0.0\%$ 对比原厂 $9.4\%$）上全面领先。
 
 ---
 
@@ -313,43 +313,64 @@ $$I_{\text{IR}}(u, v) = \mathrm{clip}\!\Big(V(u, v) \cdot \big(\mathbf{w}_{\text
 
 **表 4：Avaota F1 单帧算子级耗时剖析（`PExtPersonNet-320x192 v2.1`，`--mode resident`）**
 
-| 算子类别 | 纯标量 RV32IMAFDC (ms) | Andes P-Extension (ms) | 加速比 | 数值一致性 |
-| --- | ---: | ---: | ---: | --- |
-| Conv $3\times 3$ GEMM (`smaqa`) | $588.08$ | $99.01$ | **$5.94\times$** | Bit-Exact |
-| Conv $1\times 1$ (`smaqa`) | $51.97$ | $11.41$ | **$4.56\times$** | Bit-Exact |
-| 分块 `im2col`（含 `stride=1` 快路径） | $18.56$ | $18.81$ | $0.99\times$ | Bit-Exact |
-| MaxPool $5\times 5$ (`smax8`) | $0.76$ | $0.19$ | **$3.91\times$** | Bit-Exact |
-| Concat / Upsample / Weight I/O | $0.75$ | $0.82$ | — | Bit-Exact |
-| **整网推理总计（0.143 GMACs）** | **$662.80$** | **$132.98$（1073.3 MMAC/s）** | **$4.98\times$** | **$0 / 20160$ 字节差异** |
+| 算子类别 | 纯标量 RV32IMAFDC (ms) | P-Ext v1 ($2\times 2$ C+LUT, ms) | **P-Ext v2 ($4\times 4$ ASM+纯定点, ms)** | 相对标量加速 |
+| --- | ---: | ---: | ---: | ---: |
+| Conv $3\times 3$ GEMM (`smaqa`) | $588.08$ | $99.01$ | **$63.20$** | **$9.31\times$** |
+| Conv $1\times 1$ (`smaqa`) | $51.97$ | $11.41$ | **$7.27$** | **$7.15\times$** |
+| 分块 `im2col` / 32-bit 重叠 `pack4` | $18.56$ | $18.81$ | **$5.84$** | **$3.18\times$** |
+| MaxPool $5\times 5$ (`smax8`) | $0.76$ | $0.19$ | **$0.19$** | **$3.91\times$** |
+| Concat / Upsample / Weight I/O / Decode | $1.41$ | $1.48$ | **$1.38$** | — |
+| **整网推理总计（0.143 GMACs）** | **$662.80$** | **$132.98$ (1073 MMAC/s)** | **$78.41$ (1820.2 MMAC/s)** | **$8.45\times$** |
+
+> **零精度损失微核重构说明**：P-Ext v2 在模型加载阶段一次性完成权重 4 通道交错预重排（仅增约 $424\ \text{KiB}$ 内存，整进程 `VmRSS` $1988\ \text{KiB}$ 仍比原厂 $2240\ \text{KiB}$ 低 $11.2\%$），同时将全部 27 层 Conv（24 层 $\mathrm{ReLU6}$ + 3 层线性检测头）的浮点和 1024 字节 LUT 查表替换为单周期整数指令链 `kmmac.u` $\to$ `sra.u` $\to$ `sclip32` $\to$ `insb`，配合 16 个累加器零栈溢出 `4×4` 汇编主循环（`51` 条指令执行 `32` 条 `smaqa`）与 16 KiB L1 动态分块，在标准图 `0000004.png` 上 12/12 检出置信度保留至小数点后三位完全一致，278 帧现场监控实测均值稳定在 $78.29\ \text{ms}$。
 
 <div style="margin: 1.5rem 0; overflow-x: auto;">
-<svg viewBox="0 0 920 260" width="920" height="260" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
-  <text x="460" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">图 2：Avaota F1（V821B / 320×192）620 帧连续实测硬件效率对比</text>
-  <rect x="265" y="38" width="14" height="10" rx="2" fill="#94a3b8"/>
-  <text x="285" y="47" font-size="10.2" fill="var(--endspace-text-secondary, #52525b)">全志原厂 pdet_320x192（v4.2.0.0）</text>
-  <rect x="520" y="38" width="14" height="10" rx="2" fill="#ff9500"/>
-  <text x="540" y="47" font-size="10.2" fill="#ea580c" font-weight="600">PExtPersonNet-320x192 v2.1（QAT + P-Ext）</text>
-  <text x="18" y="88" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">INT8 权重体积</text>
+<svg viewBox="0 0 920 300" width="920" height="300" style="width: 100%; max-width: 920px; height: auto; display: block; margin: 0 auto;" xmlns="http://www.w3.org/2000/svg" font-family="Inter, -apple-system, BlinkMacSystemFont, sans-serif">
+  <text x="460" y="24" text-anchor="middle" font-size="13" font-weight="700" fill="var(--endspace-text-primary, #18181b)">图 2：Avaota F1（V821B / 320×192）实测硬件效率与单核 CPU 对比</text>
+  <rect x="130" y="38" width="14" height="10" rx="2" fill="#94a3b8"/>
+  <text x="150" y="47" font-size="10" fill="var(--endspace-text-secondary, #52525b)">全志原厂 pdet_320x192</text>
+  <rect x="335" y="38" width="14" height="10" rx="2" fill="#f59e0b"/>
+  <text x="355" y="47" font-size="10" fill="#d97706">v2.1（初版 2×2 C 内核）</text>
+  <rect x="545" y="38" width="14" height="10" rx="2" fill="#10b981"/>
+  <text x="565" y="47" font-size="10" fill="#059669" font-weight="700">v2.1（4×4 ASM + 纯定点优化版）</text>
+  <text x="18" y="88" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">单帧纯推理延迟</text>
   <text x="18" y="103" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">越低越优</text>
-  <rect x="160" y="72" width="461" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
-  <text x="628" y="84" font-size="10" fill="var(--endspace-text-secondary, #52525b)">461.2 KiB</text>
-  <rect x="160" y="92" width="362" height="15" rx="3" fill="#ff9500"/>
-  <text x="529" y="104" font-size="10.2" font-weight="700" fill="#ea580c">362.4 KiB（-21.4%，完整 .pnn 399.3 KiB）</text>
-  <text x="18" y="150" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">驻留内存 VmRSS</text>
-  <text x="18" y="165" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">越低越优</text>
-  <rect x="160" y="134" width="448" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
-  <text x="615" y="146" font-size="10" fill="var(--endspace-text-secondary, #52525b)">2240 KiB (2.19 MiB)</text>
-  <rect x="160" y="154" width="313" height="15" rx="3" fill="#ff9500"/>
-  <text x="480" y="166" font-size="10.2" font-weight="700" fill="#ea580c">1564 KiB (1.53 MiB，-30.2%)</text>
-  <text x="18" y="212" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">620 帧平均延迟</text>
-  <text x="18" y="227" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">越低越优</text>
-  <rect x="160" y="196" width="481" height="15" rx="3" fill="#94a3b8" opacity="0.78"/>
-  <text x="648" y="208" font-size="10" fill="var(--endspace-text-secondary, #52525b)">160.28 ms (6.24 FPS, p95 160.94 ms)</text>
-  <rect x="160" y="216" width="397" height="15" rx="3" fill="#ff9500"/>
-  <text x="564" y="228" font-size="10.2" font-weight="700" fill="#ea580c">132.36 ms (7.56 FPS, -17.4%, p95 132.61 ms)</text>
-  <text x="160" y="250" font-size="9" fill="var(--endspace-text-secondary, #52525b)">注：原厂统计 aw_run_person_det，自研模型统计 pnn_run + yolo_decode_heads（后处理解码均值 0.25 ms）。</text>
+  <rect x="160" y="70" width="481" height="14" rx="3" fill="#94a3b8" opacity="0.78"/>
+  <text x="648" y="81" font-size="9.8" fill="var(--endspace-text-secondary, #52525b)">160.28 ms (6.24 FPS)</text>
+  <rect x="160" y="88" width="397" height="14" rx="3" fill="#f59e0b" opacity="0.88"/>
+  <text x="564" y="99" font-size="9.8" fill="#d97706">132.36 ms (7.56 FPS, -17.4%)</text>
+  <rect x="160" y="106" width="235" height="14" rx="3" fill="#10b981"/>
+  <text x="402" y="117" font-size="10.2" font-weight="700" fill="#059669">78.41 ms (12.75 FPS, 快 2.04× / 省 51.1%)</text>
+  <text x="18" y="164" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">1/8 UVC 纯AI CPU</text>
+  <text x="18" y="179" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">720p@15fps · Δnice</text>
+  <rect x="160" y="146" width="462" height="14" rx="3" fill="#94a3b8" opacity="0.78"/>
+  <text x="629" y="157" font-size="9.8" fill="var(--endspace-text-secondary, #52525b)">30.8%（单次纯 CPU 156.0 ms）</text>
+  <rect x="160" y="164" width="393" height="14" rx="3" fill="#f59e0b" opacity="0.88"/>
+  <text x="560" y="175" font-size="9.8" fill="#d97706">26.2%（单次纯 CPU 133.5 ms）</text>
+  <rect x="160" y="182" width="243" height="14" rx="3" fill="#10b981"/>
+  <text x="410" y="193" font-size="10.2" font-weight="700" fill="#059669">16.2%（单次纯 CPU 81.5 ms，相对原厂 -47.4%）</text>
+  <text x="18" y="240" font-size="11" font-weight="700" fill="var(--endspace-text-primary, #18181b)">驻留内存 VmRSS</text>
+  <text x="18" y="255" font-size="8.8" fill="var(--endspace-text-secondary, #52525b)">独立进程 · 越低越优</text>
+  <rect x="160" y="222" width="448" height="14" rx="3" fill="#94a3b8" opacity="0.78"/>
+  <text x="615" y="233" font-size="9.8" fill="var(--endspace-text-secondary, #52525b)">2240 KiB (2.19 MiB)</text>
+  <rect x="160" y="240" width="313" height="14" rx="3" fill="#f59e0b" opacity="0.88"/>
+  <text x="480" y="251" font-size="9.8" fill="#d97706">1564 KiB (1.53 MiB, -30.2%)</text>
+  <rect x="160" y="258" width="398" height="14" rx="3" fill="#10b981"/>
+  <text x="565" y="269" font-size="10.2" font-weight="700" fill="#059669">1988 KiB (含 4-ch 权重重排缓冲，仍较原厂 -11.2%)</text>
+  <text x="160" y="290" font-size="9" fill="var(--endspace-text-secondary, #52525b)">UVC 实测均基于同一份 camera_capture_pext 代码（仅切换链接的检测静态库），严格统计 154 帧 / 20 次推理窗口内 /proc/stat Δnice。</text>
 </svg>
 </div>
+
+**表 4B：Avaota F1 实况 UVC（1280×720@15 FPS，隔 8 帧推理 1 次）同框 CPU 实测对照**
+
+| 实测指标（精确 154 帧 / 20 次推理窗口） | 全志原厂 `pdet_320x192` | `v2.1`（初版 C 内核） | **`v2.1`（4×4 ASM 优化版）** | 相对原厂优化 |
+| --- | ---: | ---: | ---: | --- |
+| 纯 AI 推理线程 CPU（`/proc/stat` `Δnice`） | $30.8\%$ (`312` ticks) | $26.2\%$ (`267` ticks) | **$16.2\%$ (`163` ticks)** | **$-47.4\%$（省 $14.6\%$ CPU）** |
+| 单次推理纯 CPU 耗时 / 并发壁钟 | $156.0$ / $197.1\ \text{ms}$ | $133.5$ / $176.5\ \text{ms}$ | **$81.5$ / $110.5\ \text{ms}$** | **快 $74.5\ \text{ms}$** |
+| UVC+ISP+VE+AI 整进程 CPU（`ΔPID`） | $59.4\%$ (`602` ticks) | $56.2\%$ (`572` ticks) | **$45.1\%$ (`455` ticks)** | **整进程省 $14.3\%$ CPU** |
+| UVC 进程峰值内存（`VmHWM`） / 可执行体积 | $8228\ \text{KiB}$ / $988\ \text{KiB}$ | — / $547\ \text{KiB}$ | **$7656\ \text{KiB}$ / $552\ \text{KiB}$** | **内存 $-572\ \text{KiB}$，体积 $-44.1\%$** |
+
+此外，我们将 `v2.1` 封装为与 `aw_person_detection_v821.h` 完全兼容的单文件替换库 `libaw_person_det_v821.{a,so}`（支持 `musl` 与 `glibc`，内置弱符号 `aw_image.h` 工具，替换原厂 5 个静态库无需修改业务代码），并在其上可选叠加 P-Ext `pbsada` 帧差运动门控。关于面向超低 CPU 量产需求的 $37.7\ \text{ms}$ 极速架构 `v2.1f` 与微核/蒸馏细节，详见续篇《V821 单核 38ms 人形检测：微内核、蒸馏与门控》。
 
 ### 5.3 898 帧真实监控全量纯板端定量评测
 
@@ -401,7 +422,7 @@ $$I_{\text{IR}}(u, v) = \mathrm{clip}\!\Big(V(u, v) \cdot \big(\mathbf{w}_{\text
 
 # 7. 结论
 
-本文围绕全志 V821B 单核 Andes A27L2 的 Packed-SIMD 硬件约束，提出了软硬协同设计的单类人形检测网络 `PExtPersonNet-320x192`。通过消除深度可分离卷积、约束 16 通道对齐、折叠 `RepConv` 三分支、引入带区间梯度掩码的 $\mathrm{ReLU6}$ 精确对齐 QAT 以及多源监控域适配，模型在 $362.4\ \text{KiB}$ INT8 权重规模下维持 $50.05\%$ COCO `val2017` $\mathrm{AP}_{50}$（量化零掉点），并在 Avaota F1 上以 $132.36\ \text{ms}$（$7.56\ \text{FPS}$）、$1.53\ \text{MiB}$ 驻留内存与 $0/20160$ 逐字节一致性运行，在 898 帧真实监控与公开数据集全量纯板端对比中全面超越原厂闭源检测库。
+本文围绕全志 V821B 单核 Andes A27L2 的 Packed-SIMD 硬件约束，提出了软硬协同设计的单类人形检测网络 `PExtPersonNet-320x192`。通过消除深度可分离卷积、约束 16 通道对齐、折叠 `RepConv` 三分支、引入带区间梯度掩码的 $\mathrm{ReLU6}$ 精确对齐 QAT 以及多源监控域适配，模型在 $362.4\ \text{KiB}$ INT8 权重规模下维持 $50.05\%$ COCO `val2017` $\mathrm{AP}_{50}$（量化零掉点）；进一步结合零溢出 $4\times 4$ RV32 P-Ext 汇编微核与纯定点重排，在 Avaota F1 上将单帧推理延迟压缩至 **$78.41\ \text{ms}$（$12.75\ \text{FPS}$，$1820.2\ \text{MMAC/s}$，$1988\ \text{KiB}$ 驻留内存）**，在 720p@15 FPS 隔 8 帧 UVC 实测中仅占 **$16.2\%$ 单核 AI CPU**（较原厂 $30.8\%$ 降低 $47.4\%$），并在 898 帧真实监控与公开数据集全量对比中全面超越原厂闭源检测库。
 
 ---
 
